@@ -54,6 +54,7 @@ import { getRechargePlans, processMobileRecharge, getMyRecharges } from '../cont
 import { protect, requireRole } from '../middlewares/auth.middleware.js';
 import { otpLimiter, pinLimiter } from '../middlewares/rateLimit.middleware.js';
 import { upload } from '../middlewares/multer.middleware.js';
+import { getMyBnplInterest, registerBnplInterest } from '../controllers/bnpl.controller.js';
 
 const router = express.Router();
 
@@ -145,6 +146,10 @@ router.post('/cashback-requests/:id/verify-code', verifyCashbackRequestCode);
 
 // Referrals (Phase 8)
 router.get('/referrals', getMyReferrals);
+
+// BNPL (Shop & Pay Later) — coming soon: launch notification sign-up
+router.get('/bnpl/interest', getMyBnplInterest);
+router.post('/bnpl/interest', registerBnplInterest);
 
 // Rewards & Offers
 router.get('/rewards-data', getRewardData);

@@ -24,6 +24,7 @@ describe('Vendor Zeebac Points Wallet, Purchase & UPI Claim Suite', () => {
     await WithdrawalRequest.deleteMany({});
 
     vendor = await Vendor.create({
+      welcomeCoinsGranted: true, // welcome-coin grant is covered in vendorWelcomeCoins.test.js
       storeName: 'Shree Krishna General Store',
       ownerName: 'Himanshu Sharma',
       phone: '9876543210',

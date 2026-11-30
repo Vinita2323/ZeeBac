@@ -121,27 +121,51 @@ export const getReferralStats = async (req, res) => {
       ? ((convertedReferrals / totalReferrals) * 100).toFixed(1)
       : 0;
 
-    // Top Referrers
+    // Referrers — every referrer (not only converted), with invites / converted / earned
     const topReferrersRaw = await Referral.aggregate([
-      { $match: { status: 'Converted' } },
-      { $group: { 
-          _id: '$referrerId', 
-          invites: { $sum: 1 }, 
-          earned: { $sum: '$rewardAmount' },
-          name: { $first: '$referrerName' }
-        } 
+      {
+        $group: {
+          _id: '$referrerId',
+          invites: { $sum: 1 },
+          converted: { $sum: { $cond: [{ $eq: ['$status', 'Converted'] }, 1, 0] } },
+          pending: { $sum: { $cond: [{ $eq: ['$status', 'Signed Up'] }, 1, 0] } },
+          earned: { $sum: { $cond: [{ $eq: ['$rewardStatus', 'Credited'] }, '$rewardAmount', 0] } },
+          name: { $first: '$referrerName' },
+          code: { $first: '$referrerCode' },
+        },
       },
-      { $sort: { invites: -1 } },
-      { $limit: 10 }
+      { $sort: { converted: -1, invites: -1 } },
+      { $limit: 50 },
     ]);
-    
-    // Formatting for frontend
-    const topReferrers = topReferrersRaw.map(r => ({
+
+    const topReferrers = topReferrersRaw.map((r) => ({
       id: r._id,
       name: r.name || 'Unknown User',
+      code: r.code,
       invites: r.invites,
+      converted: r.converted,
+      pending: r.pending,
       earned: `₹${r.earned}`,
-      status: 'Active'
+      status: r.converted > 0 ? 'Active' : 'Pending',
+    }));
+
+    // Every individual referral: who referred whom, and where it stands
+    const recent = await Referral.find()
+      .sort({ createdAt: -1 })
+      .limit(100)
+      .populate('referredUserId', 'name phone zeebacId')
+      .lean();
+    const recentReferrals = recent.map((r) => ({
+      id: r._id,
+      referrerName: r.referrerName || 'Unknown',
+      referrerCode: r.referrerCode,
+      referredName: r.referredUserId?.name || 'Customer',
+      referredZeebacId: r.referredUserId?.zeebacId || '',
+      status: r.status, // 'Signed Up' (waiting for first purchase) | 'Converted'
+      rewardStatus: r.rewardStatus,
+      rewardAmount: r.rewardAmount,
+      joinedAt: r.createdAt,
+      rewardCreditedAt: r.rewardCreditedAt || null,
     }));
 
     res.status(200).json({
@@ -150,7 +174,8 @@ export const getReferralStats = async (req, res) => {
         totalReferrals,
         totalPayouts: `₹${totalPayouts.toLocaleString('en-IN')}`,
         conversionRate: `${conversionRate}%`,
-        topReferrers
+        topReferrers,
+        recentReferrals,
       }
     });
   } catch (error) {

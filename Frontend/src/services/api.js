@@ -986,6 +986,14 @@ export const VendorAPI = {
 
 // ─── Customer API ───
 export const UserAPI = {
+  getBnplInterest: async () => {
+    const res = await apiClient.get('/user/bnpl/interest');
+    return res.data;
+  },
+  registerBnplInterest: async () => {
+    const res = await apiClient.post('/user/bnpl/interest');
+    return res.data;
+  },
   getProfile: async () => {
     const res = await apiClient.get('/user/me');
     return res.data;

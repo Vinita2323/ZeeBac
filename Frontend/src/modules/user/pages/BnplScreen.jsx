@@ -1,30 +1,39 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import BottomNavBar from '../components/common/BottomNavBar';
 import useAuthStore from '../../../store/useAuthStore';
 import useLanguageStore from '../../../store/useLanguageStore';
+import { UserAPI } from '../../../services/api';
 
 export default function BnplScreen() {
   const navigate = useNavigate();
   const currentUser = useAuthStore((state) => state.currentUser) || {};
   const { t } = useLanguageStore();
 
-  const [panNumber, setPanNumber] = useState('');
-  const [fullName, setFullName] = useState(currentUser?.name || '');
-  const [submitted, setSubmitted] = useState(false);
-  const [isChecking, setIsChecking] = useState(false);
+  const [registered, setRegistered] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [notifyError, setNotifyError] = useState('');
   const [openFaq, setOpenFaq] = useState(null);
 
-  const activeStreakDays = 0; // 0 / 30 days
+  // Already on the launch list?
+  useEffect(() => {
+    if (!currentUser?._id && !currentUser?.id) return;
+    UserAPI.getBnplInterest()
+      .then((res) => { if (res?.success) setRegistered(Boolean(res.data?.registered)); })
+      .catch(() => {});
+  }, [currentUser?._id, currentUser?.id]);
 
-  const handleSubmit = (e) => {
-    e.preventDefault();
-    if (!panNumber.trim()) return;
-    setIsChecking(true);
-    setTimeout(() => {
-      setIsChecking(false);
-      setSubmitted(true);
-    }, 1500);
+  const handleNotifyMe = async () => {
+    setNotifyError('');
+    setIsSaving(true);
+    try {
+      const res = await UserAPI.registerBnplInterest();
+      if (res?.success) setRegistered(true);
+    } catch (err) {
+      setNotifyError(err.response?.data?.message || 'Could not save your request. Please try again.');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const faqs = [
@@ -33,8 +42,8 @@ export default function BnplScreen() {
       a: 'Zeebac BNPL lets you make purchases at partner merchants without paying immediately. Enjoy 0% interest for up to 30 days.'
     },
     {
-      q: 'How do I unlock the ₹10,000 credit limit?',
-      a: 'Maintain a 30-day regular purchase or cashback streak, and submit your PAN for a paperless credit score evaluation.'
+      q: 'When will it launch?',
+      a: 'Shop & Pay Later is coming soon. Tap "Notify Me" and we will send you a notification the moment it goes live.'
     },
     {
       q: 'Are there any hidden charges or processing fees?',
@@ -105,26 +114,6 @@ export default function BnplScreen() {
           </div>
         </div>
 
-        {/* 30-Day Activity Streak */}
-        <div className="bg-white rounded-2xl p-4 border border-outline-variant/20 shadow-xs space-y-2">
-          <div className="flex items-center justify-between text-[12px]">
-            <span className="font-bold text-slate-800 flex items-center gap-1.5">
-              <span className="material-symbols-outlined text-[18px] text-primary">verified</span>
-              {t('30-Day Activity Streak')}
-            </span>
-            <span className="font-black text-primary">{activeStreakDays}/30 Days</span>
-          </div>
-          <div className="w-full bg-slate-100 h-2.5 rounded-full overflow-hidden">
-            <div
-              className="bg-primary h-full rounded-full transition-all duration-500"
-              style={{ width: `${Math.max(5, (activeStreakDays / 30) * 100)}%` }}
-            />
-          </div>
-          <p className="text-[10.5px] text-slate-500 leading-relaxed">
-            {t('Daily payments ya cashback earn karke 30 din ka streak poora karein aur instant credit unlock karein.')}
-          </p>
-        </div>
-
         {/* Feature Highlights Grid */}
         <div className="grid grid-cols-2 gap-2.5">
           <div className="bg-white p-3 rounded-2xl border border-outline-variant/15 shadow-xs">
@@ -160,69 +149,45 @@ export default function BnplScreen() {
           </div>
         </div>
 
-        {/* Eligibility Check / Application */}
+        {/* Launch notification sign-up (no personal documents collected) */}
         <div className="bg-white rounded-2xl p-4 border border-outline-variant/20 shadow-xs">
           <h2 className="font-display font-black text-[14px] text-on-surface mb-1">
-            {t('Check Your Pre-Approved Limit')}
+            {t('Get Notified at Launch')}
           </h2>
           <p className="text-[11px] text-on-surface-variant mb-3">
-            {t('Enter your details to join the early priority list for Zeebac BNPL')}
+            {t('Shop & Pay Later is coming soon. We will notify you as soon as it is available.')}
           </p>
 
-          {submitted ? (
+          {registered ? (
             <div className="p-4 rounded-xl bg-purple-50 border border-purple-200 text-purple-900 text-center space-y-1.5">
-              <span className="material-symbols-outlined text-primary text-[32px]">check_circle</span>
-              <p className="font-bold text-[13px]">{t('Application Received!')}</p>
+              <span className="material-symbols-outlined text-primary text-[32px]">notifications_active</span>
+              <p className="font-bold text-[13px]">{t("You're on the list!")}</p>
               <p className="text-[11px] text-purple-700">
-                {t('Aap early access list mein jud chuke hain. Jaise hi BNPL launch hoga aapko notify kiya jayega.')}
+                {t('Jaise hi BNPL launch hoga, aapko notification mil jayega.')}
               </p>
             </div>
           ) : (
-            <form onSubmit={handleSubmit} className="space-y-3">
-              <div>
-                <label className="text-[11px] font-bold text-slate-700 block mb-1">
-                  {t('Full Name (as per PAN)')}
-                </label>
-                <input
-                  type="text"
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  placeholder="e.g. Himanshu Sharma"
-                  className="w-full h-11 px-3.5 bg-slate-50 border border-slate-200 rounded-xl text-[13px] font-semibold text-slate-800 focus:bg-white focus:border-primary outline-none"
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="text-[11px] font-bold text-slate-700 block mb-1">
-                  {t('PAN Card Number')}
-                </label>
-                <input
-                  type="text"
-                  value={panNumber}
-                  onChange={(e) => setPanNumber(e.target.value.toUpperCase())}
-                  placeholder="ABCDE1234F"
-                  maxLength={10}
-                  className="w-full h-11 px-3.5 bg-slate-50 border border-slate-200 rounded-xl text-[13px] font-mono font-bold tracking-wider text-slate-800 focus:bg-white focus:border-primary outline-none uppercase"
-                  required
-                />
-              </div>
-
+            <>
               <button
-                type="submit"
-                disabled={isChecking || !panNumber.trim()}
+                type="button"
+                onClick={handleNotifyMe}
+                disabled={isSaving}
                 className="w-full py-3 bg-primary hover:bg-primary/95 text-white rounded-xl font-bold text-[13px] flex items-center justify-center gap-1.5 shadow-md active:scale-98 transition-all cursor-pointer disabled:opacity-50"
               >
-                {isChecking ? (
+                {isSaving ? (
                   <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
                 ) : (
                   <>
-                    <span className="material-symbols-outlined text-[18px]">verified</span>
-                    {t('Check Eligibility & Join Early Access')}
+                    <span className="material-symbols-outlined text-[18px]">notifications</span>
+                    {t('Notify Me')}
                   </>
                 )}
               </button>
-            </form>
+              {notifyError && <p className="text-[11px] text-rose-600 font-semibold mt-2 text-center">{notifyError}</p>}
+              <p className="text-[10px] text-on-surface-variant mt-2 text-center">
+                {t('No documents needed now. Eligibility checks will happen only after launch, with your consent.')}
+              </p>
+            </>
           )}
         </div>
 

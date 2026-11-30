@@ -112,6 +112,7 @@ import {
 
 import { getAdminProfile, updateAdminProfile, changeAdminPassword } from '../controllers/adminProfile.controller.js';
 import { adminListRiderUpdates, adminCreateRiderUpdate, adminUpdateRiderUpdate, adminDeleteRiderUpdate, adminListDeliveryZones, adminPushRiderUpdate } from '../controllers/riderUpdates.controller.js';
+import { getBnplInterestList } from '../controllers/bnpl.controller.js';
 import { lookupRecipient, getBroadcastFilterOptions, previewBroadcast, createBroadcast, listBroadcasts, cancelBroadcast } from '../controllers/adminBroadcast.controller.js';
 const router = express.Router();
 
@@ -151,6 +152,7 @@ router.patch('/vendors/:id/request-limit', updateVendorRequestLimit);
 
 // ─── User Management ───
 router.get('/users', getAllUsers);
+router.get('/bnpl/interest', getBnplInterestList);
 router.get('/users/:id', getAdminUserById);
 router.patch('/users/:id/suspend', suspendUser);
 router.patch('/users/:id/block', blockUser);
