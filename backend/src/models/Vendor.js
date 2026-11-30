@@ -228,6 +228,12 @@ const vendorSchema = new mongoose.Schema(
       default: 1000,
       min: 0,
     },
+    // Cashback coins (earned + purchased) mirrored from the wallet — drives "inactive at 0 coins"
+    cashbackCoins: { type: Number },
+    // Free onboarding coins (cashback-only, never withdrawable)
+    welcomeCoinsGranted: { type: Boolean, default: false },
+    welcomeCoinsAmount: { type: Number, default: 0 },
+    welcomeCoinsGrantedAt: { type: Date },
     deliverySettings: {
       deliveryCharge: { type: Number, default: 30, min: 0 },
       freeDeliveryAbove: { type: Number, default: 499, min: 0 },

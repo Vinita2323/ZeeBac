@@ -65,6 +65,10 @@ const rewardConfigSchema = new mongoose.Schema({
   sellerMinPayoutRequest: { type: Number, default: 100, min: 1 },
   // Customer must hold at least this many Zeebac Points before any redemption is allowed
   minRedeemablePoints: { type: Number, default: 100, min: 0 },
+  // Free Zeebac coins credited to a vendor when admin approves them (cashback-only, never withdrawable)
+  vendorWelcomeCoins: { type: Number, default: 1000, min: 0 },
+  // When ON, stores with 0 cashback coins are hidden from customers until they buy more coins
+  deactivateStoreOnZeroCoins: { type: Boolean, default: false },
   customerWalletPayCommissionPercent: {
     type: Number,
     default: 0, // 0% convenience fee - zero extra charges when paying merchant from wallet

@@ -17,6 +17,8 @@ import { enrichOrderItems } from '../utils/orderItemEnricher.util.js';
 import { sendNotification } from '../services/notification.service.js';
 import { debitWallet, creditWallet, InsufficientBalanceError } from '../utils/wallet.util.js';
 import { getVendorSubscriptionState, resolvePlanPrice } from '../utils/subscription.util.js';
+import { grantVendorWelcomeCoins } from '../utils/vendorWelcomeCoins.util.js';
+import { setZeroCoinGate, syncVendorCoinBalance } from '../utils/vendorCoinSync.util.js';
 import { buildPlanSnapshot, syncOpenCycleWithPlan } from '../utils/orderUsage.util.js';
 
 // ─── Dashboard Stats ───
@@ -500,6 +502,14 @@ export const approveVendor = async (req, res) => {
 
     await vendor.save();
 
+    // Free onboarding coins (cashback-only, never withdrawable). Never blocks approval.
+    let welcomeCoins = 0;
+    try {
+      welcomeCoins = await grantVendorWelcomeCoins(vendor._id);
+    } catch (coinErr) {
+      logger.error(`[approveVendor] welcome coins failed for ${vendor._id}: ${coinErr.message}`);
+    }
+
     // Send notification to vendor
     sendNotification({
       recipientId: vendor._id,
@@ -507,7 +517,7 @@ export const approveVendor = async (req, res) => {
       fcmTokens: vendor.fcmTokens || [],
       type: 'approval',
       title: '✅ Store Verified!',
-      message: `Congratulations! Your store "${vendor.storeName}" is now live. Cashback rate: ${cashbackRate}%`,
+      message: `Congratulations! Your store "${vendor.storeName}" is now live. Cashback rate: ${cashbackRate}%${welcomeCoins > 0 ? `. ${welcomeCoins} free Zeebac coins added to give customer cashback.` : ''}`,
       icon: 'store',
       referenceId: vendor._id,
       referenceType: 'vendor',
@@ -1402,6 +1412,10 @@ export const updateRewardConfig = async (req, res) => {
     } = req.body;
 
     if (withdrawalFixedFee !== undefined) config.withdrawalFixedFee = Number(withdrawalFixedFee);
+    if (req.body.vendorWelcomeCoins !== undefined) config.vendorWelcomeCoins = Math.max(0, Number(req.body.vendorWelcomeCoins) || 0);
+    const gateChanged = req.body.deactivateStoreOnZeroCoins !== undefined
+      && Boolean(req.body.deactivateStoreOnZeroCoins) !== Boolean(config.deactivateStoreOnZeroCoins);
+    if (req.body.deactivateStoreOnZeroCoins !== undefined) config.deactivateStoreOnZeroCoins = Boolean(req.body.deactivateStoreOnZeroCoins);
 
     if (milestoneInterval !== undefined) config.milestoneInterval = Number(milestoneInterval);
     if (minScratchReward !== undefined) config.minScratchReward = Number(minScratchReward);
@@ -1443,6 +1457,15 @@ export const updateRewardConfig = async (req, res) => {
     if (isActive !== undefined) config.isActive = isActive;
     
     await config.save();
+    setZeroCoinGate(config.deactivateStoreOnZeroCoins);
+    if (gateChanged && config.deactivateStoreOnZeroCoins) {
+      // Make sure every store's coin balance is current before hiding anyone (background, non-blocking)
+      (async () => {
+        const vendors = await Vendor.find({}).select('_id').lean();
+        for (const v of vendors) await syncVendorCoinBalance({ vendorId: v._id });
+        logger.info(`[RewardConfig] Zero-coin store deactivation enabled; synced coin balance for ${vendors.length} vendor(s)`);
+      })().catch((e) => logger.error(`[RewardConfig] vendor coin sync failed: ${e.message}`));
+    }
     res.status(200).json({ success: true, data: config });
   } catch (error) {
     res.status(500).json({ success: false, message: 'Server Error' });

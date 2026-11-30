@@ -1,3 +1,4 @@
+import { isZeroCoinGateEnabled } from './vendorCoinSync.util.js';
 /**
  * Subscription utility module enforcing business rules:
  * - ACTIVE: Visible on user map/search + Cashback allowed (if wallet balance > 0)
@@ -147,10 +148,14 @@ export const getStoreVisibilityQuery = (additionalQuery = {}) => {
         },
       };
 
+  // Admin switch: hide stores whose cashback coins are exhausted (missing value = not yet synced → visible)
+  const coinGateFilter = isZeroCoinGateEnabled() ? { cashbackCoins: { $not: { $lte: 0 } } } : {};
+
   if (additionalOr && Array.isArray(additionalOr) && additionalOr.length > 0) {
     return {
       ...restQuery,
       ...retailerOnlyFilter,
+      ...coinGateFilter,
       status: 'Verified',
       $and: [
         { $or: additionalOr },
@@ -162,6 +167,7 @@ export const getStoreVisibilityQuery = (additionalQuery = {}) => {
   return {
     ...additionalQuery,
     ...retailerOnlyFilter,
+    ...coinGateFilter,
     status: 'Verified',
     $or: subConditions,
   };

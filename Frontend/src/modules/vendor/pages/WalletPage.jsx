@@ -495,7 +495,7 @@ export default function WalletPage() {
                         <span className="text-[10px] font-black uppercase tracking-wider bg-purple-100 text-purple-800 px-2 py-0.5 rounded-full">Automatic</span>
                       </div>
                       <p className="text-[11.5px] text-slate-500">
-                        1,000 Pts Issuance Limit (Cashback Dena) • 1,000 Pts Redemption Limit (Cashback Accept Karna) • Net = Issued - Redeemed
+                        Cashback you can give = your Zeebac coins (free onboarding coins + purchased + earned) • Free coins are for cashback only and cannot be withdrawn as cash
                       </p>
                     </div>
                   </div>

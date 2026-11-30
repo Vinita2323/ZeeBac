@@ -418,7 +418,7 @@ export default function DashboardPage() {
               </h2>
               {(() => {
                 const st = subscriptionInfo?.effectiveStatus;
-                const live = st === 'ACTIVE' || (st === 'EXPIRED' && subscriptionInfo?.inGracePeriod);
+                const live = (st === 'ACTIVE' || (st === 'EXPIRED' && subscriptionInfo?.inGracePeriod)) && !subscriptionInfo?.hiddenForNoCoins;
                 if (!subscriptionInfo || live) {
                   return (
                     <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
@@ -555,7 +555,9 @@ export default function DashboardPage() {
           </div>
           <div className="flex-1 min-w-0">
             <p className="text-[13px] font-bold text-on-surface">
-              {Number(subscriptionInfo.cashbackCoinsAvailable) <= 0
+              {subscriptionInfo.hiddenForNoCoins
+                ? t('Store inactive — your Zeebac coins are used up')
+                : Number(subscriptionInfo.cashbackCoinsAvailable) <= 0
                 ? t('Cashback coins are empty — customers are getting ₹0 cashback')
                 : subscriptionInfo.coinDaysLeft !== null && subscriptionInfo.coinDaysLeft !== undefined
                   ? `${t('Cashback coins running low')} — ${t('about')} ${subscriptionInfo.coinDaysLeft} ${subscriptionInfo.coinDaysLeft === 1 ? t('day') : t('days')} ${t('left')}`
@@ -566,7 +568,12 @@ export default function DashboardPage() {
               {Number(subscriptionInfo.avgDailyCashback) > 0 && (
                 <> · {t('You give about')} <strong>₹{Number(subscriptionInfo.avgDailyCashback).toLocaleString('en-IN')}</strong>/{t('day')}</>
               )}
-              . {t('When coins run out, customers receive reduced or no cashback. Buy Zeebac coins to keep giving full cashback.')}
+              .{' '}
+              {subscriptionInfo.hiddenForNoCoins
+                ? t('Your store is hidden from customers until you buy more Zeebac coins.')
+                : subscriptionInfo.zeroCoinDeactivation
+                  ? t('When coins reach 0, your store will be hidden from customers until you buy more. Buy Zeebac coins to stay live.')
+                  : t('When coins run out, customers receive reduced or no cashback. Buy Zeebac coins to keep giving full cashback.')}
             </p>
             <button
               onClick={() => navigate('/vendor/wallet')}

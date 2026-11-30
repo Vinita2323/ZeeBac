@@ -222,6 +222,48 @@ export default function RewardsManagerPage() {
           </div>
 
           <div className="bg-white rounded-2xl p-6 shadow-sm border border-outline-variant/20">
+            <h2 className="text-xl font-bold mb-1 text-on-surface">Vendor Zeebac Coins</h2>
+            <p className="text-sm text-on-surface-variant mb-6">
+              Free coins given at onboarding can only be used to give customer cashback. They can never be withdrawn or converted to cash.
+            </p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-bold text-on-surface-variant mb-2">Free Coins on Vendor Approval</label>
+                <input
+                  type="number"
+                  min="0"
+                  value={rules.vendorWelcomeCoins ?? 1000}
+                  onChange={(e) => setRules({ ...rules, vendorWelcomeCoins: Math.max(0, parseInt(e.target.value) || 0) })}
+                  className="w-full px-4 py-2 bg-surface-container-low border border-outline-variant/30 rounded-lg focus:outline-none focus:border-primary/50"
+                />
+                <p className="text-xs text-on-surface-variant mt-1.5">Credited once when you approve a vendor. Set 0 to stop giving free coins.</p>
+              </div>
+              <div>
+                <label className="block text-sm font-bold text-on-surface-variant mb-2">Make Store Inactive at 0 Coins</label>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={Boolean(rules.deactivateStoreOnZeroCoins)}
+                  onClick={() => setRules({ ...rules, deactivateStoreOnZeroCoins: !rules.deactivateStoreOnZeroCoins })}
+                  className={`w-full flex items-center justify-between px-4 py-2.5 rounded-lg border transition-colors cursor-pointer ${
+                    rules.deactivateStoreOnZeroCoins ? 'bg-rose-50 border-rose-300' : 'bg-surface-container-low border-outline-variant/30'
+                  }`}
+                >
+                  <span className={`text-sm font-bold ${rules.deactivateStoreOnZeroCoins ? 'text-rose-700' : 'text-on-surface-variant'}`}>
+                    {rules.deactivateStoreOnZeroCoins ? 'ON — stores with 0 coins are hidden' : 'OFF — stores stay visible at 0 coins'}
+                  </span>
+                  <span className={`relative inline-flex h-6 w-11 rounded-full transition-colors ${rules.deactivateStoreOnZeroCoins ? 'bg-rose-500' : 'bg-slate-300'}`}>
+                    <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${rules.deactivateStoreOnZeroCoins ? 'left-[22px]' : 'left-0.5'}`} />
+                  </span>
+                </button>
+                <p className="text-xs text-on-surface-variant mt-1.5">
+                  When ON, a store that uses up all its Zeebac coins disappears from customer search until it buys more coins.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl p-6 shadow-sm border border-outline-variant/20">
             <h2 className="text-xl font-bold mb-6 text-on-surface">Revenue & Referral Config</h2>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
               <div>

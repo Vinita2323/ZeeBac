@@ -1,5 +1,6 @@
 import Wallet from '../models/Wallet.js';
 import { scheduleCashbackShortfallAlert } from './cashbackShortfall.util.js';
+import { syncVendorCoinBalance } from './vendorCoinSync.util.js';
 import WalletTransaction from '../models/WalletTransaction.js';
 
 // Thrown when a debit is attempted against a wallet that doesn't have enough
@@ -183,6 +184,7 @@ export const debitWallet = async ({
       bucketSplit: res.split,
       ...gateway,
     }], { session });
+    await syncVendorCoinBalance({ vendorId: ownerId, wallet: res.wallet, session });
     return Wallet.hydrate(res.wallet);
   }
 
@@ -215,6 +217,7 @@ export const debitWallet = async ({
     ...gateway,
   }], { session });
 
+  if (isVendorType(ownerType)) await syncVendorCoinBalance({ vendorId: ownerId, wallet: updatedWallet, session });
   return updatedWallet;
 };
 
@@ -263,6 +266,7 @@ export const debitVendorCashbackCoins = async ({
     description: res.taken < cleanAmount ? `${description} (limited to available coins: ${res.taken} of ${cleanAmount})` : description,
     bucketSplit: res.split,
   }], { session });
+  await syncVendorCoinBalance({ vendorId, wallet: res.wallet, session });
   if (res.taken < cleanAmount) {
     scheduleCashbackShortfallAlert({ session, vendorId, requested: cleanAmount, funded: res.taken, referenceId, referenceType });
   }
@@ -333,6 +337,7 @@ export const creditWallet = async ({
     ...gateway,
   }], { session });
 
+  if (isVendorType(ownerType)) await syncVendorCoinBalance({ vendorId: ownerId, wallet, session });
   return wallet;
 };
 

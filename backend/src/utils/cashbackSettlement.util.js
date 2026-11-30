@@ -29,8 +29,16 @@ export const getVendorIssuanceCapacity = (vendor) => {
   const cashbackRedeemed = Math.round((Number(vendor.cashbackRedeemed) || 0) * 100) / 100;
   const cashbackIssued = Math.round((Number(vendor.cashbackIssued) || 0) * 100) / 100;
 
-  const totalCapacity = Math.round((initialIssuanceLimit + cashbackRedeemed) * 100) / 100;
-  const remainingCapacity = Math.max(0, Math.round((totalCapacity - cashbackIssued) * 100) / 100);
+  // Coins model: a store can issue as much cashback as it has Zeebac coins (free welcome coins +
+  // purchased + earned). Vendor.cashbackCoins mirrors the wallet; fall back to the legacy
+  // credit-style limit only for stores whose coin balance has not been synced yet.
+  const hasCoinBalance = vendor.cashbackCoins !== undefined && vendor.cashbackCoins !== null;
+  const remainingCapacity = hasCoinBalance
+    ? Math.max(0, Math.round(Number(vendor.cashbackCoins) * 100) / 100)
+    : Math.max(0, Math.round((initialIssuanceLimit + cashbackRedeemed - cashbackIssued) * 100) / 100);
+  const totalCapacity = hasCoinBalance
+    ? Math.round((cashbackIssued + remainingCapacity) * 100) / 100
+    : Math.round((initialIssuanceLimit + cashbackRedeemed) * 100) / 100;
 
   return {
     totalCapacity,

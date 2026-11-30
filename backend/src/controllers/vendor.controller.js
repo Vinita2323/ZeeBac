@@ -17,6 +17,7 @@ import OtpVerification from '../models/OtpVerification.js';
 import AdminUser from '../models/AdminUser.js';
 import B2BInvoice from '../models/B2BInvoice.js';
 import Order from '../models/Order.js';
+import Review from '../models/Review.js';
 import Notification from '../models/Notification.js';
 import GstFiling from '../models/GstFiling.js';
 import bcrypt from 'bcryptjs';
@@ -24,6 +25,8 @@ import {
   validateGst, validateFssai, validatePan, validateAadhaar, normalizeAadhaar, normalizePan, validateAccountNumber, validateIfsc, validateUpi,
   collectDocumentErrors, normalizeGst, normalizeFssai, normalizeAccountNumber, normalizeIfsc,
 } from '../utils/documentValidators.js';
+import { ensureVendorWelcomeCoins } from '../utils/vendorWelcomeCoins.util.js';
+import { isZeroCoinGateEnabled, syncVendorCoinBalance } from '../utils/vendorCoinSync.util.js';
 import logger from '../utils/logger.js';
 import { sendOtpSms } from '../utils/sms.util.js';
 import { verifyOtpOnly } from './auth.controller.js';
@@ -967,9 +970,69 @@ export const getVendorCustomers = async (req, res) => {
       { $sort: { lastTransactionDate: -1 } }
     ]);
 
+    // Online orders are stored as Orders (not Transactions) — include their customers too
+    const ordersAggr = await Order.aggregate([
+      {
+        $match: {
+          vendorId: { $in: [vendorObjectId, String(vendorId)] },
+          orderStatus: { $nin: ['CANCELLED', 'FAILED_DELIVERY'] },
+          customerId: { $ne: null },
+        },
+      },
+      {
+        $group: {
+          _id: '$customerId',
+          totalSpent: { $sum: { $ifNull: ['$finalPayableAmount', '$totalAmount'] } },
+          totalTransactions: { $sum: 1 },
+          lastTransactionDate: { $max: '$createdAt' },
+          customerName: { $first: { $ifNull: ['$customerName', '$customerDetails.name'] } },
+          customerPhone: { $first: { $ifNull: ['$customerPhone', '$customerDetails.phone'] } },
+        },
+      },
+    ]);
+
+    const byCustomer = new Map();
+    for (const c of customersAggr) byCustomer.set(String(c._id), { ...c, onlineOrders: 0 });
+    for (const o of ordersAggr) {
+      const key = String(o._id);
+      const existing = byCustomer.get(key);
+      if (existing) {
+        existing.totalSpent = Math.round(((existing.totalSpent || 0) + (o.totalSpent || 0)) * 100) / 100;
+        existing.totalTransactions = (existing.totalTransactions || 0) + o.totalTransactions;
+        existing.onlineOrders = o.totalTransactions;
+        if (new Date(o.lastTransactionDate) > new Date(existing.lastTransactionDate)) existing.lastTransactionDate = o.lastTransactionDate;
+        existing.customerName = existing.customerName || o.customerName;
+        existing.customerPhone = existing.customerPhone || o.customerPhone;
+      } else {
+        byCustomer.set(key, { ...o, onlineOrders: o.totalTransactions, reviewRating: 0 });
+      }
+    }
+
+    // Fill missing names / Zeebac IDs / ratings from the user & review records
+    const merged = [...byCustomer.values()];
+    const missingIds = merged.filter((c) => !c.customerZeebacId || !c.customerName).map((c) => c._id).filter(Boolean);
+    if (missingIds.length) {
+      const users = await User.find({ _id: { $in: missingIds } }).select('name phone zeebacId').lean();
+      const uMap = new Map(users.map((u) => [String(u._id), u]));
+      for (const c of merged) {
+        const u = uMap.get(String(c._id));
+        if (!u) continue;
+        c.customerName = c.customerName || u.name;
+        c.customerPhone = c.customerPhone || u.phone;
+        c.customerZeebacId = c.customerZeebacId || u.zeebacId;
+      }
+    }
+    const orderOnly = merged.filter((c) => c.onlineOrders && !c.reviewRating).map((c) => c._id);
+    if (orderOnly.length) {
+      const reviews = await Review.find({ vendorId: vendorObjectId, customerId: { $in: orderOnly }, isVisible: true }).select('customerId rating').lean().catch(() => []);
+      const rMap = new Map(reviews.map((r) => [String(r.customerId), r.rating]));
+      for (const c of merged) if (rMap.has(String(c._id))) c.reviewRating = rMap.get(String(c._id));
+    }
+    merged.sort((a, b) => new Date(b.lastTransactionDate) - new Date(a.lastTransactionDate));
+
     res.status(200).json({
       success: true,
-      data: customersAggr
+      data: merged
     });
   } catch (error) {
     logger.error(`Error in getVendorCustomers: ${error.message}`);
@@ -2426,6 +2489,8 @@ export const getVendorWallet = async (req, res) => {
   try {
     const vendor = await Vendor.findById(req.user.id);
     if (!vendor) return res.status(404).json({ success: false, message: 'Vendor not found' });
+    // Approved before the welcome-coins feature? Grant the free coins once (no-op if already given).
+    await ensureVendorWelcomeCoins(vendor);
     const wallet = await getOrCreateWallet(vendor._id, 'Vendor', vendor.zeebacId);
     
     // Get recent ledger
@@ -3187,6 +3252,13 @@ export const getVendorSubscriptionStatus = async (req, res) => {
     const vendor = await Vendor.findById(req.user.id);
     if (!vendor) return res.status(404).json({ success: false, message: 'Vendor not found' });
 
+    // Approved before the welcome-coins feature? Grant the free coins once now.
+    const justGranted = await ensureVendorWelcomeCoins(vendor);
+    if (justGranted > 0) {
+      vendor.welcomeCoinsGranted = true;
+      vendor.welcomeCoinsAmount = justGranted;
+    }
+
     const wallet = await Wallet.findOne({ ownerId: vendor._id, ownerType: 'Vendor' });
     const balance = wallet ? (wallet.balance || 0) : 0;
     const subState = getVendorSubscriptionState(vendor, balance);
@@ -3207,6 +3279,11 @@ export const getVendorSubscriptionStatus = async (req, res) => {
     const coinDaysLeft = avgDailyCashback > 0 ? Math.floor(cashbackCoinsAvailable / avgDailyCashback) : null;
     const LOW_COIN_FLOOR = 200; // ₹ — warn even with no recent history
     const LOW_COIN_DAYS = 3;
+    if (vendor.cashbackCoins !== cashbackCoinsAvailable) {
+      await syncVendorCoinBalance({ vendorId: vendor._id, wallet });
+    }
+    const zeroCoinDeactivation = isZeroCoinGateEnabled();
+    const hiddenForNoCoins = zeroCoinDeactivation && cashbackCoinsAvailable <= 0;
     const coinsLow = cashbackCoinsAvailable <= 0
       || (coinDaysLeft !== null ? coinDaysLeft < LOW_COIN_DAYS : cashbackCoinsAvailable < LOW_COIN_FLOOR);
 
@@ -3223,6 +3300,10 @@ export const getVendorSubscriptionStatus = async (req, res) => {
         avgDailyCashback,
         coinDaysLeft,
         coinsLow,
+        zeroCoinDeactivation,
+        hiddenForNoCoins,
+        welcomeCoinsGranted: Boolean(vendor.welcomeCoinsGranted),
+        welcomeCoinsAmount: vendor.welcomeCoinsAmount || 0,
         storeName: vendor.storeName,
         shopType: vendor.shopType,
         isNewUserBonusEligible,
