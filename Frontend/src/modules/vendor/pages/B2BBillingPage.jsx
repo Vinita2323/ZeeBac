@@ -946,7 +946,7 @@ export default function B2BBillingPage() {
 
 
   return (
-    <div className="mesh-gradient min-h-screen text-on-surface font-body-lg pb-24 text-left">
+    <div className="mesh-gradient min-h-screen text-on-surface font-body-lg pb-[calc(7rem+env(safe-area-inset-bottom))] md:pb-24 text-left overflow-x-hidden">
       {/* ── PRINT STYLES FOR THERMAL RECEIPT ── */}
       <style>{`
         @media print {
@@ -972,12 +972,12 @@ export default function B2BBillingPage() {
       {/* ── TOP HEADER & MODE SWITCHER ── */}
       <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md px-3 sm:px-4 py-3 border-b border-slate-100 shadow-xs">
         <div className="max-w-[1100px] mx-auto flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-purple-700 to-indigo-800 text-white flex items-center justify-center font-black shadow-md shrink-0">
               <span className="material-symbols-outlined text-[24px]">point_of_sale</span>
             </div>
-            <div>
-              <div className="flex items-center gap-2">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                 <h1 className="font-display font-black text-[16px] sm:text-[18px] text-slate-900 leading-tight">
                   {isWholesaleMerchant ? 'Zeebac Wholesale POS' : 'Zeebac Retail POS'}
                 </h1>
@@ -985,7 +985,7 @@ export default function B2BBillingPage() {
                   {activeTab === 'retail' ? 'B2C Counter POS' : activeTab === 'wholesale' ? 'B2B Wholesale' : activeTab === 'ledger' ? 'Stock Putaway & Audit' : 'Invoices'}
                 </span>
               </div>
-              <p className="text-[11px] text-slate-500 font-medium">
+              <p className="text-[11px] text-slate-500 font-medium truncate">
                 {activeTab === 'retail'
                   ? 'Cashier Billing • Instant Customer Wallet Cashback Points'
                   : activeTab === 'ledger'
@@ -998,7 +998,7 @@ export default function B2BBillingPage() {
           </div>
 
           {/* Mode Navigation Tabs */}
-          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-2xl overflow-x-auto hide-scrollbar">
+          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-2xl overflow-x-auto hide-scrollbar no-scrollbar w-full md:w-auto max-w-full [&>button]:shrink-0 [scrollbar-width:none]">
             {!isWholesaleMerchant && (
               <button
                 onClick={() => handleTabSelect('retail')}

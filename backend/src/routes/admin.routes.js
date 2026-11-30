@@ -25,7 +25,6 @@ import {
   getVendorCategoryBreakdown,
   getWalletStats,
   getAllWalletTransactions,
-  getFraudAlerts,
   getPeakActivityHours,
   getRewardConfig,
   updateRewardConfig,
@@ -46,6 +45,17 @@ import {
 import { getReferralStats } from '../controllers/referral.controller.js';
 import { getAdminLegalContent, updateAdminLegalContent } from '../controllers/platformContent.controller.js';
 import { protect, requireRole } from '../middlewares/auth.middleware.js';
+import {
+  listFraudAlerts,
+  getFraudAlertDetail,
+  updateFraudAlertStatus,
+  addFraudAlertNote,
+  takeFraudAlertAction,
+  triggerFraudScan,
+  getFraudConfig,
+  updateFraudConfig,
+  getFraudAuditLogs,
+} from '../controllers/fraud.controller.js';
 
 import {
   adminCreateTicket,
@@ -190,7 +200,15 @@ router.get('/wallet/stats',            getWalletStats);
 router.get('/wallet/transactions',     getAllWalletTransactions);
 
 // ─── Fraud Detection (Phase F) ───
-router.get('/fraud/alerts',            getFraudAlerts);
+router.get('/fraud/alerts',                 listFraudAlerts);
+router.get('/fraud/alerts/:id',             getFraudAlertDetail);
+router.patch('/fraud/alerts/:id/status',    updateFraudAlertStatus);
+router.post('/fraud/alerts/:id/notes',      addFraudAlertNote);
+router.post('/fraud/alerts/:id/actions',    takeFraudAlertAction);
+router.post('/fraud/scan',                  triggerFraudScan);
+router.get('/fraud/config',                 getFraudConfig);
+router.put('/fraud/config',                 updateFraudConfig);
+router.get('/fraud/audit-logs',             getFraudAuditLogs);
 
 // ─── Peak Activity Heatmap ───
 router.get('/analytics/peak-hours', getPeakActivityHours);

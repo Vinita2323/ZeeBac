@@ -9,6 +9,7 @@ import { initSocket } from './socket/socket.js';
 import { startRiderPresenceSweep } from './utils/riderPresence.util.js';
 import { startBroadcastScheduler } from './utils/adminBroadcast.util.js';
 import { refreshZeroCoinGate } from './utils/vendorCoinSync.util.js';
+import { startFraudScanScheduler } from './utils/fraudDetection.util.js';
 import './models/RewardConfig.js';
 
 const PORT = process.env.PORT || 5000;
@@ -24,6 +25,9 @@ connectDB().then(() => {
 
   // Sends admin notifications that were scheduled for later
   startBroadcastScheduler();
+
+  // Periodic fraud scan (flags only — admins review every alert before any action)
+  startFraudScanScheduler();
 
   // Load admin's "hide stores at 0 coins" switch before serving store searches
   refreshZeroCoinGate();

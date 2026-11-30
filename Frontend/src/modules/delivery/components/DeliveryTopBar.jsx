@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import useDeliveryStore from '../../../store/useDeliveryStore';
 import { DeliveryAPI } from '../../../services/api';
-import { toast } from 'react-hot-toast';
+import { toast } from 'react-hot-toast';
+
 import useSupportConfig, { toTelHref } from '../../../hooks/useSupportConfig';
 
 export default function DeliveryTopBar({ onToggleOnline, isTogglingOnline, activeOrder }) {
@@ -23,7 +24,7 @@ export default function DeliveryTopBar({ onToggleOnline, isTogglingOnline, activ
     }
 
     if (isOnline && activeOrder) {
-      toast.error('Active delivery chal rahi hai! Delivery complete hone ke baad hi offline ja sakte hain.');
+      toast.error('A delivery is in progress! You can go offline only after completing it.');
       return;
     }
 
@@ -149,7 +150,7 @@ export default function DeliveryTopBar({ onToggleOnline, isTogglingOnline, activ
                 Emergency SOS & Rider Safety
               </h3>
               <p className="text-xs text-slate-500 mt-1">
-                Aapki suraksha sabse pehle hai. Kisi bhi aapatkalin sthiti me niche diye gaye numbers par sampark karein.
+                Your safety comes first. In any emergency, contact the numbers below.
               </p>
             </div>
 

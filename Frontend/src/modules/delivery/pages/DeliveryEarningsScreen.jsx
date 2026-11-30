@@ -70,7 +70,7 @@ export default function DeliveryEarningsScreen() {
     // Check if Cash-in-Hand is pending
     const currentCash = earningsData?.cashInHand || 0;
     if (currentCash > 0) {
-      toast.error(`Withdrawal locked! Pehle aapko ₹${currentCash.toLocaleString('en-IN')} Cash-in-Hand deposit/settle karna hoga.`);
+      toast.error(`Withdrawal locked! You must first deposit/settle ₹${currentCash.toLocaleString('en-IN')} Cash-in-Hand.`);
       setShowWithdrawModal(false);
       setDepositAmount(String(currentCash));
       setShowDepositModal(true);
@@ -188,7 +188,7 @@ export default function DeliveryEarningsScreen() {
                   Cash in Hand: ₹{(earningsData?.cashInHand || 0).toLocaleString('en-IN')} (Limit: ₹{(earningsData?.maxCashLimit || 1500).toLocaleString('en-IN')})
                 </h4>
                 <p className="text-xs text-rose-800 font-medium mt-0.5 leading-snug">
-                  COD floating cash limit paar ho chuka hai. Naye orders pause hain aur earning withdrawal tab tak locked rahega jab tak aap cash deposit nahi kar dete.
+                  COD floating cash limit exceeded. New orders are paused and earnings withdrawal stays locked until you deposit the cash.
                 </p>
                 <button
                   type="button"
@@ -259,7 +259,7 @@ export default function DeliveryEarningsScreen() {
               <button
                 onClick={() => {
                   if (cashInHand > 0) {
-                    toast.error(`Withdrawal locked! Pehle ₹${cashInHand.toLocaleString('en-IN')} Cash-in-Hand deposit karein.`);
+                    toast.error(`Withdrawal locked! Deposit ₹${cashInHand.toLocaleString('en-IN')} Cash-in-Hand first.`);
                     setDepositAmount(String(cashInHand));
                     setShowDepositModal(true);
                   } else {
@@ -544,19 +544,19 @@ export default function DeliveryEarningsScreen() {
                 </div>
                 {total <= 0 ? (
                   <p className="text-[11px] text-rose-700 font-semibold leading-snug">
-                    Pocket balance ₹0 hai. Cash deposit karne ke liye Online UPI use karein.
+                    Pocket balance is ₹0. Use Online UPI to deposit cash.
                   </p>
                 ) : total < (earningsData?.cashInHand || 0) ? (
                   <p className="text-[11px] text-amber-800 leading-snug">
-                    Pocket se max ₹{total.toLocaleString('en-IN')} settle hoga. Baaki ₹{Math.round(((earningsData?.cashInHand || 0) - total) * 100) / 100} ke liye{' '}
+                    A maximum of ₹{total.toLocaleString('en-IN')} will be settled from your pocket. For the remaining ₹{Math.round(((earningsData?.cashInHand || 0) - total) * 100) / 100}, use{' '}
                     <button type="button" onClick={() => setDepositMethod('UPI')} className="font-black text-emerald-700 underline cursor-pointer">
                       Online UPI
                     </button>{' '}
-                    use karein.
+                    .
                   </p>
                 ) : (
                   <p className="text-[11px] text-slate-500 leading-snug">
-                    Aapke pocket balance me se cash amount turant deduct ho jayegi aur Cash in Hand clear ho jayega.
+                    The cash amount will be deducted instantly from your pocket balance and your Cash in Hand will be cleared.
                   </p>
                 )}
               </div>

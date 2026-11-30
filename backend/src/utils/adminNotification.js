@@ -1,4 +1,3 @@
-import mongoose from 'mongoose';
 import AdminUser from '../models/AdminUser.js';
 import Notification from '../models/Notification.js';
 import logger from './logger.js';
@@ -52,33 +51,12 @@ export const notifyAdmins = async (type, title, message, extra = {}) => {
  */
 export const checkAndNotifyFraud = async (txn) => {
   try {
-    // Rule 1: High Value Transaction (>= 50,000)
-    if (txn.amount >= 50000) {
-      await notifyAdmins(
-        'FRAUD_ALERT', 
-        'High Value Transaction', 
-        `A transaction of ₹${txn.amount.toLocaleString()} was flagged at ${txn.vendorName || 'a store'}.`
-      );
-    }
-
-    // Rule 2: High Volume (Vendor > 10 txns in last hour)
-    const Transaction = mongoose.models.Transaction; // Use cached model
-    if (Transaction && txn.vendorId) {
-      const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
-      const count = await Transaction.countDocuments({
-        vendorId: txn.vendorId,
-        createdAt: { $gte: oneHourAgo }
-      });
-
-      // If this is the 11th transaction in the hour, fire alert (so it only fires once per burst ideally, or we can just fire if count >= 11)
-      if (count === 11) {
-        await notifyAdmins(
-          'FRAUD_ALERT', 
-          'High Volume Alert', 
-          `Vendor ${txn.vendorName || 'ID '+txn.vendorId} received over 10 transactions in the last hour.`
-        );
-      }
-    }
+    // Runs the configurable fraud rules (thresholds live in Admin → Fraud Detection → Settings).
+    // This only creates alerts for admin review; it never suspends or bans anyone.
+    // Imported lazily to avoid a circular import (the detector notifies admins via this file).
+    if (!txn) return;
+    const { queueFraudScan } = await import('./fraudDetection.util.js');
+    queueFraudScan();
   } catch (error) {
     logger.error(`checkAndNotifyFraud error: ${error.message}`);
   }

@@ -508,10 +508,16 @@ export const AdminAPI = {
     return res.data;
   },
   // Phase F: Fraud Detection
-  getFraudAlerts: async () => {
-    const res = await apiClient.get('/admin/fraud/alerts');
-    return res.data;
-  },
+  getFraudAlerts: async (params = {}) => (await apiClient.get('/admin/fraud/alerts', { params })).data,
+  getFraudAlertDetail: async (id) => (await apiClient.get(`/admin/fraud/alerts/${id}`)).data,
+  updateFraudAlertStatus: async (id, status, note = '') =>
+    (await apiClient.patch(`/admin/fraud/alerts/${id}/status`, { status, note })).data,
+  addFraudAlertNote: async (id, text) => (await apiClient.post(`/admin/fraud/alerts/${id}/notes`, { text })).data,
+  takeFraudAlertAction: async (id, payload) => (await apiClient.post(`/admin/fraud/alerts/${id}/actions`, payload)).data,
+  runFraudScan: async () => (await apiClient.post('/admin/fraud/scan')).data,
+  getFraudConfig: async () => (await apiClient.get('/admin/fraud/config')).data,
+  updateFraudConfig: async (config) => (await apiClient.put('/admin/fraud/config', config)).data,
+  getFraudAuditLogs: async (params = {}) => (await apiClient.get('/admin/fraud/audit-logs', { params })).data,
   // Phase G: Support Tickets
   getAllTickets: async (status = 'All', userType = 'All', search = '') => {
     const params = new URLSearchParams();

@@ -532,8 +532,8 @@ export default function OrderTrackingScreen() {
                 </p>
                 <p className="text-[11px] text-slate-600">
                   {isDelivered
-                    ? 'Aapke Zeebac Wallet me 1 Point = ₹1 credit ho chuka hai. Kisi bhi partner store par use karein!'
-                    : 'Order deliver hote hi ye points aapke wallet me automatic credit honge.'}
+                    ? 'Points have been credited to your Zeebac Wallet (1 Point = ₹1). Use them at any partner store!'
+                    : 'These points will be credited to your wallet automatically once the order is delivered.'}
                 </p>
               </div>
             </>

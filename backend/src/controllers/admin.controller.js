@@ -20,6 +20,7 @@ import { getVendorSubscriptionState, resolvePlanPrice } from '../utils/subscript
 import { grantVendorWelcomeCoins } from '../utils/vendorWelcomeCoins.util.js';
 import { setZeroCoinGate, syncVendorCoinBalance } from '../utils/vendorCoinSync.util.js';
 import { buildPlanSnapshot, syncOpenCycleWithPlan } from '../utils/orderUsage.util.js';
+import { writeAudit } from '../utils/sellerSettlement.util.js';
 
 // ─── Dashboard Stats ───
 export const getDashboardStats = async (req, res) => {
@@ -826,11 +827,20 @@ export const suspendUser = async (req, res) => {
       return res.status(404).json({ success: false, message: 'User not found' });
     }
 
+    const previousStatus = user.status;
     user.status = 'Suspended';
     user.statusReason = String(reason || '').trim();
     user.statusUpdatedAt = new Date();
     user.refreshToken = null;
     await user.save();
+    await writeAudit(req, {
+      action: 'USER_SUSPENDED',
+      entityType: 'User',
+      entityId: user._id,
+      before: { status: previousStatus },
+      after: { status: user.status },
+      meta: { reason: user.statusReason || req.body?.reason || '', name: user.name, ...(req.auditMeta || {}) },
+    });
 
     res.status(200).json({
       success: true,
@@ -853,11 +863,20 @@ export const blockUser = async (req, res) => {
       return res.status(404).json({ success: false, message: 'User not found' });
     }
 
+    const previousStatus = user.status;
     user.status = 'Banned';
     user.statusReason = String(reason || '').trim();
     user.statusUpdatedAt = new Date();
     user.refreshToken = null;
     await user.save();
+    await writeAudit(req, {
+      action: 'USER_BANNED',
+      entityType: 'User',
+      entityId: user._id,
+      before: { status: previousStatus },
+      after: { status: user.status },
+      meta: { reason: user.statusReason || req.body?.reason || '', name: user.name, ...(req.auditMeta || {}) },
+    });
 
     res.status(200).json({
       success: true,
@@ -879,10 +898,19 @@ export const unsuspendUser = async (req, res) => {
       return res.status(404).json({ success: false, message: 'User not found' });
     }
 
+    const previousStatus = user.status;
     user.status = 'Active';
     user.statusReason = '';
     user.statusUpdatedAt = new Date();
     await user.save();
+    await writeAudit(req, {
+      action: 'USER_REACTIVATED',
+      entityType: 'User',
+      entityId: user._id,
+      before: { status: previousStatus },
+      after: { status: user.status },
+      meta: { reason: user.statusReason || req.body?.reason || '', name: user.name, ...(req.auditMeta || {}) },
+    });
 
     res.status(200).json({
       success: true,
@@ -1252,83 +1280,7 @@ export const getAllWalletTransactions = async (req, res) => {
   }
 };
 
-// ─── Fraud Detection (Phase F) ───
-
-export const getFraudAlerts = async (req, res) => {
-  try {
-    // 1. Flagged Accounts (Suspended or Banned Users)
-    const flaggedUsers = await User.find({ status: { $in: ['Suspended', 'Banned'] } })
-      .select('name zeebacId status')
-      .limit(10);
-    
-    const flaggedAccounts = flaggedUsers.map(user => ({
-      id: user.zeebacId || user._id.toString().substring(0, 8),
-      name: user.name,
-      type: 'Customer',
-      flag: 'Account Suspended/Banned',
-      status: user.status
-    }));
-
-    // 2. High Value Transactions (>= ₹50,000)
-    const highValueTxns = await Transaction.find({ amount: { $gte: 50000 } })
-      .populate('customerId', 'status')
-      .populate('vendorId', 'status')
-      .sort({ createdAt: -1 })
-      .limit(20);
-
-    const activeHighValueTxns = highValueTxns.filter(txn => {
-      const uStatus = txn.customerId?.status || 'Active';
-      const vStatus = txn.vendorId?.status || 'Active';
-      return uStatus === 'Active' && vStatus === 'Active';
-    }).slice(0, 5);
-
-    const highValueAlerts = activeHighValueTxns.map(txn => ({
-      id: txn._id.toString(),
-      type: 'High Value',
-      description: `Transaction of ₹${txn.amount.toLocaleString()}`,
-      vendor: txn.vendorName,
-      user: txn.customerName,
-      time: new Date(txn.createdAt).toLocaleString(),
-      risk: 'High'
-    }));
-
-    // 3. High Frequency Alerts (Vendor with > 10 txns in last 1 hour)
-    const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
-    const freqTxns = await Transaction.aggregate([
-      { $match: { createdAt: { $gte: oneHourAgo } } },
-      { $group: { _id: '$vendorId', vendorName: { $first: '$vendorName' }, count: { $sum: 1 } } },
-      { $match: { count: { $gt: 10 } } }
-    ]);
-
-    const highFreqAlerts = freqTxns.map(ft => ({
-      id: ft._id.toString(),
-      type: 'High Volume',
-      description: `${ft.count} transactions in the last hour`,
-      vendor: ft.vendorName,
-      time: 'Last 1 Hour',
-      risk: 'Critical'
-    }));
-
-    const alerts = [...highValueAlerts, ...highFreqAlerts];
-    
-    let riskLevel = 'Low';
-    if (alerts.length > 0 && alerts.length <= 2) riskLevel = 'Medium';
-    else if (alerts.length > 2 && alerts.length <= 5) riskLevel = 'High';
-    else if (alerts.length > 5) riskLevel = 'Critical';
-
-    res.status(200).json({
-      success: true,
-      data: {
-        alerts,
-        flaggedAccounts,
-        riskLevel
-      }
-    });
-  } catch (error) {
-    logger.error(`Error in getFraudAlerts: ${error.message}`);
-    res.status(500).json({ success: false, message: 'Server Error' });
-  }
-};
+// ─── Fraud Detection: see controllers/fraud.controller.js ───
 
 // ─── Peak Activity Hours Heatmap ───
 export const getPeakActivityHours = async (req, res) => {
@@ -1778,20 +1730,32 @@ export const processPayout = async (req, res) => {
 };
 
 // ─── Refund Transaction (Phase 4 Reversal Path) ───
-export const refundTransaction = async (req, res) => {
+/**
+ * Finds a transaction by Mongo _id or by its human-readable transactionId (e.g. "TXN-...").
+ */
+export const findTransactionByAnyId = async (id) => {
+  if (!id) return null;
+  if (mongoose.isValidObjectId(id)) {
+    const byId = await Transaction.findById(id);
+    if (byId) return byId;
+  }
+  return Transaction.findOne({ transactionId: String(id).trim() });
+};
+
+/**
+ * Refunds a transaction: reverses the customer's cashback, credits it back to the vendor,
+ * marks the transaction Refunded and writes an audit log entry.
+ * Throws an Error with `.status` for expected failures.
+ */
+export const refundTransactionCore = async (req, tx, reason, meta = {}) => {
+  if (tx.status !== 'Approved' && tx.status !== 'Success') {
+    const err = new Error(`Transaction cannot be refunded (current status: ${tx.status})`);
+    err.status = 400;
+    throw err;
+  }
+  const before = { status: tx.status };
   const session = await mongoose.startSession();
   try {
-    const { id } = req.params;
-    const { reason } = req.body || {};
-
-    const tx = await Transaction.findById(id);
-    if (!tx) {
-      return res.status(404).json({ success: false, message: 'Transaction not found' });
-    }
-    if (tx.status !== 'Approved' && tx.status !== 'Success') {
-      return res.status(400).json({ success: false, message: `Transaction cannot be refunded (current status: ${tx.status})` });
-    }
-
     await session.withTransaction(async () => {
       // 1. Debit cashback earned from customer wallet
       try {
@@ -1830,36 +1794,62 @@ export const refundTransaction = async (req, res) => {
       tx.status = 'Refunded';
       tx.refundedAt = new Date();
       tx.refundReason = reason || 'Admin initiated refund';
+      tx.reviewedBy = mongoose.isValidObjectId(req?.user?.id) ? req.user.id : tx.reviewedBy;
+      tx.reviewedAt = new Date();
       await tx.save({ session });
     });
-
-    logger.info(`[Refund] Transaction ${tx.transactionId} refunded successfully by Admin`);
-
-    // Notify Customer & Vendor
-    sendNotification({
-      recipientId: tx.customerId,
-      recipientType: 'customer',
-      type: 'system',
-      title: '🔄 Cashback Refunded',
-      message: `Transaction ${tx.transactionId} for ₹${tx.amount} was refunded by admin.`,
-      icon: 'replay',
-    });
-
-    sendNotification({
-      recipientId: tx.vendorId,
-      recipientType: 'vendor',
-      type: 'system',
-      title: '🔄 Transaction Refunded',
-      message: `Transaction ${tx.transactionId} was refunded. ₹${tx.cashbackAmount} cashback has been credited back to your wallet.`,
-      icon: 'replay',
-    });
-
-    res.status(200).json({ success: true, message: 'Transaction refunded successfully', data: tx });
-  } catch (error) {
-    logger.error(`Error in refundTransaction: ${error.message}`);
-    res.status(500).json({ success: false, message: 'Server Error processing refund', error: error.message });
   } finally {
     session.endSession();
+  }
+
+  logger.info(`[Refund] Transaction ${tx.transactionId} refunded successfully by Admin`);
+  await writeAudit(req, {
+    action: 'TRANSACTION_REFUNDED',
+    entityType: 'Transaction',
+    entityId: tx.transactionId || tx._id,
+    vendorId: tx.vendorId,
+    amount: tx.amount,
+    before,
+    after: { status: 'Refunded', cashbackReversed: tx.cashbackAmount },
+    meta: { reason: tx.refundReason, customerId: tx.customerId, ...meta },
+  });
+
+  // Notify Customer & Vendor
+  sendNotification({
+    recipientId: tx.customerId,
+    recipientType: 'customer',
+    type: 'system',
+    title: '🔄 Cashback Refunded',
+    message: `Transaction ${tx.transactionId} for ₹${tx.amount} was refunded by admin.`,
+    icon: 'replay',
+  });
+
+  sendNotification({
+    recipientId: tx.vendorId,
+    recipientType: 'vendor',
+    type: 'system',
+    title: '🔄 Transaction Refunded',
+    message: `Transaction ${tx.transactionId} was refunded. ₹${tx.cashbackAmount} cashback has been credited back to your wallet.`,
+    icon: 'replay',
+  });
+  return tx;
+};
+
+export const refundTransaction = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { reason } = req.body || {};
+
+    const tx = await findTransactionByAnyId(id);
+    if (!tx) {
+      return res.status(404).json({ success: false, message: 'Transaction not found' });
+    }
+    await refundTransactionCore(req, tx, reason);
+    res.status(200).json({ success: true, message: 'Transaction refunded successfully', data: tx });
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ success: false, message: error.message });
+    logger.error(`Error in refundTransaction: ${error.message}`);
+    res.status(500).json({ success: false, message: 'Server Error processing refund', error: error.message });
   }
 };
 

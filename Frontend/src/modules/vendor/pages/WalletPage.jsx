@@ -1073,7 +1073,7 @@ export default function WalletPage() {
                   className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-mono text-sm font-bold text-slate-900 focus:bg-white outline-none"
                 />
                 <p className="text-[10.5px] text-gray-400 mt-1">
-                  Jab aap Zeebac points claim karenge, paise direct isi UPI ID par credit honge.
+                  When you claim Zeebac points, the money will be credited directly to this UPI ID.
                 </p>
               </div>
 

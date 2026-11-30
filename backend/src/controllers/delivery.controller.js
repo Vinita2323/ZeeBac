@@ -21,7 +21,7 @@ import {
 } from '../utils/documentValidators.js';
 import { sendNotification } from '../services/notification.service.js';
 import { notifyRider } from '../utils/riderNotify.util.js';
-import { creditSellerForDeliveredOrder } from '../utils/sellerSettlement.util.js';
+import { creditSellerForDeliveredOrder, writeAudit } from '../utils/sellerSettlement.util.js';
 import { recordCompletedOrderUsage } from '../utils/orderUsage.util.js';
 import { cancelOrder, CancellationError } from '../utils/orderCancellation.util.js';
 import { settleDeliveredOrderCoins } from '../utils/coinFlows.util.js';
@@ -2067,6 +2067,12 @@ export const adminSuspendDeliveryPartner = async (req, res) => {
     });
 
     await partner.save();
+    await writeAudit(req, {
+      action: 'RIDER_SUSPENDED',
+      entityType: 'DeliveryPartner',
+      entityId: partner._id,
+      meta: { reason: req.body?.reason || partner.suspensionReason || '', name: partner.name, ...(req.auditMeta || {}) },
+    });
     notifyRider({ riderId: partner._id, type: 'rider_account', title: 'Account suspended', message: `${partner.suspensionReason}. Contact the rider helpline for help.` });
 
     return res.status(200).json({
@@ -2101,6 +2107,12 @@ export const adminReactivateDeliveryPartner = async (req, res) => {
     });
 
     await partner.save();
+    await writeAudit(req, {
+      action: 'RIDER_REACTIVATED',
+      entityType: 'DeliveryPartner',
+      entityId: partner._id,
+      meta: { reason: req.body?.reason || partner.suspensionReason || '', name: partner.name, ...(req.auditMeta || {}) },
+    });
     notifyRider({ riderId: partner._id, type: 'rider_account', title: 'Account reactivated', message: 'You can go online and take orders again.' });
 
     return res.status(200).json({

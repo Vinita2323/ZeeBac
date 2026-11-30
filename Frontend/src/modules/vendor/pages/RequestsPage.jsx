@@ -519,7 +519,7 @@ export default function RequestsPage() {
               <p className="text-slate-500 text-[12.5px] max-w-xs mx-auto">
                 {orderSearchQuery || selectedStatusFilter !== 'All'
                   ? 'No orders match your filter criteria.'
-                  : 'Customer jab aapke online store se product khareedenge, yahan live orders dikhenge.'}
+                  : 'When customers buy from your online store, their orders will appear here live.'}
               </p>
             </div>
           ) : (

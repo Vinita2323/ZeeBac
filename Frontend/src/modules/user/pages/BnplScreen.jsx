@@ -163,7 +163,7 @@ export default function BnplScreen() {
               <span className="material-symbols-outlined text-primary text-[32px]">notifications_active</span>
               <p className="font-bold text-[13px]">{t("You're on the list!")}</p>
               <p className="text-[11px] text-purple-700">
-                {t('Jaise hi BNPL launch hoga, aapko notification mil jayega.')}
+                {t('You will be notified as soon as BNPL launches.')}
               </p>
             </div>
           ) : (

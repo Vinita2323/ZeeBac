@@ -1747,7 +1747,7 @@ export default function DeliveryPartnersPage() {
                         />
                       </div>
                       <p className="text-[10px] text-slate-400 truncate">
-                        Rider ka COD floating cash is limit par pahunchne par order assignment pause ho jayegi aur withdrawal lock ho jayega.
+                        When a rider's COD floating cash reaches this limit, order assignment is paused and withdrawals are locked.
                       </p>
                     </div>
 

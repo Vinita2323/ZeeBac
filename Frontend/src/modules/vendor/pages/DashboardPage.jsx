@@ -1125,8 +1125,8 @@ export default function DashboardPage() {
             </p>
             <p className="text-[11.5px] text-slate-500 max-w-xs mx-auto">
               {isB2B
-                ? 'Retailers jab aapke factory/wholesale stock se purchase order place karenge, wo yahan live dikhenge.'
-                : 'Customer jab aapke store se delivery ya pickup order place karenge, wo yahan live dikhenge.'}
+                ? 'When retailers place purchase orders from your factory/wholesale stock, they will appear here live.'
+                : 'When customers place delivery or pickup orders from your store, they will appear here live.'}
             </p>
           </div>
         ) : (

@@ -80,7 +80,7 @@ export default function VendorPayLaterModal({ isOpen, onClose }) {
               />
             </div>
             <p className="text-[9.5px] text-slate-500 mt-1">
-              {t('Store par regular customer payments log karein ya cashback issue karein.')}
+              {t('Log regular customer payments at your store or issue cashback.')}
             </p>
           </div>
 
@@ -109,7 +109,7 @@ export default function VendorPayLaterModal({ isOpen, onClose }) {
               <span className="material-symbols-outlined text-[24px] text-emerald-600">check_circle</span>
               <h4 className="text-[13px] font-bold text-emerald-900">{t('Store Registered for Early Access!')}</h4>
               <p className="text-[10.5px] text-emerald-700 leading-relaxed">
-                {t('Aapki details receive ho gayi hain. Feature live hote hi aur 30-day streak par aapki ₹25,000 credit limit unlock ho jayegi.')}
+                {t('We have received your details. Once the feature goes live and you complete a 30-day streak, your ₹25,000 credit limit will be unlocked.')}
               </p>
               <button
                 onClick={onClose}

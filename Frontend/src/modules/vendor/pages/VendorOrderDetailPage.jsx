@@ -464,13 +464,14 @@ export default function VendorOrderDetailPage() {
             </div>
             <div>
               <span className="text-[11px] font-black uppercase text-amber-900 tracking-wider block">
-                Store Pickup OTP (Rider Handover Code)
+                Store Pickup OTP
               </span>
+              <span className="text-[10.5px] font-semibold text-amber-800 block">Rider handover code</span>
               <p className="text-2xl font-mono font-black text-amber-950 tracking-widest">{pickupOtp}</p>
             </div>
           </div>
           <p className="text-[12px] text-amber-900 font-medium max-w-sm">
-            Rider jab aapke store pahuchega, ye 4-digit code rider ko batayein taaki parcel handover verify ho sake.
+            When the rider arrives at your store, share this 4-digit code with them to verify the parcel handover.
           </p>
         </div>
       )}

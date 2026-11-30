@@ -44,7 +44,7 @@ export default function ShopAndPayLaterModal({ isOpen, onClose }) {
               Earn 30 days cashback and get credit limit upto ₹10,000
             </p>
             <p className="text-[10.5px] text-purple-100/90 mt-0.5 leading-relaxed">
-              30 din regular payments ya cashback gain karne par aapke PAN Card & CIBIL score ke according instant credit limit unlock hogi.
+              After 30 days of regular payments or cashback earnings, an instant credit limit will be unlocked based on your PAN Card & CIBIL score.
             </p>
           </div>
 
@@ -78,7 +78,7 @@ export default function ShopAndPayLaterModal({ isOpen, onClose }) {
               />
             </div>
             <p className="text-[9.5px] text-slate-500 mt-1">
-              Daily payments ya cashback earn karke 30 din ka streak poora karein.
+              Complete a 30-day streak by making daily payments or earning cashback.
             </p>
           </div>
 
@@ -107,7 +107,7 @@ export default function ShopAndPayLaterModal({ isOpen, onClose }) {
               <span className="material-symbols-outlined text-[24px] text-emerald-600">check_circle</span>
               <h4 className="text-[13px] font-bold text-emerald-900">Registered for Early Access!</h4>
               <p className="text-[10.5px] text-emerald-700 leading-relaxed">
-                Aapki details note kar li gayi hain. Feature live hote hi aur 30-day streak par aapki ₹10,000 credit limit activate ho jayegi.
+                We have noted your details. Once the feature goes live and you complete a 30-day streak, your ₹10,000 credit limit will be activated.
               </p>
               <button
                 onClick={onClose}

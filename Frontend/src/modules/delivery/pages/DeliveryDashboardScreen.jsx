@@ -396,7 +396,7 @@ export default function DeliveryDashboardScreen() {
 
     // Block going online if floating cash limit exceeded
     if (nextStatus && (isCashLimitReached || cashInHand >= maxCashLimit)) {
-      toast.error(`🚨 Cash Limit Reached (₹${cashInHand} / ₹${maxCashLimit}). Pehle Admin ko cash deposit karein taaki online orders shuru ho sakein.`);
+      toast.error(`🚨 Cash Limit Reached (₹${cashInHand} / ₹${maxCashLimit}). Deposit cash with Admin first to start receiving online orders.`);
       setDepositAmount(String(cashInHand));
       setShowDepositModal(true);
       return;
@@ -783,7 +783,7 @@ export default function DeliveryDashboardScreen() {
                     Cash-In-Hand Limit Reached!
                   </h4>
                   <p className="text-xs text-rose-800 font-medium mt-0.5 leading-snug">
-                    Aapke paas limit se zyada COD cash jama hai. Naye orders pause hain aur online toggle blocked hai jab tak aap Admin ko cash deposit nahi kar dete.
+                    You are holding more COD cash than the limit. New orders are paused and the online toggle is blocked until you deposit cash with Admin.
                   </p>
 
                   <div className="mt-3 flex items-center gap-2">
@@ -1830,19 +1830,19 @@ export default function DeliveryDashboardScreen() {
                 </div>
                 {(rider?.totalEarnings ?? riderDetails?.totalEarnings ?? 0) <= 0 ? (
                   <p className="text-[11px] text-rose-700 font-semibold leading-snug">
-                    Pocket balance ₹0 hai. Cash deposit karne ke liye Online UPI use karein.
+                    Pocket balance is ₹0. Use Online UPI to deposit cash.
                   </p>
                 ) : (rider?.totalEarnings ?? riderDetails?.totalEarnings ?? 0) < cashInHand ? (
                   <p className="text-[11px] text-amber-800 leading-snug">
-                    Pocket se max ₹{(rider?.totalEarnings ?? riderDetails?.totalEarnings ?? 0).toLocaleString('en-IN')} settle hoga. Baaki ₹{Math.round((cashInHand - (rider?.totalEarnings ?? riderDetails?.totalEarnings ?? 0)) * 100) / 100} ke liye{' '}
+                    A maximum of ₹{(rider?.totalEarnings ?? riderDetails?.totalEarnings ?? 0).toLocaleString('en-IN')} will be settled from your pocket. For the remaining ₹{Math.round((cashInHand - (rider?.totalEarnings ?? riderDetails?.totalEarnings ?? 0)) * 100) / 100}, use{' '}
                     <button type="button" onClick={() => setDepositMethod('UPI')} className="font-black text-emerald-700 underline cursor-pointer">
                       Online UPI
                     </button>{' '}
-                    use karein.
+                    .
                   </p>
                 ) : (
                   <p className="text-[11px] text-slate-500 leading-snug">
-                    Aapke pocket balance me se cash amount turant deduct ho jayegi aur Cash in Hand clear ho jayega.
+                    The cash amount will be deducted instantly from your pocket balance and your Cash in Hand will be cleared.
                   </p>
                 )}
               </div>

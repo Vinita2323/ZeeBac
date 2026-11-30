@@ -634,7 +634,7 @@ export default function PassbookPage() {
                 </div>
                 <h4 className="font-bold text-[14px] text-gray-800">No Cashback Records for this Date Range</h4>
                 <p className="text-xs text-gray-500 max-w-sm mx-auto">
-                  Aapke store par is date range ({dateRangeLabel}) me koi cashback issuance ya redemption record nahi mila. Try changing the date filter above.
+                  No cashback issuance or redemption records found for your store in this date range ({dateRangeLabel}). Try changing the date filter above.
                 </p>
                 <button
                   type="button"
@@ -767,7 +767,7 @@ export default function PassbookPage() {
                 </div>
                 <h4 className="font-bold text-[14px] text-gray-800">No Points Activity in this Period</h4>
                 <p className="text-xs text-gray-500 max-w-sm mx-auto">
-                  Is date range ({dateRangeLabel}) me koi purchased points ya UPI claim entries nahi hain.
+                  No purchased points or UPI claim entries in this date range ({dateRangeLabel}).
                 </p>
               </div>
             ) : (
