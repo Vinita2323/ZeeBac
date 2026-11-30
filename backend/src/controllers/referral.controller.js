@@ -38,6 +38,25 @@ export const getMyReferrals = async (req, res) => {
       .populate('referredUserId', 'name phone profileImage')
       .sort({ createdAt: -1 });
 
+    // Who referred THIS user (the code they applied at signup)
+    let referredBy = null;
+    if (user.referredBy) {
+      const [referrer, myReferral] = await Promise.all([
+        User.findById(user.referredBy).select('name zeebacId profileImage'),
+        Referral.findOne({ referredUserId: user._id }).select('referrerCode status rewardStatus createdAt'),
+      ]);
+      if (referrer) {
+        referredBy = {
+          name: referrer.name || 'Zeebac User',
+          zeebacId: referrer.zeebacId,
+          profileImage: referrer.profileImage,
+          codeApplied: myReferral?.referrerCode || null,
+          appliedAt: myReferral?.createdAt || user.createdAt,
+          status: myReferral?.status || 'Signed Up',
+        };
+      }
+    }
+
     // Calculate stats
     const totalInvited = referrals.length;
     const totalEarned = referrals
@@ -69,6 +88,7 @@ export const getMyReferrals = async (req, res) => {
       data: {
         referralCode,
         rewardAmount: activeRewardAmount,
+        referredBy,
         stats: {
           totalInvited,
           totalEarned,
@@ -136,5 +156,28 @@ export const getReferralStats = async (req, res) => {
   } catch (error) {
     logger.error(`Error in getReferralStats: ${error.message}`);
     res.status(500).json({ success: false, message: 'Failed to fetch referral stats' });
+  }
+};
+
+// Public: check a referral code before signup (no OTP consumed). Returns only the referrer's first name.
+export const validateReferralCode = async (req, res) => {
+  try {
+    const code = String(req.query.code || '').trim().toUpperCase();
+    if (!code) {
+      return res.status(400).json({ success: false, code: 'INVALID_REFERRAL_CODE', message: 'Please enter a referral code.' });
+    }
+    const referrer = await User.findOne({ referralCode: code }).select('name');
+    if (!referrer) {
+      return res.status(404).json({
+        success: false,
+        code: 'INVALID_REFERRAL_CODE',
+        message: `Referral code "${code}" is invalid. Please check the code or continue without one.`,
+      });
+    }
+    const firstName = (referrer.name || 'a Zeebac user').split(' ')[0];
+    return res.status(200).json({ success: true, data: { code, referrerName: firstName } });
+  } catch (error) {
+    logger.error(`Error in validateReferralCode: ${error.message}`);
+    return res.status(500).json({ success: false, message: 'Could not verify referral code. Please try again.' });
   }
 };

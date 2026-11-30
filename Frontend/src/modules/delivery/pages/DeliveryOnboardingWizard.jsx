@@ -1,4 +1,5 @@
 import { useState, useRef } from 'react';
+import { validateAadhaar, validatePan, validateDrivingLicence, validateVehicleNo, validateAccountNumber, validateIfsc, validateUpi } from '../../../utils/documentValidators';
 import { useNavigate, Link } from 'react-router-dom';
 import { DeliveryAPI } from '../../../services/api';
 import useDeliveryStore from '../../../store/useDeliveryStore';
@@ -238,6 +239,10 @@ export default function DeliveryOnboardingWizard() {
         stepErrors.city = 'City is required';
       }
 
+      if (!data.state || !data.state.trim()) {
+        stepErrors.state = 'State is required';
+      }
+
       const cleanPin = (data.pincode || '').replace(/\D/g, '');
       if (!cleanPin) {
         stepErrors.pincode = 'Pincode is required';
@@ -247,29 +252,19 @@ export default function DeliveryOnboardingWizard() {
     }
 
     if (step === 3) {
-      const cleanAadhaar = (data.aadhaarNo || '').replace(/\D/g, '');
-      if (!cleanAadhaar) {
-        stepErrors.aadhaarNo = '12-digit Aadhaar number is required';
-      } else if (cleanAadhaar.length !== 12) {
-        stepErrors.aadhaarNo = 'Aadhaar number must be exactly 12 digits';
-      }
+      const aadhaarErr = validateAadhaar(data.aadhaarNo, { required: true });
+      if (aadhaarErr) stepErrors.aadhaarNo = aadhaarErr;
 
       if (!data.aadhaarDoc) {
         stepErrors.aadhaarDoc = 'Please upload a photo of your Aadhaar card';
       }
 
-      if (data.panNo && data.panNo.trim()) {
-        if (!/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(data.panNo.trim().toUpperCase())) {
-          stepErrors.panNo = 'Please enter a valid 10-character PAN (e.g. ABCDE1234F)';
-        }
-      }
+      const panErr = validatePan(data.panNo);
+      if (panErr) stepErrors.panNo = panErr;
 
       if (data.vehicleType !== 'Cycle') {
-        if (!data.drivingLicenceNo || !data.drivingLicenceNo.trim()) {
-          stepErrors.drivingLicenceNo = 'Driving licence number is required for motorized vehicles';
-        } else if (data.drivingLicenceNo.trim().length < 5) {
-          stepErrors.drivingLicenceNo = 'Please enter a valid driving licence number';
-        }
+        const dlErr = validateDrivingLicence(data.drivingLicenceNo, { required: true });
+        if (dlErr) stepErrors.drivingLicenceNo = dlErr;
 
         if (!data.drivingLicenceDoc) {
           stepErrors.drivingLicenceDoc = 'Please upload a photo of your driving licence';
@@ -279,11 +274,8 @@ export default function DeliveryOnboardingWizard() {
 
     if (step === 4) {
       if (data.vehicleType !== 'Cycle') {
-        if (!data.vehicleNo || !data.vehicleNo.trim()) {
-          stepErrors.vehicleNo = 'Vehicle registration number is required (e.g. UP32 AB 1234)';
-        } else if (data.vehicleNo.trim().length < 4) {
-          stepErrors.vehicleNo = 'Please enter a valid vehicle number';
-        }
+        const vehErr = validateVehicleNo(data.vehicleNo, { required: true });
+        if (vehErr) stepErrors.vehicleNo = vehErr;
       }
     }
 
@@ -296,19 +288,16 @@ export default function DeliveryOnboardingWizard() {
         stepErrors.upiId = 'Please provide either a UPI ID or Bank Account for earning payouts';
         stepErrors.accountNumber = 'Required if not using UPI';
       } else {
-        if (hasUpi && !/.+@.+/.test(data.upiId.trim())) {
-          stepErrors.upiId = 'Please enter a valid UPI ID (e.g. name@upi)';
-        }
+        const upiErr = hasUpi ? validateUpi(data.upiId) : null;
+        if (upiErr) stepErrors.upiId = upiErr;
         if (hasAccount) {
-          const cleanAcc = data.accountNumber.replace(/\D/g, '');
-          if (cleanAcc.length < 9) {
-            stepErrors.accountNumber = 'Bank account number must be at least 9 digits';
-          }
-          if (!hasIfsc) {
-            stepErrors.ifscCode = 'IFSC code is required when providing bank account';
-          } else if (data.ifscCode.trim().length !== 11) {
-            stepErrors.ifscCode = 'IFSC code must be exactly 11 characters (e.g. SBIN0001234)';
-          }
+          const accErr = validateAccountNumber(data.accountNumber);
+          if (accErr) stepErrors.accountNumber = accErr;
+          const ifscErr = validateIfsc(data.ifscCode, { required: true });
+          if (ifscErr) stepErrors.ifscCode = ifscErr;
+        } else if (hasIfsc) {
+          const ifscErr = validateIfsc(data.ifscCode);
+          if (ifscErr) stepErrors.ifscCode = ifscErr;
         }
       }
     }
@@ -410,7 +399,7 @@ export default function DeliveryOnboardingWizard() {
           currentAddress: formData.street.trim(),
           landmark: formData.landmark.trim(),
           city: formData.city.trim(),
-          state: formData.state.trim() || 'Uttar Pradesh',
+          state: formData.state.trim(),
           pincode: formData.pincode.trim(),
         },
         vehicleType: formData.vehicleType,
@@ -923,11 +912,20 @@ export default function DeliveryOnboardingWizard() {
                 </label>
                 <input
                   type="text"
-                  value={formData.state || 'Uttar Pradesh'}
+                  value={formData.state || ''}
                   onChange={(e) => handleChange('state', e.target.value)}
-                  placeholder="Uttar Pradesh"
-                  className="w-full py-3 px-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-[13.5px] font-semibold text-slate-900 focus:outline-none focus:border-primary"
+                  placeholder="e.g. Uttar Pradesh"
+                  className={`w-full py-3 px-3.5 rounded-2xl bg-slate-50 border text-[13.5px] font-semibold text-slate-900 focus:outline-none transition-all ${
+                    errors.state ? 'border-red-500 bg-red-50/20 focus:border-red-500' : 'border-slate-200 focus:border-primary'
+                  }`}
+                  required
                 />
+                {errors.state && (
+                  <p className="text-[11px] font-bold text-red-600 mt-1.5 flex items-center gap-1">
+                    <span className="material-symbols-outlined text-[14px]">error</span>
+                    {errors.state}
+                  </p>
+                )}
               </div>
             </div>
           )}
@@ -1013,7 +1011,7 @@ export default function DeliveryOnboardingWizard() {
                   maxLength={10}
                   value={formData.panNo}
                   onChange={(e) => handleChange('panNo', e.target.value.toUpperCase())}
-                  placeholder="ABCDE1234F"
+                  placeholder="ABCPE1234F"
                   className={`w-full py-2.5 px-3 rounded-xl bg-white border text-[13px] font-mono font-bold text-slate-900 focus:outline-none uppercase transition-all ${
                     errors.panNo ? 'border-red-500' : 'border-slate-200 focus:border-primary'
                   }`}

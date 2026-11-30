@@ -13,6 +13,9 @@ export const TRACKED_FIELD_PATHS = [
   'businessEmail',
   'gstNumber',
   'registrationNumber',
+  'fssaiNumber',
+  'aadhaarNumber',
+  'panNumber',
   'address.fullAddress',
   'address.landmark',
   'address.city',
@@ -132,6 +135,7 @@ export function validateApplicationComplete(vendorDoc) {
   } else {
     // Retailer requirements:
     if (!vendorDoc.documents?.aadhaarPan?.fileUrl) missing.push('Owner ID / KYC document');
+    if (!vendorDoc.aadhaarNumber?.trim()) missing.push('Owner Aadhaar Number');
     if (!vendorDoc.documents?.shopLicense?.fileUrl) missing.push('Business/Shop Registration document');
     if (vendorDoc.shopType === 'Chain & Brand') {
       if (!vendorDoc.gstNumber?.trim()) missing.push('GST Number (required for Chain & Brand)');

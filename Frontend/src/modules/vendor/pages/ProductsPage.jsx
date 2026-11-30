@@ -348,7 +348,7 @@ export default function ProductsPage() {
               className="px-3.5 py-1.5 rounded-2xl bg-purple-700 hover:bg-purple-800 text-white font-bold text-xs flex items-center gap-1.5 shadow-sm active:scale-95 transition-all cursor-pointer"
             >
               <span className="material-symbols-outlined text-[18px]">add</span>
-              <span>+ Add Product</span>
+              <span>Add Product</span>
             </button>
           </div>
 
@@ -438,7 +438,7 @@ export default function ProductsPage() {
               className="px-5 py-2.5 rounded-2xl bg-purple-700 hover:bg-purple-800 text-white font-bold text-xs shadow-md active:scale-95 transition-all cursor-pointer inline-flex items-center gap-1.5"
             >
               <span className="material-symbols-outlined text-[18px]">add</span>
-              <span>+ Add Your First Product</span>
+              <span>Add Your First Product</span>
             </button>
           </div>
         ) : (

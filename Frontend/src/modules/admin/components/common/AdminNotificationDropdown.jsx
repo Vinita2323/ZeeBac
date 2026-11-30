@@ -5,6 +5,7 @@ import NotificationItemCard from '../../../../components/common/NotificationItem
 
 const TYPE_ROUTES = {
   VENDOR_KYC: '/admin/vendors',
+  RIDER_KYC: '/admin/delivery-partners',
   FRAUD_ALERT: '/admin/fraud',
   HIGH_VALUE_REQUEST: '/admin/fraud',
   SUPPORT_TICKET: '/admin/support',
@@ -21,6 +22,8 @@ export default function AdminNotificationDropdown({ onClose }) {
 
   const handleCardClick = (notif) => {
     onClose();
+    if (notif.referenceId && notif.type === 'VENDOR_KYC') return navigate(`/admin/vendors/${notif.referenceId}`);
+    if (notif.referenceId && notif.type === 'RIDER_KYC') return navigate(`/admin/delivery-partners?id=${notif.referenceId}`);
     navigate(TYPE_ROUTES[notif.type] || '/admin/notifications');
   };
 

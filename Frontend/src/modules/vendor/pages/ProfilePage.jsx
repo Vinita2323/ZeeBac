@@ -4,6 +4,9 @@ import useAuthStore from '../../../store/useAuthStore';
 import useLanguageStore from '../../../store/useLanguageStore';
 import { VendorAPI, getMediaUrl } from '../../../services/api';
 import { toast } from 'react-hot-toast';
+import TimePicker12h from '../../../components/common/TimePicker12h';
+import { formatTime12h } from '../../../utils/formatTime12h';
+import { validateAccountNumber, validateIfsc, validateUpi, collectDocumentErrors, normalizeAccountNumber } from '../../../utils/documentValidators';
 import { safeNavigateBack } from '../../../utils/navigationUtils';
 import { isFoodSector, isManufacturerOrWholesaler } from '../../../utils/vendorSectorUtils';
 import StoreStoriesModal from '../components/StoreStoriesModal';
@@ -329,6 +332,24 @@ export default function ProfilePage({ openDocs = false }) {
   // Save Shop Opening Hours
   const handleSaveOpeningHours = async (e) => {
     e.preventDefault();
+    if (!timingForm.openingTime || !timingForm.closingTime) {
+      toast.error('Please select both opening and closing time');
+      return;
+    }
+    {
+      const toMin = (v) => { const [h, m] = v.split(':').map(Number); return h * 60 + m; };
+      const open = toMin(timingForm.openingTime);
+      const close = toMin(timingForm.closingTime);
+      const span = close > open ? close - open : close + 1440 - open; // supports overnight stores
+      if (span < 180) {
+        const ok = window.confirm(
+          `Your store will only be open ${Math.floor(span / 60)}h ${span % 60}m (${formatTime12h(timingForm.openingTime)} – ${formatTime12h(timingForm.closingTime)}).
+
+Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
+        );
+        if (!ok) return;
+      }
+    }
     try {
       const operatingHours = formatOperatingHours(timingForm.openingTime, timingForm.closingTime, timingForm.workingDays);
       const businessHours = {
@@ -364,6 +385,14 @@ export default function ProfilePage({ openDocs = false }) {
   // Save Bank Details
   const handleSaveBankDetails = async (e) => {
     e.preventDefault();
+    {
+      const errs = collectDocumentErrors([
+        ['upiId', validateUpi, bankForm.upiId, {}],
+        ['accountNumber', validateAccountNumber, bankForm.accountNumber, {}],
+        ['ifscCode', validateIfsc, bankForm.ifscCode, { required: Boolean(normalizeAccountNumber(bankForm.accountNumber)) }],
+      ]);
+      if (Object.keys(errs).length) { toast.error(Object.values(errs)[0]); return; }
+    }
     try {
       const res = await VendorAPI.updateProfile({
         bankDetails: bankForm,
@@ -1079,23 +1108,11 @@ export default function ProfilePage({ openDocs = false }) {
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
                   <label className="text-[11px] font-bold text-slate-700 block mb-1">Opening Time</label>
-                  <input
-                    type="time"
-                    required
-                    value={timingForm.openingTime}
-                    onChange={(e) => setTimingForm({ ...timingForm, openingTime: e.target.value })}
-                    className="w-full h-11 px-3 bg-slate-50 border border-slate-200 rounded-xl text-[13px] outline-none focus:bg-white font-mono"
-                  />
+                  <TimePicker12h accent="orange" value={timingForm.openingTime} onChange={(v) => setTimingForm({ ...timingForm, openingTime: v })} />
                 </div>
                 <div>
                   <label className="text-[11px] font-bold text-slate-700 block mb-1">Closing Time</label>
-                  <input
-                    type="time"
-                    required
-                    value={timingForm.closingTime}
-                    onChange={(e) => setTimingForm({ ...timingForm, closingTime: e.target.value })}
-                    className="w-full h-11 px-3 bg-slate-50 border border-slate-200 rounded-xl text-[13px] outline-none focus:bg-white font-mono"
-                  />
+                  <TimePicker12h accent="orange" value={timingForm.closingTime} onChange={(v) => setTimingForm({ ...timingForm, closingTime: v })} />
                 </div>
               </div>
 

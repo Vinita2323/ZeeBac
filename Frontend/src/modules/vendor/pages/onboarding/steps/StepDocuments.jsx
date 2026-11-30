@@ -28,6 +28,35 @@ function ImagePicker({ label, value, onChange, round }) {
   );
 }
 
+function NumberField({ label, required, value, onChange, placeholder, maxLength, inputMode, error, hint }) {
+  return (
+    <div className="space-y-1.5">
+      <label className="block text-[12px] font-bold text-gray-500 uppercase tracking-wider">
+        {label} {required && <span className="text-rose-500">*</span>}
+      </label>
+      <input
+        type="text"
+        value={value || ''}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        maxLength={maxLength}
+        inputMode={inputMode}
+        autoComplete="off"
+        className={`w-full px-3.5 py-3 rounded-xl bg-gray-50 border text-[14px] font-semibold tracking-wider text-gray-900 focus:outline-none transition-colors ${
+          error ? 'border-rose-400 bg-rose-50/40' : 'border-gray-200 focus:border-[#7c3aed]'
+        }`}
+      />
+      {error ? (
+        <p className="text-[11.5px] font-semibold text-rose-600 flex items-center gap-1">
+          <span className="material-symbols-outlined text-[14px]">error</span>{error}
+        </p>
+      ) : hint ? (
+        <p className="text-[11px] text-gray-400">{hint}</p>
+      ) : null}
+    </div>
+  );
+}
+
 export default function StepDocuments({ data, update, errors }) {
   const isB2B = isManufacturerOrWholesaler(data.businessType);
   const isFood = isFoodSector(data.category, data.subCategory);
@@ -127,6 +156,15 @@ export default function StepDocuments({ data, update, errors }) {
               Only the following official verification documents are required for {data.businessType || 'B2B'} enterprise onboarding:
             </p>
 
+            <NumberField
+              label="Company / Proprietor PAN Number (Optional)"
+              value={data.panNumber}
+              onChange={(v) => update('panNumber', v.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10))}
+              placeholder="ABCPE1234F"
+              maxLength={10}
+              error={errors.panNumber}
+            />
+
             {/* 1. Trademark / Udyam Certificate */}
             <UploadCard
               label="Trademark Certificate / Udyami Certificate"
@@ -159,6 +197,26 @@ export default function StepDocuments({ data, update, errors }) {
           </>
         ) : (
           <>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <NumberField
+                label="Owner Aadhaar Number"
+                required
+                value={data.aadhaarNumber}
+                onChange={(v) => update('aadhaarNumber', v.replace(/\D/g, '').slice(0, 12))}
+                placeholder="12-digit Aadhaar"
+                maxLength={12}
+                inputMode="numeric"
+                error={errors.aadhaarNumber}
+              />
+              <NumberField
+                label="PAN Number (Optional)"
+                value={data.panNumber}
+                onChange={(v) => update('panNumber', v.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10))}
+                placeholder="ABCPE1234F"
+                maxLength={10}
+                error={errors.panNumber}
+              />
+            </div>
             <UploadCard label="Owner ID / KYC Document (Aadhaar / PAN)" required value={data.documents.aadhaarPan} onUpload={(f) => updateDoc('aadhaarPan', f)} onRemove={() => updateDoc('aadhaarPan', null)} error={errors['documents.aadhaarPan']} />
             <UploadCard label="Business / Shop Registration Document" required value={data.documents.shopLicense} onUpload={(f) => updateDoc('shopLicense', f)} onRemove={() => updateDoc('shopLicense', null)} error={errors['documents.shopLicense']} />
             <UploadCard

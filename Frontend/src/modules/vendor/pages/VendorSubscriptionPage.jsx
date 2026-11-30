@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { VendorAPI } from '../../../services/api';
 import useAuthStore from '../../../store/useAuthStore';
@@ -113,7 +114,7 @@ export default function VendorSubscriptionPage() {
         description: `${planType} Plan Subscription`,
         order_id: orderId,
         handler: async function (response) {
-          setPaymentStepMessage('Verifying payment signature with server...');
+          setPaymentStepMessage('Payment is verifying...');
           try {
             const verifyRes = await VendorAPI.verifySubscriptionRazorpayPayment({
               razorpay_order_id: response.razorpay_order_id,
@@ -136,6 +137,7 @@ export default function VendorSubscriptionPage() {
             setModalError(err.response?.data?.message || 'Payment verification failed. Please contact support.');
           } finally {
             setIsProcessingPayment(false);
+            setPaymentStepMessage('');
           }
         },
         modal: {
@@ -484,45 +486,52 @@ export default function VendorSubscriptionPage() {
       </p>
 
       {/* ─── PAYMENT SELECTION MODAL ─── */}
-      {paymentModalPlan && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 animate-reveal">
-          <div className="bg-white rounded-3xl max-w-md w-full shadow-2xl overflow-hidden animate-reveal border border-gray-100 max-h-[92dvh] overflow-y-auto">
-            {/* Modal Header */}
-            <div className="p-4 sm:p-6 bg-gradient-to-br from-[#16082f] via-[#2a0845] to-[#6000da] text-white relative">
-              <button
-                onClick={closePaymentModal}
-                disabled={isProcessingPayment}
-                className="absolute top-4 right-4 w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors disabled:opacity-40 cursor-pointer"
-              >
-                <span className="material-symbols-outlined text-[18px]">close</span>
-              </button>
+      {paymentModalPlan &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[9999] bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+            onClick={() => !isProcessingPayment && closePaymentModal()}
+          >
+            <div
+              className="bg-white rounded-3xl max-w-md w-full shadow-2xl border border-gray-100 flex flex-col max-h-[calc(100dvh-2rem)] overflow-hidden animate-reveal"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Modal Header */}
+              <div className="p-4 sm:p-5 bg-gradient-to-br from-[#16082f] via-[#2a0845] to-[#6000da] text-white relative shrink-0 text-left">
+                <button
+                  onClick={closePaymentModal}
+                  disabled={isProcessingPayment}
+                  className="absolute top-4 right-4 w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors disabled:opacity-40 cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[18px]">close</span>
+                </button>
 
-              <div className="flex items-center gap-2 mb-1">
-                <span className="material-symbols-outlined text-[20px] text-purple-300">verified</span>
-                <span className="text-[12px] font-bold tracking-wider uppercase text-purple-200">
-                  {t('Select Payment Method')}
-                </span>
-              </div>
-              <h3 className="text-[22px] font-black tracking-tight text-white">
-                {paymentModalPlan.name ? t(paymentModalPlan.name) : t(`${paymentModalPlan.planType} Plan`)}
-              </h3>
-              <div className="text-[13px] text-purple-200/90 mt-1 space-y-0.5">
-                <div>
-                  {t('Amount payable:')} <strong className="text-white text-[16px]">₹{paymentModalPlan.price.toLocaleString('en-IN')}</strong>
+                <div className="flex items-center gap-2 mb-1">
+                  <span className="material-symbols-outlined text-[20px] text-purple-300">verified</span>
+                  <span className="text-[12px] font-bold tracking-wider uppercase text-purple-200">
+                    {t('Select Payment Method')}
+                  </span>
                 </div>
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  <span>{t('Validity:')} <strong>{paymentModalPlan.durationDays || 30} {t('Days')}</strong></span>
-                  {isBonusEligible && (
-                    <span className="px-2 py-0.2 rounded-md bg-emerald-500/30 text-emerald-200 border border-emerald-400/40 text-[11px] font-black">
-                      +10 {t('Days')} {t('New Merchant Special')} = {(paymentModalPlan.durationDays || 30) + 10} {t('Days')}
-                    </span>
-                  )}
+                <h3 className="text-[21px] font-black tracking-tight text-white pr-8">
+                  {paymentModalPlan.name ? t(paymentModalPlan.name) : t(`${paymentModalPlan.planType} Plan`)}
+                </h3>
+                <div className="text-[13px] text-purple-200/90 mt-1 space-y-0.5">
+                  <div>
+                    {t('Amount payable:')} <strong className="text-white text-[16px]">₹{paymentModalPlan.price.toLocaleString('en-IN')}</strong>
+                  </div>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span>{t('Validity:')} <strong>{paymentModalPlan.durationDays || 30} {t('Days')}</strong></span>
+                    {isBonusEligible && (
+                      <span className="px-2 py-0.2 rounded-md bg-emerald-500/30 text-emerald-200 border border-emerald-400/40 text-[11px] font-black">
+                        +10 {t('Days')} {t('New Merchant Special')} = {(paymentModalPlan.durationDays || 30) + 10} {t('Days')}
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
-            </div>
 
-            {/* Modal Body */}
-            <div className="p-4 sm:p-6 space-y-5 text-left">
+              {/* Modal Body */}
+              <div className="p-4 sm:p-5 space-y-4 text-left overflow-y-auto overscroll-contain flex-1">
               {modalError && (
                 <div className="p-3.5 bg-red-50 border border-red-200 text-red-700 rounded-xl text-[12.5px] font-semibold flex items-start gap-2">
                   <span className="material-symbols-outlined text-[18px] text-red-500 shrink-0">error</span>
@@ -643,7 +652,7 @@ export default function VendorSubscriptionPage() {
             </div>
 
             {/* Modal Footer */}
-            <div className="p-4 bg-gray-50 border-t border-gray-100 flex items-center justify-between text-[11.5px] text-gray-500">
+            <div className="p-4 bg-gray-50 border-t border-gray-100 flex items-center justify-between text-[11.5px] text-gray-500 shrink-0">
               <span className="flex items-center gap-1">
                 <span className="material-symbols-outlined text-[14px] text-emerald-600">verified_user</span>
                 {t('256-bit Encrypted & Verified')}
@@ -657,7 +666,8 @@ export default function VendorSubscriptionPage() {
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

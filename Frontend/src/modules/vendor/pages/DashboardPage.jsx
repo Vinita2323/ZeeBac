@@ -416,10 +416,24 @@ export default function DashboardPage() {
               <h2 className="font-display font-black text-[15px] sm:text-[16px] text-slate-900 truncate group-hover:text-purple-700 transition-colors">
                 {currentUser?.storeName || dashboardData?.data?.storeName || currentUser?.ownerName || currentUser?.name || 'My Store'}
               </h2>
-              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                <span>Active</span>
-              </span>
+              {(() => {
+                const st = subscriptionInfo?.effectiveStatus;
+                const live = st === 'ACTIVE' || (st === 'EXPIRED' && subscriptionInfo?.inGracePeriod);
+                if (!subscriptionInfo || live) {
+                  return (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                      <span>{t('Live')}</span>
+                    </span>
+                  );
+                }
+                return (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-600 bg-rose-50 px-2 py-0.5 rounded-full border border-rose-200">
+                    <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
+                    <span>{t('Hidden from customers')}</span>
+                  </span>
+                );
+              })()}
               {isB2B && (
                 <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wider text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-full border border-indigo-200">
                   {businessType === 'Manufacturer' ? '🏭 Manufacturer' : '📦 Wholesaler'}
@@ -439,6 +453,131 @@ export default function DashboardPage() {
           chevron_right
         </span>
       </div>
+
+      {/* Subscription & Store Status Banners */}
+      {/* Alert 1: Subscription Required / Store Inactive */}
+      {subscriptionInfo?.effectiveStatus === 'NONE' && (
+        <div className="bg-gradient-to-r from-amber-500/10 via-amber-500/5 to-transparent border border-amber-500/25 rounded-2xl p-4 sm:p-4.5 shadow-xs">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-700 flex items-center justify-center flex-shrink-0">
+              <span className="material-symbols-outlined text-[22px]">store_mall_directory</span>
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-2 mb-1 flex-wrap">
+                <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-800">
+                  {t('Onboarding Completed')}
+                </span>
+                <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-800">
+                  {t('Store Inactive')}
+                </span>
+              </div>
+              <h3 className="font-bold text-[14px] text-on-surface leading-tight">
+                {t('Subscription Required to Go Live')}
+              </h3>
+              <p className="text-[12px] text-on-surface-variant mt-1 leading-relaxed">
+                {t('Your store is currently hidden from customer discovery and cashback issuance is paused. Choose a plan to activate your store.')}
+              </p>
+              <div className="mt-3">
+                <button
+                  onClick={() => navigate('/vendor/subscription')}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-[#16082f] to-[#6000da] hover:opacity-95 text-white text-[12px] font-bold rounded-xl shadow-xs active:scale-95 transition-all cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[15px]">verified</span>
+                  <span>{t('Choose Subscription Plan')}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Alert 2: Expired in 24h Grace or Expired > 24h */}
+      {subscriptionInfo?.effectiveStatus === 'EXPIRED' && (
+        <div className={`rounded-2xl p-4 sm:p-4.5 border shadow-xs ${
+          subscriptionInfo?.inGracePeriod
+            ? 'bg-gradient-to-r from-amber-500/10 via-amber-500/5 to-transparent border-amber-500/25'
+            : 'bg-gradient-to-r from-rose-500/10 via-rose-500/5 to-transparent border-rose-500/25'
+        }`}>
+          <div className="flex items-start gap-3">
+            <div className={`w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 ${
+              subscriptionInfo?.inGracePeriod ? 'bg-amber-500/15 text-amber-700' : 'bg-rose-500/15 text-rose-700'
+            }`}>
+              <span className="material-symbols-outlined text-[20px]">
+                {subscriptionInfo?.inGracePeriod ? 'hourglass_top' : 'block'}
+              </span>
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-2 mb-1 flex-wrap">
+                <span className={`text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full ${
+                  subscriptionInfo?.inGracePeriod ? 'bg-amber-500/15 text-amber-800' : 'bg-rose-500/15 text-rose-800'
+                }`}>
+                  {t('Subscription Expired')}
+                </span>
+                {subscriptionInfo?.inGracePeriod && (
+                  <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-800">
+                    24h Grace ({subscriptionInfo.hoursRemainingInGrace}h left)
+                  </span>
+                )}
+              </div>
+              <h3 className="font-bold text-[14px] text-on-surface leading-tight">
+                {subscriptionInfo?.inGracePeriod
+                  ? t('Cashback Blocked • Store visible in 24h Grace Period')
+                  : t('Store Inactive • Hidden from Users')}
+              </h3>
+              <p className="text-[12px] text-on-surface-variant mt-1 leading-relaxed">
+                {subscriptionInfo?.inGracePeriod
+                  ? t('Your subscription expired. Renew promptly to keep your store discoverable.')
+                  : t('Your subscription expired over 24 hours ago. Renew to reactivate your store.')}
+              </p>
+              <div className="mt-3">
+                <button
+                  onClick={() => navigate('/vendor/subscription')}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-[#16082f] to-[#6000da] hover:opacity-95 text-white text-[12px] font-bold rounded-xl shadow-xs active:scale-95 transition-all cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[15px]">autorenew</span>
+                  <span>{t('Renew Subscription')}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Low Coin Balance Warning (shown early, before cashback starts getting cut) */}
+      {subscriptionInfo?.effectiveStatus === 'ACTIVE' && subscriptionInfo?.coinsLow && (
+        <div className={`rounded-2xl p-3.5 sm:p-4 flex items-start gap-3 border ${
+          Number(subscriptionInfo.cashbackCoinsAvailable) <= 0 ? 'bg-rose-500/10 border-rose-500/30' : 'bg-amber-500/10 border-amber-500/25'
+        }`}>
+          <div className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 ${
+            Number(subscriptionInfo.cashbackCoinsAvailable) <= 0 ? 'bg-rose-500/15 text-rose-700' : 'bg-amber-500/15 text-amber-700'
+          }`}>
+            <span className="material-symbols-outlined text-[20px]">account_balance_wallet</span>
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="text-[13px] font-bold text-on-surface">
+              {Number(subscriptionInfo.cashbackCoinsAvailable) <= 0
+                ? t('Cashback coins are empty — customers are getting ₹0 cashback')
+                : subscriptionInfo.coinDaysLeft !== null && subscriptionInfo.coinDaysLeft !== undefined
+                  ? `${t('Cashback coins running low')} — ${t('about')} ${subscriptionInfo.coinDaysLeft} ${subscriptionInfo.coinDaysLeft === 1 ? t('day') : t('days')} ${t('left')}`
+                  : t('Cashback coins running low')}
+            </p>
+            <p className="text-[11.5px] text-on-surface-variant mt-0.5">
+              {t('Balance')}: <strong>₹{Number(subscriptionInfo.cashbackCoinsAvailable || 0).toLocaleString('en-IN')}</strong>
+              {Number(subscriptionInfo.avgDailyCashback) > 0 && (
+                <> · {t('You give about')} <strong>₹{Number(subscriptionInfo.avgDailyCashback).toLocaleString('en-IN')}</strong>/{t('day')}</>
+              )}
+              . {t('When coins run out, customers receive reduced or no cashback. Buy Zeebac coins to keep giving full cashback.')}
+            </p>
+            <button
+              onClick={() => navigate('/vendor/wallet')}
+              className="mt-2.5 inline-flex items-center gap-1 px-3.5 py-1.5 bg-gradient-to-r from-[#16082f] to-[#6000da] hover:opacity-95 text-white text-[11.5px] font-bold rounded-lg cursor-pointer transition-all"
+            >
+              <span className="material-symbols-outlined text-[14px]">add_circle</span>
+              <span>{t('Buy Zeebac Coins')}</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* ── 3. HERO PROMO BANNER (Matching Reference Screen 1) ── */}
       <div className="w-full bg-gradient-to-r from-purple-700 via-purple-800 to-indigo-900 text-white rounded-2xl sm:rounded-3xl px-3.5 py-3 sm:px-5 sm:py-3.5 relative overflow-hidden shadow-md flex items-center justify-between gap-3">
@@ -702,95 +841,6 @@ export default function DashboardPage() {
       {/* Monthly free-order usage for the current billing cycle */}
       {subscriptionInfo?.isSubActive && <OrderUsageCard compact />}
 
-      {/* Subscription & Store Status Banners */}
-      {/* Alert 1: Subscription Required / Store Inactive */}
-      {subscriptionInfo?.effectiveStatus === 'NONE' && (
-        <div className="bg-gradient-to-r from-amber-500/10 via-amber-500/5 to-transparent border border-amber-500/25 rounded-2xl p-4 sm:p-4.5 shadow-xs">
-          <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-700 flex items-center justify-center flex-shrink-0">
-              <span className="material-symbols-outlined text-[22px]">store_mall_directory</span>
-            </div>
-            <div className="flex-1 min-w-0">
-              <div className="flex items-center gap-2 mb-1 flex-wrap">
-                <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-800">
-                  {t('Onboarding Completed')}
-                </span>
-                <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-800">
-                  {t('Store Inactive')}
-                </span>
-              </div>
-              <h3 className="font-bold text-[14px] text-on-surface leading-tight">
-                {t('Subscription Required to Go Live')}
-              </h3>
-              <p className="text-[12px] text-on-surface-variant mt-1 leading-relaxed">
-                {t('Your store is currently hidden from customer discovery and cashback issuance is paused. Choose a plan to activate your store.')}
-              </p>
-              <div className="mt-3">
-                <button
-                  onClick={() => navigate('/vendor/subscription')}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-[#16082f] to-[#6000da] hover:opacity-95 text-white text-[12px] font-bold rounded-xl shadow-xs active:scale-95 transition-all cursor-pointer"
-                >
-                  <span className="material-symbols-outlined text-[15px]">verified</span>
-                  <span>{t('Choose Subscription Plan')}</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Alert 2: Expired in 24h Grace or Expired > 24h */}
-      {subscriptionInfo?.effectiveStatus === 'EXPIRED' && (
-        <div className={`rounded-2xl p-4 sm:p-4.5 border shadow-xs ${
-          subscriptionInfo?.inGracePeriod
-            ? 'bg-gradient-to-r from-amber-500/10 via-amber-500/5 to-transparent border-amber-500/25'
-            : 'bg-gradient-to-r from-rose-500/10 via-rose-500/5 to-transparent border-rose-500/25'
-        }`}>
-          <div className="flex items-start gap-3">
-            <div className={`w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 ${
-              subscriptionInfo?.inGracePeriod ? 'bg-amber-500/15 text-amber-700' : 'bg-rose-500/15 text-rose-700'
-            }`}>
-              <span className="material-symbols-outlined text-[20px]">
-                {subscriptionInfo?.inGracePeriod ? 'hourglass_top' : 'block'}
-              </span>
-            </div>
-            <div className="flex-1 min-w-0">
-              <div className="flex items-center gap-2 mb-1 flex-wrap">
-                <span className={`text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full ${
-                  subscriptionInfo?.inGracePeriod ? 'bg-amber-500/15 text-amber-800' : 'bg-rose-500/15 text-rose-800'
-                }`}>
-                  {t('Subscription Expired')}
-                </span>
-                {subscriptionInfo?.inGracePeriod && (
-                  <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-800">
-                    24h Grace ({subscriptionInfo.hoursRemainingInGrace}h left)
-                  </span>
-                )}
-              </div>
-              <h3 className="font-bold text-[14px] text-on-surface leading-tight">
-                {subscriptionInfo?.inGracePeriod
-                  ? t('Cashback Blocked • Store visible in 24h Grace Period')
-                  : t('Store Inactive • Hidden from Users')}
-              </h3>
-              <p className="text-[12px] text-on-surface-variant mt-1 leading-relaxed">
-                {subscriptionInfo?.inGracePeriod
-                  ? t('Your subscription expired. Renew promptly to keep your store discoverable.')
-                  : t('Your subscription expired over 24 hours ago. Renew to reactivate your store.')}
-              </p>
-              <div className="mt-3">
-                <button
-                  onClick={() => navigate('/vendor/subscription')}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-[#16082f] to-[#6000da] hover:opacity-95 text-white text-[12px] font-bold rounded-xl shadow-xs active:scale-95 transition-all cursor-pointer"
-                >
-                  <span className="material-symbols-outlined text-[15px]">autorenew</span>
-                  <span>{t('Renew Subscription')}</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Alert 3: Active Subscription & Zero Wallet Warning */}
       {subscriptionInfo?.effectiveStatus === 'ACTIVE' && (
         <div className="space-y-2.5">
@@ -820,27 +870,6 @@ export default function DashboardPage() {
             </button>
           </div>
 
-          {/* Zero Wallet Warning */}
-          {Number(subscriptionInfo.walletBalance) <= 0 && (
-            <div className="bg-amber-500/10 border border-amber-500/25 rounded-2xl p-3 sm:p-3.5 flex items-start gap-3">
-              <div className="w-8 h-8 rounded-lg bg-amber-500/15 text-amber-700 flex items-center justify-center flex-shrink-0">
-                <span className="material-symbols-outlined text-[18px]">account_balance_wallet</span>
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="text-[12px] font-bold text-on-surface">{t('Cashback wallet balance is ₹0')}</p>
-                <p className="text-[11px] text-on-surface-variant mt-0.5">
-                  {t('Recharge your cashback wallet to enable instant cashback issuance for customers.')}
-                </p>
-                <button
-                  onClick={() => navigate('/vendor/wallet')}
-                  className="mt-2 inline-flex items-center gap-1 px-3 py-1.5 bg-gradient-to-r from-[#16082f] to-[#6000da] hover:opacity-95 text-white text-[11px] font-bold rounded-lg cursor-pointer transition-all"
-                >
-                  <span className="material-symbols-outlined text-[13px]">add_circle</span>
-                  <span>{t('Recharge Wallet')}</span>
-                </button>
-              </div>
-            </div>
-          )}
         </div>
       )}
 

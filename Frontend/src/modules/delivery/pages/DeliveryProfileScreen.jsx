@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { DeliveryAPI } from '../../../services/api';
 import useDeliveryStore from '../../../store/useDeliveryStore';
 import { toast } from 'react-hot-toast';
+import { validateVehicleNo, validateUpi } from '../../../utils/documentValidators';
 import { playDeliveryOrderAlarm } from '../../../utils/voiceUtils';
 import LogoutConfirmModal from '../../../components/common/LogoutConfirmModal';
 
@@ -52,6 +53,8 @@ export default function DeliveryProfileScreen() {
 
   const handleSaveProfile = async (e) => {
     e.preventDefault();
+    const docErr = validateVehicleNo(editVehicleNo, { required: editVehicleType !== 'Cycle' }) || validateUpi(editUpiId);
+    if (docErr) { toast.error(docErr); return; }
     setIsSaving(true);
     try {
       const res = await DeliveryAPI.updateProfile({
@@ -68,7 +71,7 @@ export default function DeliveryProfileScreen() {
         toast.success('Profile & Vehicle details updated!');
       }
     } catch (err) {
-      toast.error('Failed to update profile');
+      toast.error(err?.response?.data?.message || 'Failed to update profile');
     } finally {
       setIsSaving(false);
     }

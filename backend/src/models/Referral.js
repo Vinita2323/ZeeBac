@@ -47,7 +47,8 @@ const referralSchema = new mongoose.Schema(
 // Indexes for fast lookup
 referralSchema.index({ referrerId: 1 });
 referralSchema.index({ referrerCode: 1 });
-referralSchema.index({ referredUserId: 1 });
+// One referral per referred user — DB-level guard against duplicate referral records/payouts
+referralSchema.index({ referredUserId: 1 }, { unique: true, sparse: true });
 
 const Referral = mongoose.model('Referral', referralSchema);
 export default Referral;

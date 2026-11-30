@@ -1994,7 +1994,7 @@ export const requestWithdrawal = async (req, res) => {
       fcmTokens: (await User.findById(req.user.id).select('fcmTokens'))?.fcmTokens || [],
       type: 'system',
       title: '⏳ Withdrawal Request Received',
-      message: `Your withdrawal request for ₹${reqAmount} (Net Payout: ₹${netPayout} after ₹${feeAmount} fee deduction: ₹${withdrawalFee} withdrawal fee + ₹${platformFee} platform fee) is pending Admin review.`,
+      message: `Your withdrawal request for ₹${reqAmount} (Net Payout: ₹${netPayout} after ₹${feeAmount} fee deduction: ₹${withdrawalFee} withdrawal fee + ₹${platformFee} platform fee) is pending Zeebac review.`,
       icon: 'schedule',
     });
 

@@ -126,7 +126,7 @@ describe('Production Delivery Partner (Rider) & Admin Suite', () => {
           pincode: '226022',
         },
         documents: {
-          aadhaarNo: '123456789012',
+          aadhaarNo: '234123412346',
           drivingLicenceNo: 'UP3220200001234',
         },
         bankDetails: {
@@ -446,9 +446,9 @@ describe('Production Delivery Partner (Rider) & Admin Suite', () => {
       vehicleType: 'Bike',
       vehicleNo: 'UP32 1234',
       documents: {
-        drivingLicenceNo: 'DL12345',
+        drivingLicenceNo: 'UP3220190012345',
         drivingLicenceDoc: 'old_blurry_dl_url',
-        aadhaarNo: '111122223333',
+        aadhaarNo: '499118665246',
         aadhaarDoc: 'aadhaar_doc_url',
       },
       applicationStatus: 'PENDING_REVIEW',
@@ -487,9 +487,9 @@ describe('Production Delivery Partner (Rider) & Admin Suite', () => {
         vehicleType: 'Bike',
         vehicleNo: 'UP32 AB 9999',
         documents: {
-          drivingLicenceNo: 'DL12345',
+          drivingLicenceNo: 'UP3220190012345',
           drivingLicenceDoc: 'new_clear_hd_dl_url',
-          aadhaarNo: '111122223333',
+          aadhaarNo: '499118665246',
           aadhaarDoc: 'aadhaar_doc_url',
         },
       },

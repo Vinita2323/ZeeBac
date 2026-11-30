@@ -11,6 +11,14 @@ import { touchRiderLastSeen } from '../utils/riderPresence.util.js';
 import { creditWallet, debitWallet } from '../utils/wallet.util.js';
 import { recordCashbackIssuance } from '../utils/cashbackSettlement.util.js';
 import logger from '../utils/logger.js';
+import { notifyAdmins } from '../utils/adminNotification.js';
+import { creditRiderForDeliveredOrder, reconcileRiderDeliveredOrders } from '../utils/riderCredit.util.js';
+import {
+  validateAadhaar, validatePan, validateDrivingLicence, validateVehicleNo,
+  validateIfsc, validateAccountNumber, validateUpi, collectDocumentErrors,
+  normalizeAadhaar, normalizePan,
+  normalizeIfsc, normalizeAccountNumber, normalizeUpi,
+} from '../utils/documentValidators.js';
 import { sendNotification } from '../services/notification.service.js';
 import { notifyRider } from '../utils/riderNotify.util.js';
 import { creditSellerForDeliveredOrder } from '../utils/sellerSettlement.util.js';
@@ -46,6 +54,65 @@ const createRiderToken = (rider) => {
     process.env.JWT_ACCESS_SECRET || 'zeebac_jwt_secret_key_default',
     { expiresIn: '30d' }
   );
+};
+
+// ── Rider document-number validation (shared rules with the frontend) ──
+// `current` = values already stored on the rider (for partial updates); omit for new registrations.
+const validateRiderDocumentNumbers = ({ vehicleType, vehicleNo, documents, bankDetails }, current = null) => {
+  const pick = (incoming, existing) => (incoming !== undefined ? incoming : existing);
+  const vType = pick(vehicleType, current?.vehicleType) || 'Bike';
+  const motorized = vType !== 'Cycle';
+  const docs = documents || {};
+  const bank = bankDetails || {};
+
+  const aadhaar = pick(docs.aadhaarNo, current?.documents?.aadhaarNo);
+  const pan = pick(docs.panNo, current?.documents?.panNo);
+  const dl = pick(docs.drivingLicenceNo, current?.documents?.drivingLicenceNo);
+  const vNo = pick(vehicleNo, current?.vehicleNo);
+  const acc = pick(bank.accountNumber, current?.bankDetails?.accountNumber);
+  const ifsc = pick(bank.ifscCode, current?.bankDetails?.ifscCode);
+  const upi = pick(bank.upiId, current?.bankDetails?.upiId);
+
+  const errors = collectDocumentErrors([
+    ['aadhaarNo', validateAadhaar, aadhaar, { required: true }],
+    ['panNo', validatePan, pan, { required: false }],
+    ['drivingLicenceNo', validateDrivingLicence, dl, { required: motorized }],
+    ['vehicleNo', validateVehicleNo, vNo, { required: motorized }],
+    ['accountNumber', validateAccountNumber, acc, { required: false }],
+    ['ifscCode', validateIfsc, ifsc, { required: Boolean(normalizeAccountNumber(acc)) }],
+    ['upiId', validateUpi, upi, { required: false }],
+  ]);
+  // Payout method is mandatory at first registration (partial updates keep whatever is stored)
+  if (!current && !normalizeUpi(upi) && !normalizeAccountNumber(acc) && !errors.accountNumber) {
+    errors.accountNumber = 'Please provide either a UPI ID or a bank account for payouts';
+  }
+  return errors;
+};
+
+const sendDocumentErrors = (res, errors) => res.status(400).json({
+  success: false,
+  code: 'INVALID_DOCUMENT_NUMBER',
+  message: Object.values(errors)[0],
+  errors,
+});
+
+// Normalise document numbers in-place before saving
+const normalizeRiderPayload = (body) => {
+  // Vehicle / DL keep readable spacing (validated in compact form)
+  const tidy = (v) => String(v ?? '').toUpperCase().replace(/\s+/g, ' ').trim();
+  if (body.vehicleNo !== undefined) body.vehicleNo = tidy(body.vehicleNo);
+  if (body.documents) {
+    const d = body.documents;
+    if (d.aadhaarNo !== undefined) d.aadhaarNo = normalizeAadhaar(d.aadhaarNo);
+    if (d.panNo !== undefined) d.panNo = normalizePan(d.panNo);
+    if (d.drivingLicenceNo !== undefined) d.drivingLicenceNo = tidy(d.drivingLicenceNo);
+  }
+  if (body.bankDetails) {
+    const b = body.bankDetails;
+    if (b.accountNumber !== undefined) b.accountNumber = normalizeAccountNumber(b.accountNumber);
+    if (b.ifscCode !== undefined) b.ifscCode = normalizeIfsc(b.ifscCode);
+    if (b.upiId !== undefined) b.upiId = normalizeUpi(b.upiId);
+  }
 };
 
 // ─────────────────────────────────────────────────────────────
@@ -86,6 +153,10 @@ export const checkDeliveryPhone = async (req, res) => {
 
 export const deliveryRegister = async (req, res) => {
   try {
+    normalizeRiderPayload(req.body);
+    const docErrors = validateRiderDocumentNumbers(req.body);
+    if (Object.keys(docErrors).length) return sendDocumentErrors(res, docErrors);
+
     const {
       name,
       phone,
@@ -138,7 +209,7 @@ export const deliveryRegister = async (req, res) => {
       },
       profileImage: documents?.profilePhoto || req.body?.profilePhoto || '',
       vehicleType,
-      vehicleNo: vehicleNo?.trim()?.toUpperCase() || 'UP32 AB 1234',
+      vehicleNo: vehicleNo || '',
       vehicleModel: vehicleModel?.trim() || '',
       documents: {
         profilePhoto: documents?.profilePhoto || req.body?.profilePhoto || '',
@@ -178,9 +249,13 @@ export const deliveryRegister = async (req, res) => {
       riderObj.profileImage = '';
     }
 
+    notifyAdmins('RIDER_KYC', 'New Delivery Partner Application', `${newRider.name} (${newRider.phone}) applied as a delivery partner (${newRider.vehicleType}).`, {
+      referenceId: newRider._id, referenceType: 'DeliveryPartner', url: `/admin/delivery-partners?id=${newRider._id}`,
+    }).catch((e) => logger.error(`notifyAdmins (rider register) failed: ${e.message}`));
+
     return res.status(201).json({
       success: true,
-      message: 'Application submitted successfully! It is now pending admin review.',
+      message: 'Application submitted successfully! It is now pending Zeebac review.',
       data: {
         token,
         rider: riderObj,
@@ -382,6 +457,10 @@ export const resubmitApplication = async (req, res) => {
       profilePhoto,
     } = req.body;
 
+    normalizeRiderPayload(req.body);
+    const docErrors = validateRiderDocumentNumbers(req.body, rider);
+    if (Object.keys(docErrors).length) return sendDocumentErrors(res, docErrors);
+
     const previousRejectionReason = rider.rejectionReason || rider.lastRejectionReason || '';
     const changes = computeDeliveryPartnerDiff(rider, req.body);
 
@@ -440,6 +519,10 @@ export const resubmitApplication = async (req, res) => {
       changes,
     });
 
+    notifyAdmins('RIDER_KYC', 'Delivery Partner Resubmitted Application', `${rider.name} (${rider.phone}) resubmitted their application with ${changes.length} change(s).`, {
+      referenceId: rider._id, referenceType: 'DeliveryPartner', url: `/admin/delivery-partners?id=${rider._id}`,
+    }).catch((e) => logger.error(`notifyAdmins (rider resubmit) failed: ${e.message}`));
+
     logger.info(`[DeliveryPartner] Application resubmitted: ${rider.riderId} with ${changes.length} changes`);
 
     return res.status(200).json({
@@ -479,12 +562,26 @@ export const getDeliveryProfile = async (req, res) => {
 // ─────────────────────────────────────────────────────────────
 export const updateDeliveryProfile = async (req, res) => {
   try {
-    const { name, vehicleType, vehicleNo, vehicleModel, bankDetails } = req.body;
-
     const rider = await DeliveryPartner.findById(req.user.id);
     if (!rider) {
       return res.status(404).json({ success: false, message: 'Delivery partner not found' });
     }
+
+    normalizeRiderPayload(req.body);
+    const docErrors = validateRiderDocumentNumbers(
+      { vehicleType: req.body.vehicleType, vehicleNo: req.body.vehicleNo, bankDetails: req.body.bankDetails },
+      rider
+    );
+    // Only block on fields this request is changing (legacy stored data shouldn't lock the rider out)
+    const touched = new Set([
+      ...(req.body.vehicleNo !== undefined || req.body.vehicleType !== undefined ? ['vehicleNo'] : []),
+      ...Object.keys(req.body.bankDetails || {}),
+      ...(req.body.bankDetails ? ['accountNumber'] : []),
+    ]);
+    const relevant = Object.fromEntries(Object.entries(docErrors).filter(([k]) => touched.has(k)));
+    if (Object.keys(relevant).length) return sendDocumentErrors(res, relevant);
+
+    const { name, vehicleType, vehicleNo, vehicleModel, bankDetails } = req.body;
 
     if (name) rider.name = name.trim();
     if (vehicleType) rider.vehicleType = vehicleType;
@@ -1427,7 +1524,6 @@ export const updateDeliveryOrderStatus = async (req, res) => {
       if (isCod) {
         collectedCash = Math.round(Number(order.finalPayableAmount || order.totalAmount || 0) * 100) / 100;
         order.paymentStatus = 'PAID';
-        rider.cashInHand = Math.round(((rider.cashInHand || 0) + collectedCash) * 100) / 100;
       }
       // Centralized settlement: credit seller's share (COD stays on hold until admin confirms collection)
       await creditSellerForDeliveredOrder(order);
@@ -1439,18 +1535,28 @@ export const updateDeliveryOrderStatus = async (req, res) => {
         logger.error(`[delivery] order usage recording failed for ${order.orderId}: ${usageErr.message}`);
       }
 
+      // ── Credit rider atomically (earnings + deliveries + COD cash + ledger in ONE update, once per order) ──
+      const credited = await creditRiderForDeliveredOrder({
+        riderId: rider._id,
+        order,
+        deliveryPayout,
+        tip,
+        collectedCash: isCod ? collectedCash : 0,
+      });
+      if (credited) {
+        rider.cashInHand = credited.cashInHand;
+        rider.totalEarnings = credited.totalEarnings;
+        rider.completedDeliveries = credited.completedDeliveries;
+      }
+
       // Check if Cash in Hand reaches or exceeds limit
       const effectiveCashLimit = Number(rider.maxCashLimit || payoutConfig.maxCashInHandLimit || 1500);
       const isCashLimitExceeded = Number(rider.cashInHand || 0) >= effectiveCashLimit;
 
-      rider.completedDeliveries = (rider.completedDeliveries || 0) + 1;
-      rider.totalEarnings = Math.round(((rider.totalEarnings || 0) + totalRiderPayout) * 100) / 100;
-      rider.activeOrderId = null;
-
+      let nextStatus;
       if (isCashLimitExceeded) {
         // Automatically pause rider duty and take offline!
-        rider.isOnline = false;
-        rider.status = 'OFFLINE';
+        nextStatus = { isOnline: false, status: 'OFFLINE' };
         notifyRider({ riderId: rider._id, type: 'rider_cash', title: 'Cash limit reached — orders paused', message: `You are holding ₹${rider.cashInHand} (limit ₹${effectiveCashLimit}). Deposit cash to start taking orders again.` });
         safeSocketEmit(`rider_${rider._id}`, 'delivery:cash_limit_exceeded', {
           cashInHand: rider.cashInHand,
@@ -1458,33 +1564,11 @@ export const updateDeliveryOrderStatus = async (req, res) => {
           message: `Cash in hand limit reached (₹${rider.cashInHand} / ₹${effectiveCashLimit}). Orders paused until cash is deposited.`,
         });
       } else {
-        rider.status = rider.isOnline ? 'AVAILABLE' : 'OFFLINE';
+        nextStatus = { status: rider.isOnline ? 'AVAILABLE' : 'OFFLINE' };
       }
-
-      if (!rider.earningsLedger) rider.earningsLedger = [];
-      if (isCod && collectedCash > 0) {
-        rider.earningsLedger.unshift({
-          orderId: order.orderId,
-          amount: collectedCash,
-          type: 'COD_CASH_COLLECTED',
-          description: `COD Cash collected on Order #${order.orderId}`,
-          date: new Date(),
-        });
-      }
-      rider.earningsLedger.unshift({
-        orderId: order.orderId,
-        amount: totalRiderPayout,
-        type: 'DELIVERY_PAYOUT',
-        description: `Delivery payout for Order #${order.orderId} (${order.storeName}) • ${order.deliveryDistanceKm || 2.0} km${tip > 0 ? ` (incl. ₹${tip} customer tip)` : ''}`,
-        distanceKm: order.deliveryDistanceKm || 2.0,
-        breakdown: {
-          ...(order.deliveryPayoutBreakdown || {}),
-          tipAmount: tip,
-        },
-        date: new Date(),
-      });
-
-      await rider.save();
+      // $set only — never overwrites the money fields updated above
+      await DeliveryPartner.updateOne({ _id: rider._id }, { $set: { ...nextStatus, activeOrderId: null } });
+      Object.assign(rider, nextStatus);
 
       const deliveredPayload = {
         orderId: order.orderId,
@@ -1594,9 +1678,17 @@ export const getDeliveryHistory = async (req, res) => {
 // ─────────────────────────────────────────────────────────────
 export const getDeliveryEarnings = async (req, res) => {
   try {
-    const rider = await DeliveryPartner.findById(req.user.id).lean();
+    let rider = await DeliveryPartner.findById(req.user.id).lean();
     if (!rider) {
       return res.status(404).json({ success: false, message: 'Delivery partner not found' });
+    }
+
+    // Self-heal: credit any recent delivered order whose payout / COD cash never reached this rider
+    try {
+      const repaired = await reconcileRiderDeliveredOrders(rider);
+      if (repaired > 0) rider = await DeliveryPartner.findById(req.user.id).lean();
+    } catch (recErr) {
+      logger.error(`[getDeliveryEarnings] reconcile failed: ${recErr.message}`);
     }
 
     const now = new Date();

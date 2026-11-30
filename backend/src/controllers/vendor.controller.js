@@ -20,6 +20,10 @@ import Order from '../models/Order.js';
 import Notification from '../models/Notification.js';
 import GstFiling from '../models/GstFiling.js';
 import bcrypt from 'bcryptjs';
+import {
+  validateGst, validateFssai, validatePan, validateAadhaar, normalizeAadhaar, normalizePan, validateAccountNumber, validateIfsc, validateUpi,
+  collectDocumentErrors, normalizeGst, normalizeFssai, normalizeAccountNumber, normalizeIfsc,
+} from '../utils/documentValidators.js';
 import logger from '../utils/logger.js';
 import { sendOtpSms } from '../utils/sms.util.js';
 import { verifyOtpOnly } from './auth.controller.js';
@@ -61,6 +65,31 @@ const safeSocketEmit = (room, event, data) => {
   }
 };
 
+// ── Vendor document-number validation (shared rules with the frontend) ──
+// Format checks only; "is GST required for this business type" stays in validateApplicationComplete.
+export const getVendorDocNumberErrors = (body = {}) => {
+  let bank = body.bankDetails;
+  if (typeof bank === 'string') { try { bank = JSON.parse(bank); } catch { bank = null; } }
+  bank = bank && typeof bank === 'object' ? bank : {};
+  const acc = bank.accountNumber;
+  return collectDocumentErrors([
+    ['gstNumber', validateGst, body.gstNumber, {}],
+    ['fssaiNumber', validateFssai, body.fssaiNumber, {}],
+    ['aadhaarNumber', validateAadhaar, body.aadhaarNumber, {}],
+    ['panNumber', validatePan, body.panNumber, {}],
+    ['accountNumber', validateAccountNumber, acc, {}],
+    ['ifscCode', validateIfsc, bank.ifscCode, { required: Boolean(normalizeAccountNumber(acc)) && bank.ifscCode !== undefined }],
+    ['upiId', validateUpi, bank.upiId, {}],
+  ]);
+};
+
+const sendVendorDocErrors = (res, errors) => res.status(400).json({
+  success: false,
+  code: 'INVALID_DOCUMENT_NUMBER',
+  message: Object.values(errors)[0],
+  errors,
+});
+
 const DOCUMENT_FIELDS = ['aadhaarPan', 'gstCertificate', 'shopLicense', 'cancelledCheque', 'panCard', 'additionalDoc', 'udyamCertificate', 'trademarkCertificate', 'fssaiCertificate'];
 
 // Applies whatever Step 2/3 fields & files are present in the request onto the
@@ -70,6 +99,7 @@ export const applyApplicationFields = (vendor, body = {}, files = {}) => {
   const {
     storeName, shopType, businessType, retailerSubtype, category, subCategory, description,
     businessContactNumber, businessEmail, gstNumber, registrationNumber, fssaiNumber,
+    aadhaarNumber, panNumber,
     address, lat, lng, businessHours,
   } = body;
 
@@ -115,9 +145,11 @@ export const applyApplicationFields = (vendor, body = {}, files = {}) => {
     if (description !== undefined) vendor.description = description;
   if (businessContactNumber !== undefined) vendor.businessContactNumber = businessContactNumber;
   if (businessEmail !== undefined) vendor.businessEmail = businessEmail;
-  if (gstNumber !== undefined) vendor.gstNumber = gstNumber;
+  if (gstNumber !== undefined) vendor.gstNumber = normalizeGst(gstNumber);
   if (registrationNumber !== undefined) vendor.registrationNumber = registrationNumber;
-  if (fssaiNumber !== undefined) vendor.fssaiNumber = fssaiNumber;
+  if (fssaiNumber !== undefined) vendor.fssaiNumber = normalizeFssai(fssaiNumber);
+  if (aadhaarNumber !== undefined) vendor.aadhaarNumber = normalizeAadhaar(aadhaarNumber);
+  if (panNumber !== undefined) vendor.panNumber = normalizePan(panNumber);
   if (body.cashbackRate !== undefined && body.cashbackRate !== null && body.cashbackRate !== '') {
     vendor.cashbackRate = Number(body.cashbackRate);
   } else if (isManufacturerOrWholesaler(vendor.businessType)) {
@@ -206,6 +238,8 @@ export const saveApplicationDraft = async (req, res) => {
       return res.status(409).json({ success: false, message: 'Application has already been submitted and can no longer be saved as a draft.' });
     }
 
+    const docNumErrors = getVendorDocNumberErrors(req.body);
+    if (Object.keys(docNumErrors).length) return sendVendorDocErrors(res, docNumErrors);
     applyApplicationFields(vendor, req.body, req.files);
     await vendor.save();
 
@@ -226,6 +260,8 @@ export const submitApplication = async (req, res) => {
       return res.status(409).json({ success: false, message: 'Application has already been submitted.' });
     }
 
+    const docNumErrors = getVendorDocNumberErrors(req.body);
+    if (Object.keys(docNumErrors).length) return sendVendorDocErrors(res, docNumErrors);
     applyApplicationFields(vendor, req.body, req.files);
 
     const missing = validateApplicationComplete(vendor);
@@ -262,7 +298,9 @@ export const submitApplication = async (req, res) => {
 
     await vendor.save();
 
-    notifyAdmins('VENDOR_KYC', 'New Vendor Registration', `The store "${vendor.storeName}" has submitted an application for approval.`).catch(e => logger.error('notifyAdmins failed', e));
+    notifyAdmins('VENDOR_KYC', 'New Vendor Application', `The store "${vendor.storeName}" has submitted an application for approval.`, {
+      referenceId: vendor._id, referenceType: 'Vendor', url: `/admin/vendors/${vendor._id}`,
+    }).catch(e => logger.error('notifyAdmins failed', e));
 
     logger.info(`[submitApplication] Vendor ${vendor._id} submitted application`);
     res.status(200).json({ success: true, message: 'Application submitted successfully.', data: vendor });
@@ -287,6 +325,8 @@ export const resubmitApplication = async (req, res) => {
     const previousEntry = [...vendor.applicationHistory].reverse().find(h => h.snapshot);
     const previousSnapshot = previousEntry ? previousEntry.snapshot : null;
 
+    const docNumErrors = getVendorDocNumberErrors(req.body);
+    if (Object.keys(docNumErrors).length) return sendVendorDocErrors(res, docNumErrors);
     applyApplicationFields(vendor, req.body, req.files);
 
     const missing = validateApplicationComplete(vendor);
@@ -325,7 +365,9 @@ export const resubmitApplication = async (req, res) => {
 
     await vendor.save();
 
-    notifyAdmins('VENDOR_KYC', 'Vendor Resubmitted Application', `The store "${vendor.storeName}" has resubmitted their application after rejection.`).catch(e => logger.error('notifyAdmins failed', e));
+    notifyAdmins('VENDOR_KYC', 'Vendor Resubmitted Application', `The store "${vendor.storeName}" has resubmitted their application after rejection.`, {
+      referenceId: vendor._id, referenceType: 'Vendor', url: `/admin/vendors/${vendor._id}`,
+    }).catch(e => logger.error('notifyAdmins failed', e));
 
     logger.info(`[resubmitApplication] Vendor ${vendor._id} resubmitted application (count: ${vendor.resubmissionCount})`);
     res.status(200).json({ success: true, message: 'Application resubmitted successfully.', data: vendor, changedFields });
@@ -460,8 +502,12 @@ export const updateProfile = async (req, res) => {
     if (description !== undefined) vendor.description = description;
     if (email !== undefined) vendor.email = email;
     if (storeName !== undefined && typeof storeName === 'string' && storeName.trim()) vendor.storeName = storeName.trim();
-    if (req.body.gstNumber !== undefined) vendor.gstNumber = req.body.gstNumber;
-    if (req.body.fssaiNumber !== undefined) vendor.fssaiNumber = req.body.fssaiNumber;
+    {
+      const docNumErrors = getVendorDocNumberErrors({ gstNumber: req.body.gstNumber, fssaiNumber: req.body.fssaiNumber, bankDetails });
+      if (Object.keys(docNumErrors).length) return sendVendorDocErrors(res, docNumErrors);
+    }
+    if (req.body.gstNumber !== undefined) vendor.gstNumber = normalizeGst(req.body.gstNumber);
+    if (req.body.fssaiNumber !== undefined) vendor.fssaiNumber = normalizeFssai(req.body.fssaiNumber);
 
     if (businessHours !== undefined) {
       let hoursObj = businessHours;
@@ -523,8 +569,8 @@ export const updateProfile = async (req, res) => {
       if (bankDetails.upiId !== undefined) vendor.bankDetails.upiId = bankDetails.upiId;
       if (bankDetails.accountHolderName !== undefined) vendor.bankDetails.accountHolderName = bankDetails.accountHolderName;
       if (bankDetails.bankName !== undefined) vendor.bankDetails.bankName = bankDetails.bankName;
-      if (bankDetails.accountNumber !== undefined) vendor.bankDetails.accountNumber = bankDetails.accountNumber;
-      if (bankDetails.ifscCode !== undefined) vendor.bankDetails.ifscCode = bankDetails.ifscCode;
+      if (bankDetails.accountNumber !== undefined) vendor.bankDetails.accountNumber = normalizeAccountNumber(bankDetails.accountNumber);
+      if (bankDetails.ifscCode !== undefined) vendor.bankDetails.ifscCode = normalizeIfsc(bankDetails.ifscCode);
     }
 
     if (address && typeof address === 'object') {
@@ -951,6 +997,10 @@ export const requestWithdrawal = async (req, res) => {
     const targetUpiId = (upiId || vendor.bankDetails?.upiId || vendor.upiId || '').trim();
     const isUpiClaim = Boolean(targetUpiId || !vendor.bankDetails?.accountNumber);
 
+    if (targetUpiId) {
+      const upiErr = validateUpi(targetUpiId, { required: true });
+      if (upiErr) return res.status(400).json({ success: false, code: 'INVALID_DOCUMENT_NUMBER', message: upiErr });
+    }
     if (isUpiClaim && !targetUpiId) {
       return res.status(400).json({
         success: false,
@@ -3145,6 +3195,21 @@ export const getVendorSubscriptionStatus = async (req, res) => {
       vendorId: vendor._id,
       paymentStatus: 'SUCCESS',
     });
+    // ── Coin runway: how many days of typical cashback the store's coins still cover ──
+    const coinSummary = getVendorCoinSummary(wallet);
+    const cashbackCoinsAvailable = coinSummary.cashbackCoinsAvailable || 0;
+    const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+    const [cbAgg] = wallet ? await WalletTransaction.aggregate([
+      { $match: { walletId: wallet._id, type: 'debit', category: { $in: ['cashback', 'cashback_payout'] }, createdAt: { $gte: since } } },
+      { $group: { _id: null, total: { $sum: '$amount' } } },
+    ]) : [];
+    const avgDailyCashback = Math.round(((cbAgg?.total || 0) / 7) * 100) / 100;
+    const coinDaysLeft = avgDailyCashback > 0 ? Math.floor(cashbackCoinsAvailable / avgDailyCashback) : null;
+    const LOW_COIN_FLOOR = 200; // ₹ — warn even with no recent history
+    const LOW_COIN_DAYS = 3;
+    const coinsLow = cashbackCoinsAvailable <= 0
+      || (coinDaysLeft !== null ? coinDaysLeft < LOW_COIN_DAYS : cashbackCoinsAvailable < LOW_COIN_FLOOR);
+
     const isNewUserBonusEligible = !vendor.hasUsedNewUserBonus &&
       successfulPayments === 0 &&
       (!vendor.subscription?.startDate || vendor.subscription?.status === 'NONE');
@@ -3154,6 +3219,10 @@ export const getVendorSubscriptionStatus = async (req, res) => {
       data: {
         ...subState,
         walletBalance: balance,
+        cashbackCoinsAvailable,
+        avgDailyCashback,
+        coinDaysLeft,
+        coinsLow,
         storeName: vendor.storeName,
         shopType: vendor.shopType,
         isNewUserBonusEligible,
@@ -3689,6 +3758,9 @@ export const verifyAndSaveVendorBankAccount = async (req, res) => {
         success: false,
         message: 'Please enter a valid 11-character IFSC code (e.g. SBIN0001234, HDFC0000123)',
       });
+    }
+    if (upiId && validateUpi(upiId)) {
+      return res.status(400).json({ success: false, code: 'INVALID_DOCUMENT_NUMBER', message: validateUpi(upiId) });
     }
     if (!otp?.toString().trim()) {
       return res.status(400).json({ success: false, message: 'Verification OTP is required' });
@@ -4869,8 +4941,9 @@ export const updateVendorUpiId = async (req, res) => {
   try {
     const { upiId } = req.body;
     const cleanUpi = (upiId || '').trim();
-    if (!cleanUpi || !cleanUpi.includes('@')) {
-      return res.status(400).json({ success: false, message: 'Please enter a valid UPI ID (e.g. mobile@upi or name@okaxis)' });
+    const upiErr = validateUpi(cleanUpi, { required: true });
+    if (upiErr) {
+      return res.status(400).json({ success: false, code: 'INVALID_DOCUMENT_NUMBER', message: upiErr });
     }
 
     const vendor = await Vendor.findById(req.user.id);

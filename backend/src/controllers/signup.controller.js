@@ -26,6 +26,24 @@ export const customerSignup = async (req, res) => {
   try {
     const { phone, otp, name, email, referralCode: inputReferralCode } = req.body;
 
+    // 0. Validate referral code BEFORE consuming the OTP, so the user can fix a typo
+    const cleanReferralCode = typeof inputReferralCode === 'string' ? inputReferralCode.trim().toUpperCase() : '';
+    let referrerDoc = null;
+    if (cleanReferralCode) {
+      referrerDoc = await User.findOne({ referralCode: cleanReferralCode });
+      if (!referrerDoc) {
+        logger.warn(`[customerSignup] Invalid referral code provided: ${cleanReferralCode}`);
+        return res.status(400).json({
+          success: false,
+          code: 'INVALID_REFERRAL_CODE',
+          message: `Referral code "${cleanReferralCode}" is invalid. Please check the code or continue without one.`,
+        });
+      }
+      if (referrerDoc.phone === phone) {
+        return res.status(400).json({ success: false, code: 'INVALID_REFERRAL_CODE', message: 'You cannot use your own referral code.' });
+      }
+    }
+
     // 1. Verify OTP
     await verifyOtpOnly(phone, otp, 'signup', 'customer');
 
@@ -57,17 +75,8 @@ export const customerSignup = async (req, res) => {
       }
     }
 
-    // 3.5 Check Input Referral Code
-    let referredBy = null;
-    let referrerDoc = null;
-    if (inputReferralCode) {
-      referrerDoc = await User.findOne({ referralCode: inputReferralCode.trim().toUpperCase() });
-      if (referrerDoc) {
-        referredBy = referrerDoc._id;
-      } else {
-        logger.warn(`[customerSignup] Invalid referral code provided: ${inputReferralCode}`);
-      }
-    }
+    // 3.5 Referrer already validated above
+    const referredBy = referrerDoc ? referrerDoc._id : null;
 
     // 4. Create User
     const profileImage = req.file?.url || (req.file?.filename?.startsWith('http') ? req.file.filename : undefined);
@@ -86,7 +95,7 @@ export const customerSignup = async (req, res) => {
     if (referrerDoc) {
       await Referral.create({
         referrerId: referrerDoc._id,
-        referrerCode: inputReferralCode.trim().toUpperCase(),
+        referrerCode: cleanReferralCode,
         referrerName: referrerDoc.name,
         referredUserId: user._id,
         referredPhone: user.phone,

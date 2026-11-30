@@ -148,6 +148,7 @@ describe('Manufacturer and Wholesaler Document Requirements Test Suite', () => {
         storeName: 'Verma Provisions',
         businessType: 'Retailer',
         shopType: 'Independent Store',
+        aadhaarNumber: '234123412346',
         category: 'Grocery',
         // Note: NO cashbackRate!
         address: { fullAddress: 'Main Road', city: 'Kanpur', state: 'Uttar Pradesh', pincode: '208001' },

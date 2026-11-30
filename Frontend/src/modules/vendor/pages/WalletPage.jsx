@@ -274,7 +274,7 @@ export default function WalletPage() {
                     <span className="text-sm font-extrabold text-purple-200 uppercase tracking-wider">Points</span>
                   </div>
                   <p className="text-[10px] text-purple-200/90 mt-1">
-                    Purchased points customer shopping cashback ke liye use hote hain aur merchant unhe kabhi bhi UPI par claim kar sakta hai.
+                    Purchased points are used to issue customer shopping cashback and can be claimed to your UPI anytime.
                   </p>
                 </div>
 
@@ -398,7 +398,7 @@ export default function WalletPage() {
                     </div>
                     <div>
                       <h4 className="text-[14px] font-bold text-gray-900">Payout UPI ID</h4>
-                      <p className="text-[11px] text-gray-500">Purchased points direct aapki UPI ID par claim hote hain</p>
+                      <p className="text-[11px] text-gray-500">Purchased points are claimed directly to your UPI ID</p>
                     </div>
                   </div>
                   {savedUpiId ? (
@@ -435,7 +435,7 @@ export default function WalletPage() {
                         {isBucketed ? 'Withdrawable (purchased coins + cash earnings)' : 'Claimable Purchased Points'}: {Math.floor(purchasedPoints).toLocaleString('en-IN')} {isBucketed ? '' : 'Pts'}
                       </p>
                       <p className="text-amber-700 font-medium">
-                        • {isBucketed ? 'Earned coins' : 'Customer redeemed points'} ({Math.floor(redeemedPoints).toLocaleString('en-IN')}) {isBucketed ? 'can only be used for cashback, not withdrawn.' : 'claim nahi ho sakte.'}
+                        • {isBucketed ? 'Earned coins' : 'Customer redeemed points'} ({Math.floor(redeemedPoints).toLocaleString('en-IN')}) can only be used for cashback, not withdrawn.
                       </p>
                     </div>
                   </div>
@@ -443,7 +443,7 @@ export default function WalletPage() {
                   <div className="py-5 px-3 bg-purple-50/50 rounded-2xl border border-dashed border-purple-200 text-center space-y-1">
                     <p className="text-[13px] font-bold text-purple-900">No UPI ID Linked</p>
                     <p className="text-[11.5px] text-gray-500 max-w-[280px] mx-auto">
-                      Points claim karne ke liye apni UPI ID (e.g. mobile@upi ya name@bank) yahan add karein.
+                      Add your UPI ID here (e.g. mobile@upi or name@bank) to claim points.
                     </p>
                   </div>
                 )}
@@ -755,7 +755,7 @@ export default function WalletPage() {
             {!upiPurchaseData ? (
               <div className="space-y-4">
                 <div className="bg-purple-50 p-3 rounded-2xl border border-purple-100 text-[11.5px] text-purple-900 leading-snug">
-                  Purchased points aapke wallet me add honge jise aap customer shopping cashback ke liye use kar sakte hain ya kabhi bhi apni UPI ID par claim kar sakte hain.
+                  Purchased points will be added to your wallet to fund customer shopping cashback, and you can claim them back to your UPI ID anytime.
                 </div>
 
                 <div className="space-y-1.5">
@@ -889,7 +889,7 @@ export default function WalletPage() {
                   <span className="font-mono font-bold text-slate-600">{Math.floor(redeemedPoints)} Points</span>
                 </div>
                 <p className="text-[10px] text-emerald-800 font-medium pt-1 border-t border-emerald-200/60 leading-snug">
-                  ⚠️ Note: Sirf aapke dwara purchase kiye gaye points hi UPI par claim honge. Customers dwara redeem kiye gaye points claim nahi honge.
+                  ⚠️ Note: Only points purchased by you (and cash earnings) can be claimed to UPI. Points redeemed by customers can only be reused for cashback, not withdrawn.
                 </p>
               </div>
 
@@ -945,7 +945,7 @@ export default function WalletPage() {
 
                 {Number(claimPoints) > purchasedPoints && (
                   <p className="text-[11px] text-rose-600 font-bold">
-                    ⚠️ Aap maximum {purchasedPoints} purchased points hi claim kar sakte hain. Customer redeemed points claim nahi ho sakte.
+                    ⚠️ You can claim up to {purchasedPoints} withdrawable points only. Customer redeemed points cannot be claimed.
                   </p>
                 )}
 
@@ -992,7 +992,7 @@ export default function WalletPage() {
                 Points Claim Submitted!
               </h3>
               <p className="text-[12.5px] text-gray-500 mt-1">
-                Aapke {claimReceipt.points} Zeebac Points direct aapki UPI ID par transfer kar diye gaye hain.
+                Your {claimReceipt.points} Zeebac Points have been submitted for transfer to your UPI ID.
               </p>
             </div>
 

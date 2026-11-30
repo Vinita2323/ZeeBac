@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { AdminAPI } from '../../../services/api';
 import { toast } from 'react-hot-toast';
 
@@ -145,6 +146,18 @@ export default function DeliveryPartnersPage() {
       setPayoutConfigSaving(false);
     }
   };
+
+  // Deep-link from admin notifications: /admin/delivery-partners?id=<riderId>
+  const [searchParams, setSearchParams] = useSearchParams();
+  useEffect(() => {
+    const deepLinkId = searchParams.get('id');
+    if (deepLinkId) {
+      handleOpenDetail(deepLinkId);
+      searchParams.delete('id');
+      setSearchParams(searchParams, { replace: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
 
   // Open Partner Detail (accepts either partner id or partner object)
   const handleOpenDetail = async (partnerOrId) => {
@@ -1183,7 +1196,7 @@ export default function DeliveryPartnersPage() {
                             Updated
                           </span>
                         )}
-                        <span className="font-mono text-[11px] text-slate-500 font-bold">
+                        <span className={`font-mono text-[13px] font-black tracking-wider px-2 py-0.5 rounded-md border ${selectedPartner.documents?.aadhaarNo ? 'text-slate-900 bg-slate-50 border-slate-200' : 'text-rose-600 bg-rose-50 border-rose-200'}`}>
                           {selectedPartner.documents?.aadhaarNo || 'No Number'}
                         </span>
                       </div>
@@ -1227,7 +1240,7 @@ export default function DeliveryPartnersPage() {
                             Updated
                           </span>
                         )}
-                        <span className="font-mono text-[11px] text-slate-500 font-bold uppercase">
+                        <span className={`font-mono text-[13px] font-black tracking-wider uppercase px-2 py-0.5 rounded-md border ${selectedPartner.documents?.drivingLicenceNo ? 'text-slate-900 bg-slate-50 border-slate-200' : 'text-rose-600 bg-rose-50 border-rose-200'}`}>
                           {selectedPartner.documents?.drivingLicenceNo || 'No DL'}
                         </span>
                       </div>
@@ -1271,7 +1284,7 @@ export default function DeliveryPartnersPage() {
                             Updated
                           </span>
                         )}
-                        <span className="font-mono text-[11px] text-slate-500 font-bold uppercase">
+                        <span className={`font-mono text-[13px] font-black tracking-wider uppercase px-2 py-0.5 rounded-md border ${selectedPartner.documents?.panNo ? 'text-slate-900 bg-slate-50 border-slate-200' : 'text-rose-600 bg-rose-50 border-rose-200'}`}>
                           {selectedPartner.documents?.panNo || 'No PAN'}
                         </span>
                       </div>

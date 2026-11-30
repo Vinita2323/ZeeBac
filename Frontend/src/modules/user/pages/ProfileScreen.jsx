@@ -1904,7 +1904,8 @@ function ReferEarnSubView({ profile, onBack, t }) {
     earned: 0,
     code: profile?.referralCode || '',
     rewardAmount: 150,
-    history: []
+    history: [],
+    referredBy: null
   });
   const [loading, setLoading] = useState(true);
   
@@ -1919,7 +1920,8 @@ function ReferEarnSubView({ profile, onBack, t }) {
             earned: res.data.stats?.totalEarned || 0,
             code: res.data.referralCode || profile?.referralCode || 'ZEEBAC',
             rewardAmount: res.data.rewardAmount || 150,
-            history: res.data.history || []
+            history: res.data.history || [],
+            referredBy: res.data.referredBy || null
           });
         }
       } catch (err) {
@@ -2014,6 +2016,30 @@ function ReferEarnSubView({ profile, onBack, t }) {
               </span>
             </div>
           </div>
+
+          {/* Referred By (code this user applied at signup) */}
+          {stats.referredBy && (
+            <div className="bg-white border border-outline-variant/25 rounded-2xl p-4 shadow-xs flex items-center gap-3">
+              {stats.referredBy.profileImage ? (
+                <img src={stats.referredBy.profileImage} alt="" className="w-10 h-10 rounded-full object-cover" />
+              ) : (
+                <div className="w-10 h-10 rounded-full bg-purple-50 text-[#7c3aed] flex items-center justify-center font-black">
+                  {(stats.referredBy.name || 'Z').charAt(0).toUpperCase()}
+                </div>
+              )}
+              <div className="min-w-0 flex-1">
+                <span className="text-[10px] text-slate-400 uppercase tracking-wider font-bold block">
+                  {t ? t('You Were Referred By', 'You Were Referred By') : 'You Were Referred By'}
+                </span>
+                <span className="text-sm font-bold text-slate-800 truncate block">{stats.referredBy.name}</span>
+                {stats.referredBy.codeApplied && (
+                  <span className="text-[11px] text-slate-500">
+                    {t ? t('Code applied', 'Code applied') : 'Code applied'}: <span className="font-mono font-semibold text-[#7c3aed]">{stats.referredBy.codeApplied}</span>
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Referral Code & Invite Link Box */}
           <div className="bg-white border border-outline-variant/25 rounded-2xl p-4 shadow-xs space-y-3">

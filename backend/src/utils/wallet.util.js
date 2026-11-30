@@ -1,4 +1,5 @@
 import Wallet from '../models/Wallet.js';
+import { scheduleCashbackShortfallAlert } from './cashbackShortfall.util.js';
 import WalletTransaction from '../models/WalletTransaction.js';
 
 // Thrown when a debit is attempted against a wallet that doesn't have enough
@@ -236,13 +237,19 @@ export const debitVendorCashbackCoins = async ({
       await debitWallet({ session, ownerId: vendorId, ownerType: 'Vendor', amount: cleanAmount, category, description, referenceId, referenceType, allowNegativeBalance });
       return { amount: cleanAmount, split: null };
     } catch (err) {
-      if (err instanceof InsufficientBalanceError) return { amount: 0, split: null };
+      if (err instanceof InsufficientBalanceError) {
+        scheduleCashbackShortfallAlert({ session, vendorId, requested: cleanAmount, funded: 0, referenceId, referenceType });
+        return { amount: 0, split: null };
+      }
       throw err;
     }
   }
 
   const res = await bucketDebit({ walletId: wallet._id, amount: cleanAmount, order: COIN_ORDER, session, take: 'upTo' });
-  if (!res || !(res.taken > 0)) return { amount: 0, split: null };
+  if (!res || !(res.taken > 0)) {
+    scheduleCashbackShortfallAlert({ session, vendorId, requested: cleanAmount, funded: 0, referenceId, referenceType });
+    return { amount: 0, split: null };
+  }
   await WalletTransaction.create([{
     walletId: wallet._id,
     ownerId: vendorId,
@@ -256,6 +263,9 @@ export const debitVendorCashbackCoins = async ({
     description: res.taken < cleanAmount ? `${description} (limited to available coins: ${res.taken} of ${cleanAmount})` : description,
     bucketSplit: res.split,
   }], { session });
+  if (res.taken < cleanAmount) {
+    scheduleCashbackShortfallAlert({ session, vendorId, requested: cleanAmount, funded: res.taken, referenceId, referenceType });
+  }
   return { amount: res.taken, split: res.split };
 };
 

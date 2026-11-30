@@ -551,7 +551,7 @@ export default function StorefrontPage() {
                     className="flex items-center gap-2 bg-white text-purple-900 font-bold px-4 py-2.5 rounded-xl hover:bg-purple-50 active:scale-95 transition-all shadow-md cursor-pointer text-[13px]"
                   >
                     <span className="material-symbols-outlined text-[20px] text-purple-700">add_circle</span>
-                    {t('+ Add Product Manually')}
+                    {t('Add Product Manually')}
                   </button>
 
                   <button
@@ -645,7 +645,7 @@ export default function StorefrontPage() {
                   className="h-12 px-5 bg-purple-700 hover:bg-purple-800 text-white font-bold rounded-2xl flex items-center justify-center gap-2 shadow-sm shadow-purple-700/20 active:scale-95 transition-all cursor-pointer text-[13px]"
                 >
                   <span className="material-symbols-outlined text-[18px]">add</span>
-                  <span>{t('+ Add Product Manually')}</span>
+                  <span>{t('Add Product Manually')}</span>
                 </button>
               </div>
 

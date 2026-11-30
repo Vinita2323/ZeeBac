@@ -94,6 +94,18 @@ export default function AuthLoginScreen({ role = 'customer', initialMode = 'logi
       setError('');
       setIsNotFound(false);
 
+      // Validate referral code first so a typo is caught before an OTP is sent
+      const cleanReferral = referralCode.trim().toUpperCase();
+      if (!isVendor && cleanReferral) {
+        try {
+          await AuthAPI.validateReferralCode(cleanReferral);
+        } catch (refErr) {
+          setError(refErr.response?.data?.message || `Referral code "${cleanReferral}" is invalid.`);
+          setShowReferralInput(true);
+          return;
+        }
+      }
+
       await AuthAPI.sendOtp({
         phone: mobileNumber,
         purpose: 'login',
@@ -337,6 +349,20 @@ export default function AuthLoginScreen({ role = 'customer', initialMode = 'logi
               <span>{authMode === 'register' ? 'Continue' : 'Get OTP'}</span>
             )}
           </button>
+
+          {/* Register Prompt (Vendor only) */}
+          {isVendor && !isNotFound && (
+            <div className="text-center pt-2 text-xs text-slate-500">
+              New partner?{' '}
+              <button
+                type="button"
+                onClick={() => navigate('/vendor-app/signup')}
+                className="font-semibold text-amber-700 hover:underline cursor-pointer"
+              >
+                Register your business
+              </button>
+            </div>
+          )}
 
           {/* Switch Mode Prompt (Customer only) */}
           {!isVendor && (

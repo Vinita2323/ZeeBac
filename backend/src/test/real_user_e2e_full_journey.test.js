@@ -245,7 +245,7 @@ describe('Real-User End-to-End Complete Flow (Customer, Vendor, Delivery, Admin)
         phone: riderPhone,
         vehicleType: 'Bike',
         vehicleNo: 'UP32 EK 5555',
-        documents: { aadhaarNo: '123456789012', drivingLicenceNo: 'DLUP329988' },
+        documents: { aadhaarNo: '234123412346', drivingLicenceNo: 'UP3220180099887' },
         bankDetails: { upiId: 'amit@paytm', accountHolderName: 'Amit Kumar' },
       },
     };

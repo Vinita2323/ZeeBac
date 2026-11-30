@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { safeNavigateBack } from '../../../utils/navigationUtils';
 import { OrderAPI, UserAPI } from '../../../services/api';
@@ -152,10 +152,14 @@ export default function CartScreen() {
     zeebacId: 'ZBV-1001',
   };
 
+  // Live store timing fetched from the server (the cart's vendor is a snapshot taken
+  // when the item was added, so its hours can be stale after the vendor edits them).
+  const [liveStoreTiming, setLiveStoreTiming] = useState(null);
+
   // Store Open / Closed Status based on operatingHours or businessHours
   const storeTimingInfo = useMemo(() => {
-    return getStoreTimingStatus(effectiveVendor);
-  }, [effectiveVendor]);
+    return getStoreTimingStatus(liveStoreTiming ? { ...effectiveVendor, ...liveStoreTiming } : effectiveVendor);
+  }, [effectiveVendor, liveStoreTiming]);
 
   // Delivery Scheduling state (Instant vs Scheduled delivery)
   const [deliveryType, setDeliveryType] = useState(() => (storeTimingInfo.isOpen ? 'INSTANT' : 'SCHEDULED'));
@@ -178,11 +182,18 @@ export default function CartScreen() {
   const [selectedSlot, setSelectedSlot] = useState('Morning'); // 'Morning' | 'Afternoon' | 'Evening' | 'Night'
   const [customTime, setCustomTime] = useState('11:00'); // 24hr HH:mm
 
+  // Keep delivery mode in sync with the (live) open status. If the store turns out
+  // to be open once fresh timings load, switch back from the forced "tomorrow" schedule.
+  const wasOpenRef = useRef(storeTimingInfo.isOpen);
   useEffect(() => {
     if (!storeTimingInfo.isOpen && deliveryType !== 'SCHEDULED') {
       setDeliveryType('SCHEDULED');
       setDateMode('tomorrow');
+    } else if (storeTimingInfo.isOpen && !wasOpenRef.current) {
+      setDeliveryType('INSTANT');
+      setDateMode(new Date().getHours() >= 20 ? 'tomorrow' : 'today');
     }
+    wasOpenRef.current = storeTimingInfo.isOpen;
   }, [storeTimingInfo.isOpen]);
 
   // Helpers for date calculations & formatting
@@ -280,6 +291,11 @@ export default function CartScreen() {
         const res = await UserAPI.getVendorDetails(queryId);
         if (res.success && res.data) {
           const v = res.data;
+          setLiveStoreTiming({
+            businessHours: v.businessHours,
+            operatingHours: v.operatingHours,
+            isStoreOpen: v.isStoreOpen,
+          });
           setStoreDeliveryConfig({
             deliveryCharge: Number(v.deliverySettings?.deliveryCharge ?? 30),
             freeDeliveryAbove: Number(v.deliverySettings?.freeDeliveryAbove ?? 499),

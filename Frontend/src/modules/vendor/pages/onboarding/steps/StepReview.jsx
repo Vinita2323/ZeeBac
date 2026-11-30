@@ -67,6 +67,8 @@ export default function StepReview({ data, account, onEdit, onSubmit, isSubmitti
         {data.subCategory && <Row label="Sub-category" value={data.subCategory} />}
         {data.gstNumber && <Row label="GST Number" value={data.gstNumber} />}
         {data.fssaiNumber && <Row label="FSSAI Number" value={data.fssaiNumber} />}
+        {data.aadhaarNumber && <Row label="Owner Aadhaar" value={`XXXX XXXX ${String(data.aadhaarNumber).slice(-4)}`} />}
+        {data.panNumber && <Row label="PAN Number" value={data.panNumber} />}
         <Row label="Contact Number" value={data.businessContactNumber} />
         <Row label="Business Email" value={data.businessEmail} />
       </SectionCard>

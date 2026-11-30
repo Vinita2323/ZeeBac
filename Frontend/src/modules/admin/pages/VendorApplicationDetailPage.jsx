@@ -256,8 +256,18 @@ export default function VendorApplicationDetailPage() {
             <Row label="Store Scale" value={vendor.shopType || ((vendor.retailerSubtype === 'chain_brand' || vendor.shopType === 'Chain & Brand') ? 'Chain & Brand' : 'Independent Store')} />
             <Row label="Category" value={vendor.category} />
             <Row label="Sub-category" value={vendor.subCategory} />
-            <Row label="GST Number" value={vendor.gstNumber} />
-            {vendor.fssaiNumber && <Row label="FSSAI License Number" value={vendor.fssaiNumber} />}
+            <Row label="GST Number" value={vendor.gstNumber || 'Not provided'} />
+            <Row label="FSSAI License Number" value={vendor.fssaiNumber || 'Not provided'} />
+            <Row label="Owner Aadhaar Number" value={vendor.aadhaarNumber ? vendor.aadhaarNumber.replace(/(\d{4})(?=\d)/g, '$1 ') : 'Not provided'} />
+            <Row label="PAN Number" value={vendor.panNumber || 'Not provided'} />
+            {vendor.registrationNumber && <Row label="Registration Number" value={vendor.registrationNumber} />}
+            {(vendor.bankDetails?.accountNumber || vendor.bankDetails?.upiId) && (
+              <>
+                <Row label="Bank Account Number" value={vendor.bankDetails?.accountNumber || 'Not provided'} />
+                <Row label="IFSC Code" value={vendor.bankDetails?.ifscCode || 'Not provided'} />
+                <Row label="UPI ID" value={vendor.bankDetails?.upiId || 'Not provided'} />
+              </>
+            )}
             <Row label="Account Status" value={vendor.status} />
             <div className="col-span-2 p-3 sm:p-3.5 bg-purple-50/80 border border-purple-200/80 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
               <div>

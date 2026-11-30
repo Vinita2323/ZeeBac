@@ -734,7 +734,7 @@ function CashoutSubView({
               <span className="material-symbols-outlined text-[14px]">
                 pending
               </span>
-              Admin Review Required
+              Zeebac Review Required
             </div>
           )}
 

@@ -10,6 +10,7 @@ import StepBusiness from './steps/StepBusiness';
 import StepDocuments from './steps/StepDocuments';
 import StepReview from './steps/StepReview';
 import ReviewChangesScreen from './ReviewChangesScreen';
+import { validateGst, validateFssai, validateAadhaar, validatePan } from '../../../../utils/documentValidators';
 import { isFoodSector, isManufacturerOrWholesaler } from '../../../../utils/vendorSectorUtils';
 
 const STEP_LABELS = ['Account', 'Business', 'Documents', 'Review'];
@@ -25,6 +26,8 @@ const emptyFormData = {
   cashbackRate: 2,
   gstNumber: '',
   fssaiNumber: '',
+  aadhaarNumber: '',
+  panNumber: '',
   businessContactNumber: '',
   businessEmail: '',
   address: { fullAddress: '', landmark: '', city: '', state: '', pincode: '' },
@@ -58,6 +61,8 @@ const vendorToFormData = (vendor) => ({
   cashbackRate: vendor.cashbackRate ?? (vendor.shopType === 'Chain & Brand' ? 5 : 2),
   gstNumber: vendor.gstNumber || '',
   fssaiNumber: vendor.fssaiNumber || '',
+  aadhaarNumber: vendor.aadhaarNumber || '',
+  panNumber: vendor.panNumber || '',
   businessContactNumber: vendor.businessContactNumber || '',
   businessEmail: vendor.businessEmail || '',
   address: {
@@ -103,6 +108,8 @@ const buildPayload = (data) => {
     'cashbackRate',
     'gstNumber',
     'fssaiNumber',
+    'aadhaarNumber',
+    'panNumber',
     'businessContactNumber',
     'businessEmail',
   ];
@@ -238,8 +245,14 @@ export default function VendorOnboardingWizard({ mode = 'register' }) {
       next.gstNumber = t('GST number is required for Chain & Brand');
     }
 
-    if (isB2B && isFoodSector(data.category, data.subCategory) && data.fssaiNumber?.trim() && !/^\d{14}$/.test(data.fssaiNumber.trim())) {
-      next.fssaiNumber = t('Enter a valid 14-digit FSSAI License Number');
+    if (!next.gstNumber && data.gstNumber?.trim()) {
+      const gstErr = validateGst(data.gstNumber);
+      if (gstErr) next.gstNumber = t(gstErr);
+    }
+
+    if (data.fssaiNumber?.trim()) {
+      const fssaiErr = validateFssai(data.fssaiNumber);
+      if (fssaiErr) next.fssaiNumber = t(fssaiErr);
     }
 
     if (!data.address.fullAddress.trim()) next['address.fullAddress'] = t('Enter your business address');
@@ -268,11 +281,16 @@ export default function VendorOnboardingWizard({ mode = 'register' }) {
       }
     } else {
       if (!data.documents.aadhaarPan) next['documents.aadhaarPan'] = t('Owner ID / KYC document is required');
+      const aadhaarErr = validateAadhaar(data.aadhaarNumber, { required: true });
+      if (aadhaarErr) next.aadhaarNumber = t(aadhaarErr);
       if (!data.documents.shopLicense) next['documents.shopLicense'] = t('Business registration document is required');
       if ((data.retailerSubtype === 'chain_brand' || data.shopType === 'Chain & Brand') && !data.documents.gstCertificate) {
         next['documents.gstCertificate'] = t('GST certificate is required for Chain & Brand');
       }
     }
+
+    const panErr = validatePan(data.panNumber);
+    if (panErr) next.panNumber = t(panErr);
 
     setErrors(next);
     return Object.keys(next).length === 0;

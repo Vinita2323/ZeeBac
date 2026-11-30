@@ -1,6 +1,7 @@
 import express from 'express';
 import { sendOtp, customerLogin, vendorLogin, adminLogin, refreshAccessToken, logout, getMe } from '../controllers/auth.controller.js';
 import { customerSignup, vendorRegister, getVendorCategories, getPublicCashbackRules } from '../controllers/signup.controller.js';
+import { validateReferralCode } from '../controllers/referral.controller.js';
 import { getPublicLegalContent } from '../controllers/platformContent.controller.js';
 import { protect, requireRole } from '../middlewares/auth.middleware.js';
 import { upload } from '../middlewares/multer.middleware.js';
@@ -15,6 +16,7 @@ router.post('/send-otp', otpLimiter, sendOtp);
 
 // Logins
 router.post('/customer/login', loginLimiter, customerLogin);
+router.get('/referral/validate', otpLimiter, validateReferralCode);
 router.post('/vendor-app/login', loginLimiter, vendorLogin);
 router.post('/admin/login', adminLoginLimiter, adminLogin);
 

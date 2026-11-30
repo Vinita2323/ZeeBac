@@ -13,62 +13,83 @@ import logger from './logger.js';
 // The referral amount is strictly debited from the Admin Platform Wallet
 // and credited to the Referrer User Wallet, maintaining a balanced double-entry ledger.
 export const claimFirstPurchaseReferralBonus = async ({ session, customer }) => {
-  if (!customer.referredBy) return null;
+  if (!customer?.referredBy) return null;
 
-  const txnCount = await Transaction.countDocuments({ customerId: customer._id }).session(session);
+  // NOTE: Eligibility rule (exactly one transaction) is pending client confirmation — do not change yet.
+  const txnCount = await Transaction.countDocuments({ customerId: customer._id }).session(session || null);
   if (txnCount !== 1) return null;
 
-  const referral = await Referral.findOneAndUpdate(
-    { referredUserId: customer._id, status: 'Signed Up' },
-    { status: 'Converted', rewardStatus: 'Credited', rewardCreditedAt: new Date() },
-    { session }
-  );
-  if (!referral) return null;
+  // ── Pre-checks BEFORE touching any state ──
+  // If anything required for a balanced payout is missing, skip the payout entirely
+  // (referral stays 'Signed Up'), so we never credit a user without debiting the admin wallet.
+  const pending = await Referral.findOne({ referredUserId: customer._id, status: 'Signed Up' }).session(session || null);
+  if (!pending) return null;
 
-  // Determine dynamic reward amount from RewardConfig (fallback to 150)
-  const config = await RewardConfig.findOne().session(session);
-  const rewardAmount = referral.rewardAmount || config?.referralReward || 150;
-
-  const referrer = await User.findById(referral.referrerId).select('zeebacId fcmTokens name').session(session);
-  if (!referrer) return null;
-
-  // 1. Debit Admin Platform Wallet
-  const adminUser = await AdminUser.findOne({ role: { $in: ['super_admin', 'admin'] } }).session(session);
-  if (adminUser) {
-    try {
-      await debitWallet({
-        session,
-        ownerId: adminUser._id,
-        ownerType: 'Admin',
-        amount: rewardAmount,
-        category: 'referral_bonus',
-        description: `Referral bonus payout to ${referrer.name || 'User'} for inviting ${customer.name || 'Customer'}`,
-        referenceId: referral._id,
-        referenceType: 'Referral',
-        allowNegativeBalance: true,
-      });
-      logger.info(`[Referral Payout] Debited ₹${rewardAmount} from Admin Wallet (${adminUser.email})`);
-    } catch (err) {
-      logger.error(`[Referral Payout] Failed to debit admin wallet: ${err.message}`);
-    }
-  } else {
-    logger.warn(`[Referral Payout] No active AdminUser found for wallet debit!`);
+  const referrer = await User.findById(pending.referrerId).select('zeebacId fcmTokens name').session(session || null);
+  if (!referrer) {
+    logger.error(`[Referral Payout] Referrer ${pending.referrerId} not found for referral ${pending._id}; payout skipped`);
+    return null;
   }
 
-  // 2. Credit Referrer User Wallet
-  await creditWallet({
-    session,
-    ownerId: referrer._id,
-    ownerType: 'User',
-    ownerZeebacId: referrer.zeebacId,
-    amount: rewardAmount,
-    category: 'referral_bonus',
-    description: `Referral bonus for inviting ${customer.name || 'Customer'}`,
-    referenceId: referral._id,
-    referenceType: 'Referral',
-  });
+  const adminUser = await AdminUser.findOne({ role: { $in: ['super_admin', 'admin'] } })
+    .sort({ createdAt: 1 })
+    .session(session || null);
+  if (!adminUser) {
+    logger.error(`[Referral Payout] No admin wallet owner found; payout for referral ${pending._id} skipped to keep ledger balanced`);
+    return null;
+  }
 
-  logger.info(`[Referral Payout] Credited ₹${rewardAmount} to Referrer (${referrer.name || referrer._id})`);
+  const config = await RewardConfig.findOne().session(session || null);
+  const rewardAmount = pending.rewardAmount || config?.referralReward || 150;
+
+  // ── Atomic status claim: only ONE caller can move 'Signed Up' -> 'Converted' ──
+  const referral = await Referral.findOneAndUpdate(
+    { _id: pending._id, status: 'Signed Up', rewardStatus: { $ne: 'Credited' } },
+    { $set: { status: 'Converted', rewardStatus: 'Credited', rewardCreditedAt: new Date(), rewardAmount } },
+    { session: session || undefined, new: true }
+  );
+  if (!referral) return null; // another request already claimed it
+
+  try {
+    // 1. Debit Admin Platform Wallet (errors propagate so the session aborts — no one-sided entries)
+    await debitWallet({
+      session,
+      ownerId: adminUser._id,
+      ownerType: 'Admin',
+      amount: rewardAmount,
+      category: 'referral_bonus',
+      description: `Referral bonus payout to ${referrer.name || 'User'} for inviting ${customer.name || 'Customer'}`,
+      referenceId: referral._id,
+      referenceType: 'Referral',
+      allowNegativeBalance: true,
+    });
+
+    // 2. Credit Referrer User Wallet (idempotency key = DB-level duplicate guard)
+    await creditWallet({
+      session,
+      ownerId: referrer._id,
+      ownerType: 'User',
+      ownerZeebacId: referrer.zeebacId,
+      amount: rewardAmount,
+      category: 'referral_bonus',
+      description: `Referral bonus for inviting ${customer.name || 'Customer'}`,
+      referenceId: referral._id,
+      referenceType: 'Referral',
+      idempotencyKey: `referral_bonus_${referral._id}`,
+    });
+  } catch (err) {
+    logger.error(`[Referral Payout] Payout failed for referral ${referral._id}: ${err.message}`);
+    if (!session) {
+      // No transaction to roll back (standalone Mongo fallback) — release the claim so it isn't marked paid.
+      await Referral.updateOne(
+        { _id: referral._id },
+        { $set: { status: 'Signed Up', rewardStatus: 'Pending' }, $unset: { rewardCreditedAt: 1 } }
+      ).catch(() => {});
+    }
+    throw err;
+  }
+
+  logger.info(`[Referral Payout] ₹${rewardAmount}: Admin ${adminUser._id} -> Referrer ${referrer._id} (referral ${referral._id})`);
 
   return {
     referralId: referral._id,

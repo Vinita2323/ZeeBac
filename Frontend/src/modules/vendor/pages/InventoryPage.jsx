@@ -972,7 +972,7 @@ export default function InventoryPage() {
             className="w-full py-4 rounded-2xl bg-purple-700 hover:bg-purple-800 text-white font-display font-black text-[15px] shadow-lg shadow-purple-600/25 active:scale-95 transition-all cursor-pointer flex items-center justify-center gap-2"
           >
             <span className="material-symbols-outlined text-[20px]">add</span>
-            <span>+ Add Products</span>
+            <span>Add Products</span>
           </button>
         </div>
       </main>

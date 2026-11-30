@@ -438,7 +438,7 @@ export default function DeliveryStatusScreen() {
                   Corrections Received
                 </h2>
                 <p className="text-[13px] text-slate-600 max-w-[340px] mx-auto">
-                  Your updated details and replacement documents have been sent to the admin team for re-evaluation.
+                  Your updated details and replacement documents have been sent to the Zeebac team for re-evaluation.
                 </p>
               </div>
 
@@ -446,7 +446,7 @@ export default function DeliveryStatusScreen() {
               {statusData?.lastRejectionReason && (
                 <div className="p-3.5 rounded-2xl bg-indigo-50/70 border border-indigo-200 text-left space-y-1">
                   <span className="text-[10.5px] font-bold text-indigo-800 uppercase tracking-wider block">
-                    Admin Feedback Addressed:
+                    Zeebac Feedback Addressed:
                   </span>
                   <p className="text-[12px] font-semibold text-indigo-950">
                     "{statusData.lastRejectionReason}"
@@ -502,7 +502,7 @@ export default function DeliveryStatusScreen() {
               </div>
               <div className="space-y-1">
                 <span className="px-3 py-1 rounded-full bg-amber-100 text-amber-800 text-[11px] font-bold uppercase tracking-wider inline-block">
-                  Under Admin Review
+                  Under Zeebac Review
                 </span>
                 <h2 className="font-display font-black text-[22px] text-slate-900">
                   Application Under Review
@@ -554,7 +554,7 @@ export default function DeliveryStatusScreen() {
                   Verification In Progress
                 </h2>
                 <p className="text-[13px] text-slate-600 max-w-[340px] mx-auto">
-                  An admin reviewer is currently evaluating your Aadhaar, driving licence, and vehicle records.
+                  A Zeebac reviewer is currently evaluating your Aadhaar, driving licence, and vehicle records.
                 </p>
               </div>
 
@@ -583,7 +583,7 @@ export default function DeliveryStatusScreen() {
                   Action Required
                 </h2>
                 <p className="text-[13px] text-slate-600 max-w-[340px] mx-auto">
-                  The admin reviewer found issues with your application details or documents.
+                  The Zeebac reviewer found issues with your application details or documents.
                 </p>
               </div>
 
@@ -592,7 +592,7 @@ export default function DeliveryStatusScreen() {
                 <div className="flex items-center gap-1.5 text-red-700">
                   <span className="material-symbols-outlined text-[16px]">report</span>
                   <span className="text-[11px] font-bold uppercase tracking-wider">
-                    Admin Feedback / Reason:
+                    Zeebac Feedback / Reason:
                   </span>
                 </div>
                 <p className="text-[13.5px] font-bold text-red-950 leading-snug pl-1">

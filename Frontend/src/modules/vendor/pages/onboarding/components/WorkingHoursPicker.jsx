@@ -1,3 +1,4 @@
+import TimePicker12h from '../../../../../components/common/TimePicker12h';
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 export default function WorkingHoursPicker({ value, onChange }) {
@@ -15,21 +16,11 @@ export default function WorkingHoursPicker({ value, onChange }) {
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
           <label className="block text-[11px] font-bold text-gray-500 mb-1">Opening Time</label>
-          <input
-            type="time"
-            value={hours.openingTime || ''}
-            onChange={(e) => onChange({ ...hours, openingTime: e.target.value })}
-            className="w-full h-11 sm:h-12 px-3 bg-white border border-slate-200 rounded-xl text-[14px] font-bold text-gray-900 outline-none focus:border-purple-600 transition-colors"
-          />
+          <TimePicker12h value={hours.openingTime || ''} onChange={(v) => onChange({ ...hours, openingTime: v })} />
         </div>
         <div>
           <label className="block text-[11px] font-bold text-gray-500 mb-1">Closing Time</label>
-          <input
-            type="time"
-            value={hours.closingTime || ''}
-            onChange={(e) => onChange({ ...hours, closingTime: e.target.value })}
-            className="w-full h-11 sm:h-12 px-3 bg-white border border-slate-200 rounded-xl text-[14px] font-bold text-gray-900 outline-none focus:border-purple-600 transition-colors"
-          />
+          <TimePicker12h value={hours.closingTime || ''} onChange={(v) => onChange({ ...hours, closingTime: v })} />
         </div>
       </div>
       <div>

@@ -42,7 +42,7 @@ const makeVendor = async ({ purchased = 0, earned = 0, cash = 0, extra = {} } = 
   const _id = oid();
   await mongoose.connection.collection('vendors').insertOne({
     _id, zeebacId: `ZBV-C${seq}`, phone: `95000${seq}`, storeName: `Store ${seq}`, status: 'Verified', cashbackRate: 10,
-    bankDetails: { accountNumber: '1234567890', ifscCode: 'HDFC0001', bankName: 'HDFC', isVerified: true, upiId: 's@upi' }, ...extra,
+    bankDetails: { accountNumber: '1234567890', ifscCode: 'HDFC0001', bankName: 'HDFC', isVerified: true, upiId: 'seller@upi' }, ...extra,
   });
   await Wallet.create({
     ownerId: _id, ownerType: 'Vendor', ownerZeebacId: `ZBV-C${seq}`,
@@ -200,12 +200,12 @@ describe('Withdrawal', () => {
   it('only purchased + cash are withdrawable; earned coins never; reject restores the exact split', async () => {
     const v = await makeVendor({ purchased: 300, earned: 1000, cash: 200 });
     const tooMuch = makeRes();
-    await requestWithdrawal({ user: { id: String(v) }, body: { amount: 600, upiId: 's@upi' } }, tooMuch);
+    await requestWithdrawal({ user: { id: String(v) }, body: { amount: 600, upiId: 'seller@upi' } }, tooMuch);
     expect(tooMuch.statusCode).toBe(400);
     expect(tooMuch.body.code).toBe('EXCEEDS_WITHDRAWABLE');
 
     const ok = makeRes();
-    await requestWithdrawal({ user: { id: String(v) }, body: { amount: 350, upiId: 's@upi' } }, ok);
+    await requestWithdrawal({ user: { id: String(v) }, body: { amount: 350, upiId: 'seller@upi' } }, ok);
     expect(ok.statusCode).toBe(201);
     // cash first (200), then purchased (150)
     expect(await buckets(v)).toEqual({ balance: 1150, purchased: 150, earned: 1000, cash: 0 });

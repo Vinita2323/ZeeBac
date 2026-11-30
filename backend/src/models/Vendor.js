@@ -149,6 +149,9 @@ const vendorSchema = new mongoose.Schema(
       type: String,
     },
     registrationNumber: String,
+    // Owner KYC numbers entered at onboarding (shown to admin next to the uploaded documents)
+    aadhaarNumber: { type: String, trim: true },
+    panNumber: { type: String, trim: true, uppercase: true },
     fssaiNumber: {
       type: String,
       trim: true,

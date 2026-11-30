@@ -10,8 +10,9 @@ import { sendNotification } from '../services/notification.service.js';
  * @param {string} type - Notification type (e.g., 'VENDOR_KYC', 'FRAUD_ALERT', 'SUPPORT_TICKET', 'PAYOUT_REQUEST')
  * @param {string} title - Short title for the notification
  * @param {string} message - Descriptive message
+ * @param {object} [extra] - Optional { referenceId, referenceType, url, data } for deep-linking
  */
-export const notifyAdmins = async (type, title, message) => {
+export const notifyAdmins = async (type, title, message, extra = {}) => {
   try {
     // 1. Get all active admins
     const admins = await AdminUser.find({ isActive: true });
@@ -30,7 +31,11 @@ export const notifyAdmins = async (type, title, message) => {
         type,
         title,
         message,
-        icon: 'admin_panel_settings'
+        icon: 'admin_panel_settings',
+        referenceId: extra.referenceId,
+        referenceType: extra.referenceType,
+        url: extra.url,
+        data: extra.data || {},
       });
     }
 

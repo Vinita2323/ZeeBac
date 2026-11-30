@@ -83,10 +83,25 @@ export const verifyOtpOnly = async (phone, otp, purpose, role) => {
 export const customerLogin = async (req, res) => {
   try {
     const { phone, otp, referralCode: inputReferralCode, name: inputName } = req.body;
-    await verifyOtpOnly(phone, otp, 'login', 'customer');
-
     let user = await User.findOne({ phone });
     let isNewUser = false;
+
+    // Validate referral code for NEW customers BEFORE consuming the OTP
+    const cleanReferralCode = typeof inputReferralCode === 'string' ? inputReferralCode.trim().toUpperCase() : '';
+    let referrerDoc = null;
+    if (!user && cleanReferralCode) {
+      referrerDoc = await User.findOne({ referralCode: cleanReferralCode });
+      if (!referrerDoc) {
+        logger.warn(`[customerLogin] Invalid referral code provided: ${cleanReferralCode}`);
+        return res.status(400).json({
+          success: false,
+          code: 'INVALID_REFERRAL_CODE',
+          message: `Referral code "${cleanReferralCode}" is invalid. Please check the code or continue without one.`,
+        });
+      }
+    }
+
+    await verifyOtpOnly(phone, otp, 'login', 'customer');
 
     // Direct registration: If customer does not exist, create account instantly!
     if (!user) {
@@ -109,15 +124,8 @@ export const customerLogin = async (req, res) => {
         }
       }
 
-      // Check optional referral code
-      let referredBy = null;
-      let referrerDoc = null;
-      if (inputReferralCode) {
-        referrerDoc = await User.findOne({ referralCode: inputReferralCode.trim().toUpperCase() });
-        if (referrerDoc) {
-          referredBy = referrerDoc._id;
-        }
-      }
+      // Referral code already validated above
+      const referredBy = referrerDoc ? referrerDoc._id : null;
 
       user = await User.create({
         zeebacId,
@@ -131,7 +139,7 @@ export const customerLogin = async (req, res) => {
         try {
           await Referral.create({
             referrerId: referrerDoc._id,
-            referrerCode: inputReferralCode.trim().toUpperCase(),
+            referrerCode: cleanReferralCode,
             referrerName: referrerDoc.name,
             referredUserId: user._id,
             referredPhone: user.phone,
