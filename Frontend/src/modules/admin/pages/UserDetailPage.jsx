@@ -592,7 +592,7 @@ export default function UserDetailPage() {
           <div className="p-4 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
             <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200/70 space-y-2.5">
               <h3 className="text-[11px] font-black uppercase tracking-wider text-slate-400">Account &amp; Bank Details</h3>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <span className="text-[10.5px] text-slate-400 font-bold uppercase block">ZeeBac ID</span>
                   <span className="font-mono font-bold text-slate-900">{user.zeebacId}</span>

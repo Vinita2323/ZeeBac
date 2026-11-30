@@ -300,7 +300,7 @@ export default function DashboardPage() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Transaction Volume Chart */}
         <div className="lg:col-span-2 bg-white p-5 rounded-xl border border-outline-variant/5 shadow-[0_4px_20px_rgba(0,0,0,0.03)]">
-          <div className="flex justify-between items-center mb-5">
+          <div className="flex-wrap gap-2 flex justify-between items-center mb-5">
             <h3 className="font-title-md font-bold text-on-surface">Transaction Volume</h3>
             <span className="text-[11px] font-bold text-primary bg-primary/10 px-2 py-1 rounded-md">Last 7 Days</span>
           </div>
@@ -352,7 +352,7 @@ export default function DashboardPage() {
         
         {/* Recent Transactions */}
         <div className="bg-white rounded-xl border border-outline-variant/5 shadow-[0_4px_20px_rgba(0,0,0,0.03)] overflow-hidden">
-          <div className="p-4 border-b border-outline-variant/5 flex justify-between items-center bg-[#fafafa]">
+          <div className="flex-wrap gap-2 p-4 border-b border-outline-variant/5 flex justify-between items-center bg-[#fafafa]">
             <h3 className="font-title-md font-bold text-on-surface text-[14px]">Live Transactions</h3>
             <button onClick={() => navigate('/admin/transactions')} className="text-primary text-[12px] font-bold hover:underline">View All</button>
           </div>
@@ -396,7 +396,7 @@ export default function DashboardPage() {
 
         {/* Pending Vendors */}
         <div className="bg-white rounded-xl border border-outline-variant/5 shadow-[0_4px_20px_rgba(0,0,0,0.03)] overflow-hidden flex flex-col">
-          <div className="p-4 border-b border-outline-variant/5 flex justify-between items-center bg-[#fafafa]">
+          <div className="flex-wrap gap-2 p-4 border-b border-outline-variant/5 flex justify-between items-center bg-[#fafafa]">
             <h3 className="font-title-md font-bold text-on-surface text-[14px]">Verification Queue</h3>
             <span className="bg-orange-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">{data?.pendingVendors || 0} Pending</span>
           </div>

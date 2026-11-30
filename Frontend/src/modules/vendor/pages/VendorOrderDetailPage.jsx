@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { OrderAPI } from '../../../services/api';
 import { getSocket } from '../../../services/socket';
@@ -755,86 +756,50 @@ export default function VendorOrderDetailPage() {
         )}
       </div>
 
-      {/* Bill & Seller Financial Summary */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-[12.5px]">
-        <div className="bg-white border border-slate-200/80 rounded-2xl p-4 space-y-1.5 shadow-2xs">
-          <p className="text-[10.5px] font-black uppercase text-slate-400 tracking-wider">Customer Bill Breakdown</p>
-          <div className="flex justify-between text-slate-600">
-            <span>Items Subtotal:</span>
-            <span className="font-mono font-bold text-slate-900">₹{order.itemTotal || order.totalAmount}</span>
-          </div>
-          {Number(order.packagingCharge) > 0 && (
-            <div className="flex justify-between text-slate-600">
-              <span>Packaging Charge:</span>
-              <span className="font-mono">₹{order.packagingCharge}</span>
-            </div>
+      {/* Seller Earnings Summary (customer-side charges like delivery/tax/tip are not shown to vendor) */}
+      <div className="bg-emerald-50/50 border border-emerald-200/80 rounded-2xl p-4 space-y-1.5 shadow-2xs text-[12.5px]">
+        <div className="flex items-center justify-between">
+          <p className="text-[10.5px] font-black uppercase text-emerald-800 tracking-wider">Your Earnings</p>
+          {order.financials?.settlementStatus && (
+            <span className="text-[10px] font-bold bg-white border border-emerald-200 text-emerald-800 px-2 py-0.5 rounded-full">
+              {order.financials.settlementStatus}
+            </span>
           )}
-          {order.deliveryCharge !== undefined && (
-            <div className="flex justify-between text-slate-600">
-              <span>Delivery Charge:</span>
-              <span className="font-mono">{order.deliveryCharge === 0 ? 'FREE' : `₹${order.deliveryCharge}`}</span>
-            </div>
-          )}
-          {Number(order.taxAmount) > 0 && (
-            <div className="flex justify-between text-slate-600">
-              <span>Taxes &amp; GST ({order.taxPercentage || 5}%):</span>
-              <span className="font-mono">₹{order.taxAmount}</span>
-            </div>
-          )}
-          {Number(order.tipAmount) > 0 && (
-            <div className="flex justify-between text-purple-700 font-bold">
-              <span>Rider Tip:</span>
-              <span className="font-mono">₹{order.tipAmount}</span>
-            </div>
-          )}
-          {Number(order.pointsRedeemed) > 0 && (
-            <div className="flex justify-between text-emerald-700 font-bold">
-              <span>Points Redeemed:</span>
-              <span className="font-mono">-₹{order.pointsRedeemed}</span>
-            </div>
-          )}
-          <div className="flex justify-between pt-2 border-t border-slate-200 font-black text-slate-900 text-[13.5px]">
-            <span>Final Payable ({order.paymentMethod}):</span>
-            <span className="font-mono text-primary">₹{order.finalPayableAmount ?? order.totalAmount}</span>
-          </div>
         </div>
-
-        {order.financials && (
-          <div className="bg-emerald-50/50 border border-emerald-200/80 rounded-2xl p-4 space-y-1.5 shadow-2xs">
-            <div className="flex items-center justify-between">
-              <p className="text-[10.5px] font-black uppercase text-emerald-800 tracking-wider">
-                Seller Settlement Summary
-              </p>
-              <span className="text-[10px] font-bold bg-white border border-emerald-200 text-emerald-800 px-2 py-0.5 rounded-full">
-                {order.financials.settlementStatus || 'PENDING'}
-              </span>
-            </div>
-            {order.financials.sellerGross !== undefined && (
-              <div className="flex justify-between text-slate-600">
-                <span>Seller Gross (Items + Packaging):</span>
-                <span className="font-mono font-bold text-slate-900">₹{order.financials.sellerGross}</span>
-              </div>
-            )}
-            {Number(order.financials.commissionAmount) > 0 && (
-              <div className="flex justify-between text-slate-600">
-                <span>Platform Commission ({order.financials.commissionPercent || 0}%):</span>
-                <span className="font-mono text-rose-700">-₹{order.financials.commissionAmount}</span>
-              </div>
-            )}
-            {Number(order.financials.gatewayFee) > 0 && (
-              <div className="flex justify-between text-slate-600">
-                <span>Gateway Fee:</span>
-                <span className="font-mono text-rose-700">-₹{order.financials.gatewayFee}</span>
-              </div>
-            )}
-            {order.financials.sellerPayable !== undefined && (
-              <div className="flex justify-between pt-2 border-t border-emerald-200 font-black text-emerald-900 text-[13.5px]">
-                <span>Net Seller Payable:</span>
-                <span className="font-mono">₹{order.financials.sellerPayable}</span>
-              </div>
-            )}
+        <div className="flex justify-between text-slate-600">
+          <span>Product Amount:</span>
+          <span className="font-mono font-bold text-slate-900">₹{order.itemTotal || order.totalAmount}</span>
+        </div>
+        {Number(order.packagingCharge) > 0 && (
+          <div className="flex justify-between text-slate-600">
+            <span>Packaging Charge:</span>
+            <span className="font-mono">₹{order.packagingCharge}</span>
           </div>
         )}
+        {Number(order.financials?.commissionAmount) > 0 && (
+          <div className="flex justify-between text-slate-600">
+            <span>Platform Commission ({order.financials.commissionPercent || 0}%):</span>
+            <span className="font-mono text-rose-700">-₹{order.financials.commissionAmount}</span>
+          </div>
+        )}
+        {Number(order.financials?.gatewayFee) > 0 && (
+          <div className="flex justify-between text-slate-600">
+            <span>Gateway Fee:</span>
+            <span className="font-mono text-rose-700">-₹{order.financials.gatewayFee}</span>
+          </div>
+        )}
+        {Number(order.totalCashbackPoints) > 0 && (
+          <div className="flex justify-between text-slate-600">
+            <span>Customer Cashback (from your cashback wallet):</span>
+            <span className="font-mono text-rose-700">-₹{order.totalCashbackPoints}</span>
+          </div>
+        )}
+        <div className="flex justify-between pt-2 border-t border-emerald-200 font-black text-emerald-900 text-[13.5px]">
+          <span>Net Earning:</span>
+          <span className="font-mono">
+            ₹{order.financials?.sellerPayable ?? order.financials?.sellerGross ?? (Number(order.itemTotal || order.totalAmount || 0) + Number(order.packagingCharge || 0))}
+          </span>
+        </div>
       </div>
 
       {/* Assigned Rider Info */}
@@ -994,7 +959,7 @@ export default function VendorOrderDetailPage() {
 
         {isDelivered &&
           order.riderDetails?.name &&
-          (order.riderFeedbackFromVendor ? (
+          (order.riderFeedbackFromVendor?.rating ? (
             <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 text-amber-900 border border-amber-200 text-[12px] font-bold">
               <span className="material-symbols-outlined text-amber-500 text-[16px]" style={{ fontVariationSettings: "'FILL' 1" }}>
                 star
@@ -1029,9 +994,9 @@ export default function VendorOrderDetailPage() {
       </div>
 
       {/* Prep Time Modal */}
-      {prepModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 animate-reveal">
-          <div className="bg-white rounded-3xl max-w-sm w-full p-5 space-y-4 shadow-2xl border border-slate-100 text-left">
+      {prepModalOpen && createPortal(
+        <div className="fixed inset-0 z-[1000] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 animate-reveal">
+          <div className="bg-white rounded-3xl max-w-sm w-full p-5 space-y-4 shadow-2xl border border-slate-100 text-left max-h-[90dvh] overflow-y-auto overscroll-contain">
             <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
               <div className="flex items-center gap-2">
                 <span className="material-symbols-outlined text-purple-700 text-[22px]">timer</span>
@@ -1095,13 +1060,14 @@ export default function VendorOrderDetailPage() {
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Reject Order Modal */}
-      {rejectModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-reveal">
-          <div className="bg-white w-full max-w-sm rounded-3xl p-5 shadow-2xl space-y-4 text-left">
+      {rejectModalOpen && createPortal(
+        <div className="fixed inset-0 z-[1000] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-reveal">
+          <div className="bg-white w-full max-w-sm rounded-3xl p-5 shadow-2xl space-y-4 text-left max-h-[90dvh] overflow-y-auto overscroll-contain">
             <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
               <h3 className="font-display font-black text-[15px] text-slate-900">Reject Order #{order.orderId}</h3>
               <button
@@ -1168,13 +1134,14 @@ export default function VendorOrderDetailPage() {
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Rate Rider Modal */}
-      {rateRiderOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 animate-reveal">
-          <div className="bg-white rounded-3xl max-w-sm w-full p-5 space-y-4 shadow-2xl border border-slate-100 text-left">
+      {rateRiderOpen && createPortal(
+        <div className="fixed inset-0 z-[1000] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 animate-reveal">
+          <div className="bg-white rounded-3xl max-w-sm w-full p-5 space-y-4 shadow-2xl border border-slate-100 text-left max-h-[90dvh] overflow-y-auto overscroll-contain">
             <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
               <h3 className="font-display font-black text-[15px] text-slate-900">Rate Delivery Rider</h3>
               <button
@@ -1256,14 +1223,15 @@ export default function VendorOrderDetailPage() {
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Photo Lightbox */}
-      {viewReceiptUrl && (
+      {viewReceiptUrl && createPortal(
         <div
           onClick={() => setViewReceiptUrl(null)}
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 animate-reveal cursor-pointer"
+          className="fixed inset-0 z-[1000] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 animate-reveal cursor-pointer"
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -1283,7 +1251,8 @@ export default function VendorOrderDetailPage() {
               <img src={viewReceiptUrl} alt="Pickup Proof" className="max-h-[70vh] w-auto max-w-full object-contain rounded-lg" />
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Live GPS Map Modal */}
@@ -1322,9 +1291,9 @@ export default function VendorOrderDetailPage() {
       )}
 
       {/* Store Pickup Handover OTP Modal */}
-      {pickupHandover && (
+      {pickupHandover && createPortal(
         <div
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 animate-reveal"
+          className="fixed inset-0 z-[1000] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 animate-reveal"
           onClick={() => !isProcessing && setPickupHandover(null)}
         >
           <form
@@ -1382,7 +1351,8 @@ export default function VendorOrderDetailPage() {
               {isProcessing ? 'Verifying…' : 'Verify & Hand Over'}
             </button>
           </form>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

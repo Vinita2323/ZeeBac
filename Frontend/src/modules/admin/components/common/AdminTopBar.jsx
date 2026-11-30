@@ -96,22 +96,11 @@ export default function AdminTopBar({ onMenuClick }) {
           </button>
           
           {showDropdown && (
-            <>
-              <div 
-                className="fixed inset-0 z-40 bg-transparent" 
-                onClick={() => {
-                  setShowDropdown(false);
-                  // Refresh count when closing dropdown as they might have read some
-                  NotificationAPI.getUnreadCount().then(res => setUnreadCount(res.count || 0)).catch(() => {});
-                }}
-              ></div>
-              <div className="relative z-50">
-                <AdminNotificationDropdown onClose={() => {
-                  setShowDropdown(false);
-                  NotificationAPI.getUnreadCount().then(res => setUnreadCount(res.count || 0)).catch(() => {});
-                }} />
-              </div>
-            </>
+            <AdminNotificationDropdown onClose={() => {
+              setShowDropdown(false);
+              // Refresh count when closing as they might have read some
+              NotificationAPI.getUnreadCount().then(res => setUnreadCount(res.count || 0)).catch(() => {});
+            }} />
           )}
         </div>
         

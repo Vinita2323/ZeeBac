@@ -43,7 +43,7 @@ export default function ReferralAnalyticsPage() {
 
   return (
     <div className="space-y-6 animate-reveal text-left">
-      <div className="flex items-center justify-between">
+      <div className="flex-wrap gap-2 flex items-center justify-between">
         <div>
           <h1 className="font-display text-[24px] font-black tracking-tight text-on-surface">Referral Analytics</h1>
           <p className="text-body-md text-on-surface-variant mt-1">Track virality and referral program costs.</p>
@@ -73,7 +73,7 @@ export default function ReferralAnalyticsPage() {
       </div>
 
       <div className="bg-white border border-outline-variant/10 rounded-2xl flex flex-col shadow-sm overflow-hidden">
-        <div className="p-5 border-b border-outline-variant/10 flex justify-between items-center">
+        <div className="flex-wrap gap-2 p-5 border-b border-outline-variant/10 flex justify-between items-center">
           <h2 className="text-on-surface font-bold text-[15px]">Referrers</h2>
           <button 
             onClick={handleExportCSV}

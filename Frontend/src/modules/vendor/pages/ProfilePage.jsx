@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate, useLocation } from 'react-router-dom';
 import useAuthStore from '../../../store/useAuthStore';
 import useLanguageStore from '../../../store/useLanguageStore';
@@ -680,7 +681,7 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
               <div className="w-8 h-8 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
                 <span className="material-symbols-outlined text-[18px]">schedule</span>
               </div>
-              <div className="flex flex-col min-w-0">
+              <div className="flex flex-col min-w-0 text-left">
                 <span className="text-[13px] font-bold text-slate-800 group-hover:text-purple-700 transition-colors truncate">
                   {t('Shop Opening Time')}
                 </span>
@@ -713,7 +714,7 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
               <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
                 <span className="material-symbols-outlined text-[18px]">verified_user</span>
               </div>
-              <div className="flex flex-col min-w-0">
+              <div className="flex flex-col min-w-0 text-left">
                 <span className="text-[13px] font-bold text-slate-800 group-hover:text-purple-700 transition-colors truncate">
                   {isB2B ? t('Business & Verification Documents') : t('KYC & Verification Documents')}
                 </span>
@@ -956,9 +957,9 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
       {/* ───────────────────────────────────────────────────────────── */}
       {/* MODAL 1: MY BUSINESS DETAILS */}
       {/* ───────────────────────────────────────────────────────────── */}
-      {showBusinessDetailsModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-reveal">
-          <div className="bg-white rounded-3xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-5 sm:p-6 shadow-2xl space-y-4 text-left">
+      {showBusinessDetailsModal && createPortal(
+        <div className="fixed inset-0 z-[1000] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-reveal">
+          <div className="bg-white rounded-3xl max-w-lg w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-6 shadow-2xl space-y-4 text-left">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2">
                 <span className="material-symbols-outlined text-primary text-[22px]">storefront</span>
@@ -986,7 +987,7 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
                   <label className="text-[11px] font-bold text-slate-700 block mb-1">Category</label>
                   <input
@@ -1029,7 +1030,7 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
                 />
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
                   <label className="text-[10px] font-bold text-slate-700 block mb-1">City</label>
                   <input
@@ -1076,15 +1077,16 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ───────────────────────────────────────────────────────────── */}
       {/* MODAL 2: SHOP OPENING HOURS (User request: shop opening time) */}
       {/* ───────────────────────────────────────────────────────────── */}
-      {showOpeningHoursModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-reveal">
-          <div className="bg-white rounded-3xl max-w-sm w-full p-5 shadow-2xl space-y-4 text-left max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain">
+      {showOpeningHoursModal && createPortal(
+        <div className="fixed inset-0 z-[1000] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-reveal">
+          <div className="bg-white rounded-3xl max-w-sm w-full p-5 shadow-2xl space-y-4 text-left max-h-[90dvh] overflow-y-auto overscroll-contain">
             <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
               <div className="flex items-center gap-2">
                 <span className="material-symbols-outlined text-amber-600 text-[22px]">schedule</span>
@@ -1105,7 +1107,7 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
             </p>
 
             <form onSubmit={handleSaveOpeningHours} className="space-y-3.5">
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
                   <label className="text-[11px] font-bold text-slate-700 block mb-1">Opening Time</label>
                   <TimePicker12h accent="orange" value={timingForm.openingTime} onChange={(v) => setTimingForm({ ...timingForm, openingTime: v })} />
@@ -1161,15 +1163,16 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ───────────────────────────────────────────────────────────── */}
       {/* MODAL 3: BANK DETAILS & PAYOUTS */}
       {/* ───────────────────────────────────────────────────────────── */}
-      {showBankModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-reveal">
-          <div className="bg-white rounded-3xl max-w-sm w-full p-5 shadow-2xl space-y-4 text-left max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain">
+      {showBankModal && createPortal(
+        <div className="fixed inset-0 z-[1000] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-reveal">
+          <div className="bg-white rounded-3xl max-w-sm w-full p-5 shadow-2xl space-y-4 text-left max-h-[90dvh] overflow-y-auto overscroll-contain">
             <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
               <div className="flex items-center gap-2">
                 <span className="material-symbols-outlined text-emerald-600 text-[22px]">account_balance</span>
@@ -1219,7 +1222,7 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="text-[10px] font-bold text-slate-700 block mb-1">Account Number</label>
                   <input
@@ -1259,15 +1262,16 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ───────────────────────────────────────────────────────────── */}
       {/* MODAL 4: NOTIFICATION SETTINGS */}
       {/* ───────────────────────────────────────────────────────────── */}
-      {showNotificationsModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-reveal">
-          <div className="bg-white rounded-3xl max-w-sm w-full p-5 shadow-2xl space-y-4 text-left max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain">
+      {showNotificationsModal && createPortal(
+        <div className="fixed inset-0 z-[1000] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-reveal">
+          <div className="bg-white rounded-3xl max-w-sm w-full p-5 shadow-2xl space-y-4 text-left max-h-[90dvh] overflow-y-auto overscroll-contain">
             <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
               <div className="flex items-center gap-2">
                 <span className="material-symbols-outlined text-blue-600 text-[22px]">notifications_active</span>
@@ -1340,15 +1344,16 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
               Done
             </button>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ───────────────────────────────────────────────────────────── */}
       {/* MODAL 5: SECURITY & BIOMETRICS */}
       {/* ───────────────────────────────────────────────────────────── */}
-      {showSecurityModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-reveal">
-          <div className="bg-white rounded-3xl max-w-sm w-full p-5 shadow-2xl space-y-4 text-left max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain">
+      {showSecurityModal && createPortal(
+        <div className="fixed inset-0 z-[1000] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-reveal">
+          <div className="bg-white rounded-3xl max-w-sm w-full p-5 shadow-2xl space-y-4 text-left max-h-[90dvh] overflow-y-auto overscroll-contain">
             <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
               <div className="flex items-center gap-2">
                 <span className="material-symbols-outlined text-violet-600 text-[22px]">fingerprint</span>
@@ -1399,15 +1404,16 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
               </button>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ───────────────────────────────────────────────────────────── */}
       {/* MODAL 6: SUPPORT OPTIONS */}
       {/* ───────────────────────────────────────────────────────────── */}
-      {showSupportModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-reveal">
-          <div className="bg-white rounded-3xl max-w-sm w-full p-5 shadow-2xl space-y-3.5 text-left max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain">
+      {showSupportModal && createPortal(
+        <div className="fixed inset-0 z-[1000] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-reveal">
+          <div className="bg-white rounded-3xl max-w-sm w-full p-5 shadow-2xl space-y-3.5 text-left max-h-[90dvh] overflow-y-auto overscroll-contain">
             <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
               <div className="flex items-center gap-2">
                 <span className="material-symbols-outlined text-cyan-600 text-[22px]">support_agent</span>
@@ -1470,15 +1476,16 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ───────────────────────────────────────────────────────────── */}
       {/* MODAL 7: ABOUT ZEEBAC */}
       {/* ───────────────────────────────────────────────────────────── */}
-      {showAboutModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-reveal">
-          <div className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl space-y-3.5 text-center max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain">
+      {showAboutModal && createPortal(
+        <div className="fixed inset-0 z-[1000] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-reveal">
+          <div className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl space-y-3.5 text-center max-h-[90dvh] overflow-y-auto overscroll-contain">
             <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-primary via-purple-700 to-indigo-800 text-white flex items-center justify-center mx-auto shadow-md">
               <span className="material-symbols-outlined text-[28px]">store</span>
             </div>
@@ -1505,15 +1512,16 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ───────────────────────────────────────────────────────────── */}
       {/* MODAL 8: LOGOUT CONFIRMATION */}
       {/* ───────────────────────────────────────────────────────────── */}
-      {showLogoutConfirm && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-reveal">
-          <div className="bg-white rounded-3xl max-w-xs w-full p-5 shadow-2xl space-y-3 text-center max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain">
+      {showLogoutConfirm && createPortal(
+        <div className="fixed inset-0 z-[1000] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-reveal">
+          <div className="bg-white rounded-3xl max-w-xs w-full p-5 shadow-2xl space-y-3 text-center max-h-[90dvh] overflow-y-auto overscroll-contain">
             <div className="w-12 h-12 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
               <span className="material-symbols-outlined text-[24px]">logout</span>
             </div>
@@ -1542,7 +1550,8 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ───────────────────────────────────────────────────────────── */}
@@ -1552,9 +1561,9 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
       {/* ───────────────────────────────────────────────────────────── */}
       {/* MODAL: VERIFICATION & KYC DOCUMENTS (INTERACTIVE MANAGER) */}
       {/* ───────────────────────────────────────────────────────────── */}
-      {showDocsModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-reveal">
-          <div className="bg-white rounded-3xl max-w-lg w-full max-h-[92vh] overflow-y-auto p-5 sm:p-6 shadow-2xl space-y-4 text-left">
+      {showDocsModal && createPortal(
+        <div className="fixed inset-0 z-[1000] bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-reveal">
+          <div className="bg-white rounded-3xl max-w-lg w-full max-h-[92dvh] overflow-y-auto p-5 sm:p-6 shadow-2xl space-y-4 text-left">
             {/* Header */}
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2.5">
@@ -1780,7 +1789,8 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       <StoreStoriesModal

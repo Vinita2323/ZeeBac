@@ -45,6 +45,7 @@ export default function SettlementPage() {
   const [amount, setAmount] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
+  const [msgIsError, setMsgIsError] = useState(false);
   const [page, setPage] = useState(1);
 
   const load = useCallback(async () => {
@@ -67,6 +68,7 @@ export default function SettlementPage() {
   const requestPayout = async (e) => {
     e.preventDefault();
     setMsg('');
+    setMsgIsError(false);
     setBusy(true);
     try {
       const res = await VendorAPI.requestSettlementPayout(Number(amount));
@@ -75,6 +77,7 @@ export default function SettlementPage() {
       load();
     } catch (err) {
       setMsg(err.response?.data?.message || 'Could not send request');
+      setMsgIsError(true);
     } finally {
       setBusy(false);
     }
@@ -144,7 +147,17 @@ export default function SettlementPage() {
           {busy ? 'Sending…' : 'Send to ZeeBac'}
         </button>
       </form>
-      {msg && <p className="text-[12.5px] font-bold text-slate-700 -mt-2">{msg}</p>}
+      {msg &&
+        (msgIsError ? (
+          <div className="-mt-2 flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-[12.5px] font-bold text-amber-900">
+            <span className="material-symbols-outlined text-amber-500 text-[18px] leading-none" style={{ fontVariationSettings: "'FILL' 1" }}>
+              warning
+            </span>
+            <span>{msg}</span>
+          </div>
+        ) : (
+          <p className="text-[12.5px] font-bold text-slate-700 -mt-2">{msg}</p>
+        ))}
 
       {data.requests?.length > 0 && (
         <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">

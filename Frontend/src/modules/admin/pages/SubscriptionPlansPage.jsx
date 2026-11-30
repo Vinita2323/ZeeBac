@@ -617,7 +617,7 @@ export default function SubscriptionPlansPage() {
               </div>
 
               {/* Pricing Cards Box */}
-              <div className="grid grid-cols-2 gap-3 p-4 bg-purple-50/50 rounded-2xl border border-purple-100">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 bg-purple-50/50 rounded-2xl border border-purple-100">
                 <div className="space-y-0.5">
                   <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wide">
                     Independent Store
@@ -640,7 +640,7 @@ export default function SubscriptionPlansPage() {
               </div>
 
               {plan.tierCode && (
-                <div className="grid grid-cols-2 gap-3 p-4 bg-emerald-50/60 rounded-2xl border border-emerald-100">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 bg-emerald-50/60 rounded-2xl border border-emerald-100">
                   <div>
                     <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wide">Free orders / cycle</span>
                     <div className="text-[20px] font-black text-emerald-900">{plan.freeOrdersPerMonth ?? 'Unlimited'}</div>
@@ -862,7 +862,7 @@ export default function SubscriptionPlansPage() {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[11px] font-bold text-gray-500 uppercase tracking-wider mb-1">
                     Independent Store Price (₹)
@@ -903,7 +903,7 @@ export default function SubscriptionPlansPage() {
               </div>
 
               {(editingPlan.isNew || editingPlan.tierCode) && (
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-[11px] font-bold text-gray-500 uppercase tracking-wider mb-1">
                       Free orders / cycle
@@ -939,7 +939,7 @@ export default function SubscriptionPlansPage() {
               )}
 
               <div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-[11px] font-bold text-gray-500 uppercase tracking-wider mb-1">
                       Duration (Days)

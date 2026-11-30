@@ -584,7 +584,7 @@ export default function AdminSupplyChainPage() {
 
       {/* Pagination Controls */}
       {totalPages > 1 && (
-        <div className="flex items-center justify-between pt-2">
+        <div className="flex-wrap gap-2 flex items-center justify-between pt-2">
           <p className="text-xs text-slate-500 font-medium">
             Page {page} of {totalPages} ({totalCount} total entries)
           </p>

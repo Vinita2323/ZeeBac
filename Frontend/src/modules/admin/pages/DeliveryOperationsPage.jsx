@@ -609,7 +609,7 @@ export default function DeliveryOperationsPage() {
       {/* MANUAL ASSIGN MODAL */}
       {assignModalOrder && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-[440px] w-full p-6 border border-slate-100 shadow-2xl space-y-4 text-left">
+          <div className="max-h-[90dvh] overflow-y-auto overscroll-contain bg-white rounded-3xl max-w-[440px] w-full p-6 border border-slate-100 shadow-2xl space-y-4 text-left">
             <h3 className="font-black text-lg text-slate-900">
               Assign Delivery Partner
             </h3>
@@ -667,7 +667,7 @@ export default function DeliveryOperationsPage() {
       {/* CANCEL ASSIGNMENT MODAL */}
       {cancelModalOrderId && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-[420px] w-full p-6 border border-slate-100 shadow-2xl space-y-4 text-left">
+          <div className="max-h-[90dvh] overflow-y-auto overscroll-contain bg-white rounded-3xl max-w-[420px] w-full p-6 border border-slate-100 shadow-2xl space-y-4 text-left">
             <h3 className="font-black text-lg text-slate-900">
               Cancel Rider Assignment
             </h3>

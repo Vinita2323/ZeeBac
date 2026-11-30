@@ -162,7 +162,7 @@ export default function TransactionsPage() {
       
       {/* Pagination Controls */}
       {meta && meta.total > 0 && (
-        <div className="flex justify-between items-center mt-6">
+        <div className="flex-wrap gap-2 flex justify-between items-center mt-6">
           <p className="text-sm text-on-surface-variant">
             Showing page {meta.page} of {meta.totalPages} (Total {meta.total} transactions)
           </p>

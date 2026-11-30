@@ -102,7 +102,7 @@ export default function CashbackRulesPage() {
                 <div key={rule._id} className="p-4 rounded-xl border border-outline-variant/10 bg-white">
                   {editingRuleId === rule._id ? (
                     <div className="space-y-4">
-                      <div className="grid grid-cols-2 gap-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div>
                           <label className="block text-xs font-bold text-on-surface-variant mb-1">Shop Type</label>
                           <select 
@@ -160,7 +160,7 @@ export default function CashbackRulesPage() {
               {isAddingNew && (
                 <div className="p-4 rounded-xl border border-primary/30 bg-primary/5">
                   <div className="space-y-4">
-                    <div className="grid grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
                         <label className="block text-xs font-bold text-on-surface-variant mb-1">Shop Type</label>
                         <select 

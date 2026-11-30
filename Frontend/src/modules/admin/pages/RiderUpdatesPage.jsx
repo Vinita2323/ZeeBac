@@ -128,7 +128,7 @@ export default function RiderUpdatesPage() {
             Announcements, stories and training videos shown on the rider app's Updates page. Target all riders or specific zones, and schedule start and end dates.
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex-wrap flex gap-2">
           {KINDS.map((k) => (
             <button key={k.key} onClick={() => openNew(k.key)} className="px-3 py-2 rounded-xl bg-[#7c3aed] text-white text-[12px] font-bold flex items-center gap-1 cursor-pointer">
               <span className="material-symbols-outlined text-[16px]">add</span>
@@ -138,7 +138,7 @@ export default function RiderUpdatesPage() {
         </div>
       </div>
 
-      <div className="flex gap-2">
+      <div className="flex-wrap flex gap-2">
         {[['', 'All'], ...KINDS.map((k) => [k.key, k.label])].map(([k, l]) => (
           <button key={k || 'all'} onClick={() => setFilter(k)} className={`px-3 py-1.5 rounded-xl text-[12px] font-bold cursor-pointer ${filter === k ? 'bg-slate-900 text-white' : 'bg-white border border-slate-200 text-slate-700'}`}>
             {l}
@@ -227,7 +227,7 @@ export default function RiderUpdatesPage() {
             <input value={editing.title} onChange={(e) => set({ title: e.target.value })} maxLength={120} className="w-full h-10 px-3 rounded-xl border border-slate-200 text-[13px]" />
             <label className="block text-[11px] font-bold text-slate-500 uppercase">Message</label>
             <textarea rows={3} value={editing.body} onChange={(e) => set({ body: e.target.value })} maxLength={2000} className="w-full p-3 rounded-xl border border-slate-200 text-[13px]" />
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-[11px] font-bold text-slate-500 uppercase">Badge (optional)</label>
                 <input value={editing.badge} onChange={(e) => set({ badge: e.target.value })} maxLength={30} placeholder="Safety, Festival…" className="w-full h-10 px-3 rounded-xl border border-slate-200 text-[13px]" />
@@ -263,7 +263,7 @@ export default function RiderUpdatesPage() {
               })}
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-[11px] font-bold text-slate-500 uppercase">Start</label>
                 <input type="datetime-local" value={editing.startAt} onChange={(e) => set({ startAt: e.target.value })} className="w-full h-10 px-3 rounded-xl border border-slate-200 text-[13px]" />

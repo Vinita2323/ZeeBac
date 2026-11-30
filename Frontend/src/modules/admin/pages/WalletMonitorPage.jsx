@@ -129,7 +129,7 @@ export default function WalletMonitorPage() {
 
       {/* Tabs & Table */}
       <div className="bg-white rounded-2xl border border-outline-variant/10 shadow-[0_2px_8px_rgba(0,0,0,0.02)] overflow-hidden flex flex-col">
-        <div className="border-b border-outline-variant/10 bg-[#f8f9fc] p-4 flex justify-between items-center">
+        <div className="flex-wrap gap-2 border-b border-outline-variant/10 bg-[#f8f9fc] p-4 flex justify-between items-center">
           <h3 className="font-title-lg font-bold text-on-surface">Recent Wallet Movements</h3>
           <div className="flex bg-white rounded-lg border border-outline-variant/20 overflow-hidden shadow-sm">
             {['All', 'Credit', 'Debit'].map(tab => (
@@ -194,7 +194,7 @@ export default function WalletMonitorPage() {
 
         {/* Pagination */}
         {meta.totalPages > 1 && (
-          <div className="p-4 border-t border-outline-variant/10 flex justify-between items-center bg-white">
+          <div className="flex-wrap gap-2 p-4 border-t border-outline-variant/10 flex justify-between items-center bg-white">
             <span className="text-[13px] font-bold text-on-surface-variant">
               Page {page} of {meta.totalPages}
             </span>

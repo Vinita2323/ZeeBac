@@ -89,7 +89,7 @@ function PayoutModal({ seller, request, onClose, onDone }) {
 
   return (
     <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={() => !busy && onClose()}>
-      <form onClick={(e) => e.stopPropagation()} onSubmit={submit} className="bg-white rounded-3xl w-full max-w-md p-5 space-y-3">
+      <form onClick={(e) => e.stopPropagation()} onSubmit={submit} className="max-h-[90dvh] overflow-y-auto overscroll-contain bg-white rounded-3xl w-full max-w-md p-5 space-y-3">
         <div className="flex justify-between items-start">
           <div>
             <h3 className="font-black text-[16px]">{request ? `Pay request ${request.requestId}` : seller.storeName}</h3>
@@ -101,7 +101,7 @@ function PayoutModal({ seller, request, onClose, onDone }) {
           <button type="button" onClick={onClose} className="material-symbols-outlined text-slate-400">close</button>
         </div>
         {!request && (
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {['payout', 'adjustment'].map((m) => (
               <button
                 key={m}
@@ -129,7 +129,7 @@ function PayoutModal({ seller, request, onClose, onDone }) {
         </div>
         {mode === 'payout' && (
           <>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div>
                 <label className="text-[11px] font-bold text-slate-600 uppercase">Method</label>
                 <select className={input} value={method} onChange={(e) => setMethod(e.target.value)}>
@@ -807,11 +807,11 @@ function PricingTab() {
         <form onSubmit={save} className="p-4 space-y-3">
           {field('orderDeliveryCharge', 'Delivery fee (₹)', 'Charged on every delivery order; admin pays the rider from it.')}
           {field('orderFreeDeliveryAbove', 'Free delivery above (₹)', '0 = never free')}
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {field('orderPlatformFeeFixed', 'Platform fee fixed (₹)')}
             {field('orderPlatformFeePercent', 'Platform fee (% of items)')}
           </div>
-          <div className="grid grid-cols-2 gap-2 items-end">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-end">
             {field('orderGstTaxPercent', 'GST on items (%)')}
             <label className="flex items-center gap-2 text-[12.5px] font-bold pb-2">
               <input type="checkbox" checked={Boolean(cfg.enableOrderTax)} onChange={set('enableOrderTax')} /> Charge GST

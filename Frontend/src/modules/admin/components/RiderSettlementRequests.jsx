@@ -272,7 +272,7 @@ export default function RiderSettlementRequests({ onChanged }) {
       {/* Action Modal */}
       {modal && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4" onClick={closeModal}>
-          <div className="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 text-left shadow-2xl" onClick={(e) => e.stopPropagation()}>
+          <div className="max-h-[90dvh] overflow-y-auto overscroll-contain bg-white rounded-2xl max-w-md w-full p-5 space-y-4 text-left shadow-2xl" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-start justify-between">
               <h3 className="font-black text-base text-slate-900">{modalTitle}</h3>
               <button onClick={closeModal} className="w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center cursor-pointer">

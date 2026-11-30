@@ -935,7 +935,7 @@ export default function DeliveryPartnersPage() {
                 <h4 className="font-bold uppercase tracking-wider text-[11px] text-[#7c3aed]">
                   Personal & Contact Information
                 </h4>
-                <div className="grid grid-cols-2 gap-3 text-slate-800">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-slate-800">
                   <div>
                     <span className="text-slate-400 block text-[10.5px]">Full Name:</span>
                     <strong className="text-slate-900 text-[13px]">{selectedPartner.name || 'N/A'}</strong>
@@ -993,7 +993,7 @@ export default function DeliveryPartnersPage() {
                 <h4 className="font-bold uppercase tracking-wider text-[11px] text-[#7c3aed]">
                   Vehicle Information
                 </h4>
-                <div className="grid grid-cols-3 gap-3 text-slate-800">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-slate-800">
                   <div>
                     <span className="text-slate-400 block text-[10.5px]">Vehicle Type:</span>
                     <strong className="text-slate-900 text-[13px]">{selectedPartner.vehicleType || 'Bike'}</strong>
@@ -1016,7 +1016,7 @@ export default function DeliveryPartnersPage() {
                 <h4 className="font-bold uppercase tracking-wider text-[11px] text-[#7c3aed]">
                   Settlement & Payout Details
                 </h4>
-                <div className="grid grid-cols-2 gap-3 text-slate-800">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-slate-800">
                   <div>
                     <span className="text-slate-400 block text-[10.5px]">Account Holder Name:</span>
                     <strong className="text-slate-900">
@@ -1451,7 +1451,7 @@ export default function DeliveryPartnersPage() {
       {/* REJECT MODAL */}
       {showRejectModal && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-[420px] w-full p-6 border border-slate-100 shadow-2xl space-y-4 text-left">
+          <div className="max-h-[90dvh] overflow-y-auto overscroll-contain bg-white rounded-3xl max-w-[420px] w-full p-6 border border-slate-100 shadow-2xl space-y-4 text-left">
             <h3 className="font-black text-lg text-slate-900">
               Reject Delivery Application
             </h3>
@@ -1492,7 +1492,7 @@ export default function DeliveryPartnersPage() {
       {/* SUSPEND MODAL */}
       {showSuspendModal && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-[420px] w-full p-6 border border-slate-100 shadow-2xl space-y-4 text-left">
+          <div className="max-h-[90dvh] overflow-y-auto overscroll-contain bg-white rounded-3xl max-w-[420px] w-full p-6 border border-slate-100 shadow-2xl space-y-4 text-left">
             <h3 className="font-black text-lg text-slate-900">
               Suspend Delivery Partner
             </h3>
@@ -1533,7 +1533,7 @@ export default function DeliveryPartnersPage() {
       {/* RIDER PAYOUT & DYNAMIC PRICING CONFIGURATION MODAL */}
       {isPayoutModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          <div className="bg-white rounded-3xl max-w-4xl w-full p-4 sm:p-5 border border-slate-100 shadow-2xl space-y-4 text-left my-4">
+          <div className="max-h-[90dvh] overflow-y-auto overscroll-contain bg-white rounded-3xl max-w-4xl w-full p-4 sm:p-5 border border-slate-100 shadow-2xl space-y-4 text-left my-4">
             {/* Modal Header */}
             <div className="flex items-start justify-between border-b border-slate-100 pb-3">
               <div>

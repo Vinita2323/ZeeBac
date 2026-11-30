@@ -180,7 +180,7 @@ export default function SendNotificationsPage() {
                 </button>
               ))}
             </div>
-            <div className="flex gap-2">
+            <div className="flex-wrap flex gap-2">
               {[['group', 'Everyone / a group'], ['single', 'One person']].map(([k, l]) => (
                 <button key={k} onClick={() => setMode(k)} className={`px-3 py-1.5 rounded-lg text-[12px] font-bold cursor-pointer ${mode === k ? 'bg-slate-900 text-white' : 'border border-slate-200 text-slate-700'}`}>{l}</button>
               ))}

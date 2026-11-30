@@ -17,7 +17,7 @@ export default function ApproveDialog({ vendorName, initialCashbackRate, onConfi
 
   return createPortal(
     <div className="fixed inset-0 bg-black/50 z-[70] flex items-center justify-center p-4" style={{ backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}>
-      <div className="bg-white rounded-2xl w-full max-w-[440px] shadow-2xl overflow-hidden">
+      <div className="max-h-[90dvh] overflow-y-auto overscroll-contain bg-white rounded-2xl w-full max-w-[440px] shadow-2xl">
         <div className="p-6 text-center">
           <div className="w-14 h-14 rounded-full bg-green-100 flex items-center justify-center mx-auto mb-4">
             <span className="material-symbols-outlined text-green-600 text-[28px]">check_circle</span>

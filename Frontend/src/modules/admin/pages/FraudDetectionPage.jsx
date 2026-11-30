@@ -355,7 +355,7 @@ function AlertsTab({ refreshKey, onSummary, onOpen }) {
 function Pager({ page, pages, total, onPage }) {
   if (pages <= 1) return <div className="px-4 py-3 text-[11.5px] text-on-surface-variant border-t border-outline-variant/10">{total} total</div>;
   return (
-    <div className="flex items-center justify-between px-4 py-3 border-t border-outline-variant/10 text-[12px]">
+    <div className="flex-wrap gap-2 flex items-center justify-between px-4 py-3 border-t border-outline-variant/10 text-[12px]">
       <span className="text-on-surface-variant">{total} total · page {page} of {pages}</span>
       <div className="flex gap-2">
         <button disabled={page <= 1} onClick={() => onPage(page - 1)} className="px-3 py-1.5 rounded-lg border border-outline-variant/30 font-bold disabled:opacity-40 cursor-pointer">Previous</button>
@@ -507,7 +507,7 @@ function AlertDrawer({ id, onClose, onChanged }) {
             {/* Reason & details */}
             <Section title="Why this was flagged">
               <p className="text-[13px] text-on-surface">{a.reason}</p>
-              <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 mt-3 text-[12.5px]">
+              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2.5 mt-3 text-[12.5px]">
                 <Field label="Transaction ID" value={a.transactionId} mono />
                 <Field label="Amount" value={inr(a.amount)} mono />
                 <Field label="Customer" value={[a.customerName, a.customerPhone].filter(Boolean).join(' · ')} />
@@ -610,7 +610,7 @@ function AlertDrawer({ id, onClose, onChanged }) {
 
             {detail.cashbackRequest && (
               <Section title="Cashback request">
-                <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-[12.5px]">
+                <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2 text-[12.5px]">
                   <Field label="Amount" value={inr(detail.cashbackRequest.amount)} />
                   <Field label="Status" value={detail.cashbackRequest.status} />
                   <Field label="Bill number" value={detail.cashbackRequest.billNumber} />
@@ -743,7 +743,7 @@ function ReasonDialog({ title, description, confirmLabel, danger, busy, onCancel
   const valid = text.trim().length >= 5;
   return (
     <div className="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl">
+      <div className="max-h-[90dvh] overflow-y-auto overscroll-contain bg-white rounded-2xl max-w-md w-full p-5 shadow-xl">
         <h3 className="font-bold text-[16px] text-on-surface">{title}</h3>
         <p className="text-[12.5px] text-on-surface-variant mt-1">{description}</p>
         <textarea

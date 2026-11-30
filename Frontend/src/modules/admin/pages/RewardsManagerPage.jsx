@@ -196,7 +196,7 @@ export default function RewardsManagerPage() {
                 <p className="text-xs text-on-surface-variant mt-1">Users will unlock a scratch card every {rules.milestoneInterval || 5} payments.</p>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-sm font-bold text-on-surface-variant mb-2">Min Reward (₹)</label>
                   <input
@@ -598,7 +598,7 @@ export default function RewardsManagerPage() {
           {/* Add Offer Modal */}
           {showAddOffer && (
             <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-              <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl animate-reveal">
+              <div className="max-h-[90dvh] overflow-y-auto overscroll-contain bg-white rounded-2xl max-w-md w-full p-6 shadow-xl animate-reveal">
                 <div className="flex items-center justify-between mb-4">
                   <h3 className="font-bold text-lg text-on-surface">Add Partner Offer</h3>
                   <button onClick={() => setShowAddOffer(false)} className="text-on-surface-variant hover:text-on-surface cursor-pointer">
@@ -642,7 +642,7 @@ export default function RewardsManagerPage() {
                     />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block text-xs font-bold text-on-surface-variant mb-1">Coupon Code</label>
                       <input

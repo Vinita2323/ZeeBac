@@ -231,7 +231,7 @@ export default function VendorApplicationDetailPage() {
 
       <div className="grid md:grid-cols-2 gap-5">
         <Section title="Vendor Account Details" icon="person">
-          <div className="grid grid-cols-2 gap-3 sm:gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
             <Row label="Owner Name" value={vendor.ownerName} />
             <Row label="Mobile" value={vendor.phone} />
             <div className="col-span-2 sm:col-span-1 min-w-0">
@@ -244,7 +244,7 @@ export default function VendorApplicationDetailPage() {
         </Section>
 
         <Section title="Business Details" icon="storefront">
-          <div className="grid grid-cols-2 gap-3 sm:gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
             <Row label={isB2B ? 'Company / Enterprise Name' : 'Shop Name'} value={vendor.storeName} />
             <Row label="Merchant Business Type" value={vendor.businessType || 'Retailer'} />
             {(vendor.businessType === 'Retailer' || !vendor.businessType) && (
@@ -320,7 +320,7 @@ export default function VendorApplicationDetailPage() {
 
         <Section title="Subscription & Store Live Status" icon="verified_user">
           <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-3 sm:gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
               <Row label="Current Plan" value={vendor.subscription?.planType || 'None'} />
               <div className="min-w-0">
                 <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wider truncate">Subscription Status</p>
@@ -519,7 +519,7 @@ export default function VendorApplicationDetailPage() {
       {/* Manual Subscription Activation Modal */}
       {showActivateModal && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-          <div className="bg-white w-full max-w-md rounded-3xl p-6 shadow-2xl border border-gray-100 space-y-5 animate-reveal text-left">
+          <div className="max-h-[90dvh] overflow-y-auto overscroll-contain bg-white w-full max-w-md rounded-3xl p-6 shadow-2xl border border-gray-100 space-y-5 animate-reveal text-left">
             <div className="flex items-center justify-between border-b pb-3">
               <div>
                 <h3 className="text-[17px] font-black text-gray-900">

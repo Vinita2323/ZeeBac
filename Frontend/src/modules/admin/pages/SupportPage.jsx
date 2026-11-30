@@ -1294,7 +1294,7 @@ export default function SupportPage() {
       ───────────────────────────────────────────────────────────── */}
       {isFaqModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white w-full max-w-lg rounded-2xl shadow-2xl border border-outline-variant/30 overflow-hidden animate-reveal">
+          <div className="max-h-[90dvh] overflow-y-auto overscroll-contain bg-white w-full max-w-lg rounded-2xl shadow-2xl border border-outline-variant/30 animate-reveal">
             
             {/* Modal Header */}
             <div className="p-5 border-b border-outline-variant/15 flex justify-between items-center bg-surface-container-lowest">
@@ -1345,7 +1345,7 @@ export default function SupportPage() {
               </div>
 
               {/* Row: Target Audience & Category */}
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[11px] font-bold text-on-surface-variant uppercase tracking-wider mb-1">
                     Target Audience
@@ -1378,7 +1378,7 @@ export default function SupportPage() {
               </div>
 
               {/* Row: Order Priority & Status Toggle */}
-              <div className="grid grid-cols-2 gap-3 items-center pt-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center pt-1">
                 <div>
                   <label className="block text-[11px] font-bold text-on-surface-variant uppercase tracking-wider mb-1">
                     Display Priority Order
@@ -1441,7 +1441,7 @@ export default function SupportPage() {
       {/* New Ticket Modal (admin-logged, e.g. a phone-in complaint) */}
       {isNewTicketModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white w-full max-w-lg rounded-2xl shadow-2xl border border-outline-variant/30 overflow-hidden animate-reveal">
+          <div className="max-h-[90dvh] overflow-y-auto overscroll-contain bg-white w-full max-w-lg rounded-2xl shadow-2xl border border-outline-variant/30 animate-reveal">
 
             {/* Modal Header */}
             <div className="p-5 border-b border-outline-variant/15 flex justify-between items-center bg-surface-container-lowest">

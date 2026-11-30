@@ -1362,7 +1362,19 @@ export const getVendorTopupRequests = async (req, res) => {
 export const submitOrderFeedback = async (req, res) => {
   try {
     const { orderId } = req.params;
-    const { target, vendorRating, vendorComment, vendorTags, riderRating, riderComment, riderTags } = req.body;
+    const { target, rating, comment, tags } = req.body || {};
+    let { vendorRating, vendorComment, vendorTags, riderRating, riderComment, riderTags } = req.body || {};
+    // The customer app sends a single { target, rating, comment, tags } payload — map it onto the target.
+    if (rating !== undefined) {
+      if (target === 'vendor' && vendorRating === undefined) {
+        vendorRating = rating; vendorComment = comment; vendorTags = tags;
+      } else if (target === 'rider' && riderRating === undefined) {
+        riderRating = rating; riderComment = comment; riderTags = tags;
+      }
+    }
+    if (!vendorRating && !riderRating) {
+      return res.status(400).json({ success: false, message: 'A rating between 1 and 5 is required' });
+    }
     const customerId = req.user.id;
 
     const order = await Order.findOne({

@@ -182,7 +182,7 @@ function TopupsTab() {
 
       {rejecting && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl p-5 w-full max-w-md space-y-3">
+          <div className="max-h-[90dvh] overflow-y-auto overscroll-contain bg-white rounded-2xl p-5 w-full max-w-md space-y-3">
             <h3 className="font-black text-[16px] text-slate-900">Reject top-up</h3>
             <textarea
               rows={3}

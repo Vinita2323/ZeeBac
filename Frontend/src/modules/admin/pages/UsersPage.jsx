@@ -307,7 +307,7 @@ export default function UsersPage() {
           </table>
         </div>
 
-        <div className="p-4 border-t border-outline-variant/10 flex items-center justify-between text-[13px] text-on-surface-variant">
+        <div className="flex-wrap gap-2 p-4 border-t border-outline-variant/10 flex items-center justify-between text-[13px] text-on-surface-variant">
           <span>
             Showing {users?.length || 0} of {meta?.total || 0} entries
           </span>

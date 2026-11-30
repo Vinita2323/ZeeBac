@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { AuthAPI } from '../../../../services/api';
 import useAuthStore from '../../../../store/useAuthStore';
@@ -11,6 +11,8 @@ export default function VendorSidebar({ onClose, isCollapsed, onToggleCollapse }
   const currentUser = useAuthStore((state) => state.currentUser) || {};
   const { t } = useLanguageStore();
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  const [search, setSearch] = useState('');
+  const searchRef = useRef(null);
 
   const isWholesaleMerchant = ['manufacturer', 'wholesaler', 'distributor'].includes(
     String(currentUser?.businessType || '').trim().toLowerCase()
@@ -38,48 +40,63 @@ export default function VendorSidebar({ onClose, isCollapsed, onToggleCollapse }
 
   const navItems = [
     { label: 'Dashboard', icon: 'dashboard', path: '/vendor' },
-    { label: 'Products', icon: 'grid_view', path: '/vendor/products' },
-    { label: 'Inventory', icon: 'inventory_2', path: '/vendor/inventory' },
+    { label: 'Products', icon: 'grid_view', path: '/vendor/products', keywords: 'items catalog add product' },
+    { label: 'Inventory', icon: 'inventory_2', path: '/vendor/inventory', keywords: 'stock' },
     { label: 'Putaway', icon: 'shelves', path: '/vendor/putaway', badge: 'WMS' },
     {
       label: isWholesaleMerchant ? 'Wholesale POS' : 'Retail POS',
       icon: 'point_of_sale',
-      path: '/vendor/billing',
+      path: '/vendor/billing', keywords: 'pos bill invoice counter sale',
       badge: isWholesaleMerchant ? 'B2B Trade' : 'POS Bill',
       isHighlight: true,
     },
-    { label: 'GST & Tax', icon: 'bar_chart', path: '/vendor/gst', badge: 'Auto File' },
+    { label: 'GST & Tax', icon: 'bar_chart', path: '/vendor/gst', keywords: 'tax gstr return', badge: 'Auto File' },
     {
       label: isWholesaleMerchant ? 'Purchase Orders' : 'Orders & Requests',
       icon: 'receipt_long',
-      path: '/vendor/orders',
+      path: '/vendor/orders', keywords: 'order delivery rider request',
       badge: isWholesaleMerchant ? 'B2B' : 'Live',
     },
     { label: 'Merchant Payment', icon: 'swap_horiz', path: '/vendor/merchant-payment', badge: 'B2B' },
-    { label: 'Subscription', icon: 'card_membership', path: '/vendor/subscription' },
-    { label: 'Transactions', icon: 'sync_alt', path: '/vendor/transactions' },
+    { label: 'Subscription', icon: 'card_membership', path: '/vendor/subscription', keywords: 'plan upgrade' },
+    { label: 'Transactions', icon: 'sync_alt', path: '/vendor/transactions', keywords: 'payments history cashback' },
     { label: 'Shop & Pay Later', icon: 'credit_score', path: '/vendor?openPayLater=true', badge: '₹25k' },
     { label: 'Apply Loan', icon: 'payments', path: '/vendor/apply-loan', badge: 'Soon' },
     { label: 'Chat', icon: 'chat', path: '/vendor/chat' },
-    { label: 'Wallet', icon: 'account_balance_wallet', path: '/vendor/wallet' },
-    { label: 'Passbook', icon: 'receipt_long', path: '/vendor/passbook' },
-    { label: 'Settlements', icon: 'account_balance', path: '/vendor/settlements' },
+    { label: 'Wallet', icon: 'account_balance_wallet', path: '/vendor/wallet', keywords: 'balance coins points recharge' },
+    { label: 'Passbook', icon: 'receipt_long', path: '/vendor/passbook', keywords: 'ledger statement' },
+    { label: 'Settlements', icon: 'account_balance', path: '/vendor/settlements', keywords: 'withdraw payout bank earning' },
     {
       label: isWholesaleMerchant ? 'Retailer Network' : 'Customers',
       icon: 'groups',
-      path: '/vendor/customers',
+      path: '/vendor/customers', keywords: 'buyers users',
       badge: isWholesaleMerchant ? 'Buyers' : undefined,
     },
-    { label: 'Storefront', icon: 'storefront', path: '/vendor/storefront' },
-    { label: 'Profile', icon: 'person', path: '/vendor/profile' },
-    { label: 'Ratings', icon: 'star_rate', path: '/vendor/ratings' },
+    { label: 'Storefront', icon: 'storefront', path: '/vendor/storefront', keywords: 'store page banner' },
+    { label: 'Profile', icon: 'person', path: '/vendor/profile', keywords: 'settings bank account kyc documents opening hours' },
+    { label: 'Ratings', icon: 'star_rate', path: '/vendor/ratings', keywords: 'reviews feedback' },
     { label: 'Notifications', icon: 'notifications', path: '/vendor/notifications' },
     { label: 'User App', icon: 'account_circle', path: '/home', badge: 'Switch' },
   ];
 
   const handleNavClick = (path) => {
+    setSearch('');
     navigate(path);
     if (onClose) onClose();
+  };
+
+  const query = search.trim().toLowerCase();
+  const visibleItems = query
+    ? navItems.filter((item) =>
+        [item.label, t(item.label), item.badge, item.keywords]
+          .filter(Boolean)
+          .some((v) => String(v).toLowerCase().includes(query))
+      )
+    : navItems;
+
+  const handleSearchKey = (e) => {
+    if (e.key === 'Enter' && visibleItems[0]) handleNavClick(visibleItems[0].path);
+    if (e.key === 'Escape') setSearch('');
   };
 
   return (
@@ -126,9 +143,56 @@ export default function VendorSidebar({ onClose, isCollapsed, onToggleCollapse }
         )}
       </div>
 
+      {/* Page Search */}
+      <div className={`${isCollapsed ? 'px-3' : 'px-4'} pt-3`}>
+        {isCollapsed ? (
+          <button
+            type="button"
+            title={t('Search pages')}
+            onClick={() => {
+              onToggleCollapse?.();
+              setTimeout(() => searchRef.current?.focus(), 250);
+            }}
+            className="w-full h-10 flex items-center justify-center rounded-xl text-on-surface-variant hover:bg-primary/5 hover:text-primary cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-[20px]">search</span>
+          </button>
+        ) : (
+          <div className="relative">
+            <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-[18px] text-slate-400 pointer-events-none">
+              search
+            </span>
+            <input
+              ref={searchRef}
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              onKeyDown={handleSearchKey}
+              placeholder={t('Search pages...')}
+              className="w-full h-10 pl-9 pr-8 rounded-xl bg-slate-100/80 border border-transparent focus:border-primary/40 focus:bg-white focus:outline-none text-[13px] text-slate-800 placeholder:text-slate-400 transition-colors"
+            />
+            {search && (
+              <button
+                type="button"
+                onClick={() => { setSearch(''); searchRef.current?.focus(); }}
+                className="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full hover:bg-slate-200 flex items-center justify-center text-slate-500 cursor-pointer"
+                aria-label={t('Clear search')}
+              >
+                <span className="material-symbols-outlined text-[16px]">close</span>
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
       {/* Navigation Links */}
       <nav className={`flex-1 overflow-y-auto py-4 ${isCollapsed ? 'px-3' : 'px-4'} space-y-1 scroll-hide`}>
-        {navItems.map((item) => {
+        {visibleItems.length === 0 && (
+          <div className="px-3 py-6 text-center text-[12.5px] text-slate-400">
+            {t('No page found for')} &quot;{search}&quot;
+          </div>
+        )}
+        {visibleItems.map((item) => {
           const hasQuery = item.path.includes('?');
           const isActive = hasQuery
             ? (location.pathname + location.search) === item.path
