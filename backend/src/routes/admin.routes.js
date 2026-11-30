@@ -39,6 +39,8 @@ import {
   createAdminSubscriptionPlan,
   updateAdminSubscriptionPlan,
   deleteAdminSubscriptionPlan,
+  toggleAdminSubscriptionPlan,
+  updateSubscriptionSettings,
   adminActivateVendorSubscription,
   getAdminSubscriptionPayments,
 } from '../controllers/admin.controller.js';
@@ -234,6 +236,8 @@ router.route('/subscription-plans')
 router.route('/subscription-plans/:id')
   .put(updateAdminSubscriptionPlan)
   .delete(deleteAdminSubscriptionPlan);
+router.patch('/subscription-plans/:id/toggle', toggleAdminSubscriptionPlan);
+router.put('/subscription-settings', updateSubscriptionSettings);
 
 router.post('/vendors/:vendorId/activate-subscription', adminActivateVendorSubscription);
 router.get('/subscription-payments', getAdminSubscriptionPayments);

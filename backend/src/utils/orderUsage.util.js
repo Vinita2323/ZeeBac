@@ -251,14 +251,22 @@ const recordInSession = async (order, session) => {
 
   // 3. Deduct the extra charge from the vendor wallet
   if (usage.chargeStatus === 'PENDING') {
-    await chargeUsage(usage, session);
+    await chargePendingUsage(usage, session);
   }
 
   return { usage, cycle: updatedCycle };
 };
 
+// Lazy import: orderDues.util imports this module.
+const refreshDuesLater = (vendorId) =>
+  setImmediate(() =>
+    import('./orderDues.util.js')
+      .then((m) => m.refreshVendorDuesState(vendorId))
+      .catch((err) => logger.warn(`[OrderUsage] dues refresh failed: ${err.message}`))
+  );
+
 /** Debits a PENDING charge. Atomic flip PENDING→DEDUCTED guards against double debit. */
-const chargeUsage = async (usage, session) => {
+export const chargePendingUsage = async (usage, session, { note } = {}) => {
   const flipped = await OrderUsage.findOneAndUpdate(
     { _id: usage._id, chargeStatus: 'PENDING', status: 'COUNTED' },
     { $set: { chargeStatus: 'DEDUCTED', chargedAt: new Date() } },
@@ -272,7 +280,7 @@ const chargeUsage = async (usage, session) => {
       ownerType: 'Vendor',
       amount: usage.chargeAmount,
       category: 'extra_order_fee', // cash earnings first, then purchased coins; never earned coins
-      description: `Extra order charge for Order ${usage.orderCode} (free order limit exceeded)`,
+      description: `Extra order charge for Order ${usage.orderCode} (free order limit exceeded)${note ? ` — ${note}` : ''}`,
       referenceId: usage.orderId,
       referenceType: 'Order',
       allowNegativeBalance: true, // legacy (unmigrated) wallets only
@@ -300,6 +308,8 @@ export const recordCompletedOrderUsage = async (order, { session = null } = {}) 
     const c = result.cycle;
     setImmediate(() => maybeSendQuotaAlerts(c).catch(() => {}));
   }
+  // The wallet couldn't cover the extra charge → it became an unpaid due; update the vendor's dues/pause state.
+  if (result?.usage?.chargeStatus === 'PENDING') refreshDuesLater(order.vendorId);
   return result;
 };
 
@@ -378,6 +388,11 @@ export const reverseOrderUsage = async ({ order, orderId, reason, actorId, sessi
         ? `Order #${order.orderId} was refunded/returned. ₹${result.refundAmount} extra order charge credited back to your wallet and the order no longer counts toward your limit.`
         : `Order #${order.orderId} was refunded/returned and no longer counts toward your monthly order limit.`
     );
+  }
+  // An unpaid charge may have been cancelled → dues (and the order pause) can change.
+  if (result.reversed) {
+    const vendorId = order?.vendorId || (await OrderUsage.findById(result.usageId).select('vendorId').lean())?.vendorId;
+    if (vendorId) refreshDuesLater(vendorId);
   }
   return result;
 };
@@ -461,7 +476,7 @@ export const syncVendorUsage = async (vendorId) => {
   const pending = await OrderUsage.find({ vendorId: vendor._id, chargeStatus: 'PENDING', status: 'COUNTED' });
   for (const u of pending) {
     try {
-      const ok = await runInTransaction((s) => chargeUsage(u, s));
+      const ok = await runInTransaction((s) => chargePendingUsage(u, s, { note: 'collected on usage sync' }));
       if (ok) charged += 1;
     } catch (err) {
       logger.error(`[OrderUsage] pending charge failed for ${u.orderCode}: ${err.message}`);

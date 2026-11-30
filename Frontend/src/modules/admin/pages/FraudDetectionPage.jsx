@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'react-hot-toast';
 import { AdminAPI } from '../../../services/api';
@@ -449,8 +450,9 @@ function AlertDrawer({ id, onClose, onChanged }) {
     rider && { type: 'DeliveryPartner', label: 'Rider', id: rider._id, name: rider.name, sub: `${rider.phone || ''} · Cash in hand ${inr(rider.cashInHand)}`, status: rider.isSuspended ? 'Suspended' : rider.applicationStatus, suspended: rider.isSuspended, link: '/admin/delivery-partners' },
   ].filter(Boolean);
 
-  return (
-    <div className="fixed inset-0 z-50 flex justify-end">
+  // Portal: the page wrapper's CSS transform would otherwise trap this fixed panel inside the page.
+  return createPortal(
+    <div className="fixed inset-0 z-[100] flex justify-end">
       <div className="absolute inset-0 bg-black/40" onClick={onClose} />
       <div className="relative w-full max-w-2xl h-full bg-[#f8f9fc] shadow-2xl overflow-y-auto">
         <div className="sticky top-0 z-10 bg-white border-b border-outline-variant/10 px-5 py-4 flex items-start justify-between gap-3">
@@ -704,7 +706,8 @@ function AlertDrawer({ id, onClose, onChanged }) {
           onConfirm={runAction}
         />
       )}
-    </div>
+    </div>,
+    document.body
   );
 }
 

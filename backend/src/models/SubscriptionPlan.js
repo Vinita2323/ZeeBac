@@ -7,16 +7,17 @@ const subscriptionPlanSchema = new mongoose.Schema(
       required: true,
       trim: true,
     },
+    // Display label derived from durationDays (e.g. "1 Month", "45 Days"). Free text so admins can create any duration.
     planType: {
       type: String,
-      enum: ['1 Month', '3 Months', 'Yearly', 'Monthly', '3 Month'],
       required: true,
+      trim: true,
     },
     // Order-based tier (Independent Seller / Established Retailers / Business
     // Enterprise / Brand-Manufacturer). Legacy duration plans have no tierCode.
+    // Built-in tiers use INDEPENDENT / ESTABLISHED / ENTERPRISE / BRAND; admin-created plans get a generated code.
     tierCode: {
       type: String,
-      enum: ['INDEPENDENT', 'ESTABLISHED', 'ENTERPRISE', 'BRAND', null],
       default: null,
     },
     // Free completed online orders per monthly billing cycle (null = unlimited / legacy plan)
@@ -103,10 +104,21 @@ subscriptionPlanSchema.statics.seedDefaultsIfEmpty = async function () {
     }
   }
 
-  const existingTiers = await this.countDocuments({ tierCode: { $type: 'string' } });
-  if (existingTiers >= DEFAULT_TIER_PLANS.length) return;
+  // Seed only once per database. After that the admin fully owns the plan list,
+  // so a plan the admin deleted is never re-created here.
+  const RewardConfig = mongoose.models.RewardConfig;
+  const cfg = RewardConfig ? await RewardConfig.findOne().select('subscriptionPlansSeeded').lean() : null;
+  if (cfg?.subscriptionPlansSeeded) return;
+  const markSeeded = () =>
+    RewardConfig ? RewardConfig.updateOne({}, { $set: { subscriptionPlansSeeded: true } }, { upsert: true }) : null;
 
-  if (existingTiers === 0) {
+  const existingTiers = await this.countDocuments({ tierCode: { $type: 'string' } });
+  if (existingTiers > 0) {
+    await markSeeded();
+    return;
+  }
+
+  {
     await this.updateMany({ $or: [{ tierCode: null }, { tierCode: { $exists: false } }] }, { $set: { isActive: false } });
   }
 
@@ -123,21 +135,83 @@ subscriptionPlanSchema.statics.seedDefaultsIfEmpty = async function () {
         freeOrdersPerMonth: t.freeOrdersPerMonth,
         extraChargePerOrder: t.extraChargePerOrder,
         sortOrder: t.sortOrder,
+        // Order-limit lines are generated live from freeOrdersPerMonth / extraChargePerOrder (see toPlanView)
         features: [
-          `${t.freeOrdersPerMonth} free completed online orders every billing cycle`,
-          `₹${t.extraChargePerOrder} per completed order after the free limit (deducted from wallet)`,
           'Listed on Customer Map & Search',
           'Offer Cashbacks to ZeeBac users',
           'QR Code & In-Store Payments',
         ],
-        description: `₹${t.price}/month · ${t.freeOrdersPerMonth} free orders · ₹${t.extraChargePerOrder}/extra order`,
+        description: '',
         isActive: true,
       });
     } catch (err) {
       if (err?.code !== 11000) throw err; // created concurrently
     }
   }
+  await markSeeded();
+};
+
+/** "1 Month", "3 Months", "Yearly" for the classic durations, otherwise "<n> Days". */
+export const durationLabel = (days) => {
+  const d = Number(days);
+  if (d === 30) return '1 Month';
+  if (d === 90) return '3 Months';
+  if (d === 180) return '6 Months';
+  if (d === 365) return 'Yearly';
+  return `${d} Days`;
 };
 
 const SubscriptionPlan = mongoose.model('SubscriptionPlan', subscriptionPlanSchema);
 export default SubscriptionPlan;
+
+// ─── Plan benefits shown to vendors/admins ────────────────────────────────────
+// The order-limit lines are generated from the plan's real settings, so they can never
+// go stale when an admin changes free orders or the extra-order charge. Admin-typed
+// features are shown after them (old auto-written copies of those lines are dropped).
+const AUTO_FEATURE_PATTERNS = [
+  /free completed online orders/i,
+  /per completed order after the free limit/i,
+  /unlimited completed online orders/i,
+  /no charge for orders after the free limit/i,
+];
+const AUTO_DESCRIPTION_PATTERN = /free orders\s*·|\/extra order/i;
+
+export const stripAutoFeatures = (features = []) =>
+  (features || []).filter((f) => f && !AUTO_FEATURE_PATTERNS.some((re) => re.test(String(f))));
+
+const money = (n) => `₹${Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+
+/** Order-limit benefit lines for a plan (or a vendor's subscription snapshot). */
+export const buildPlanBenefits = ({ tierCode, freeOrdersPerMonth, extraChargePerOrder }) => {
+  if (!tierCode) return [];
+  if (freeOrdersPerMonth == null) return ['Unlimited completed online orders every billing cycle'];
+  const lines = [`${Number(freeOrdersPerMonth).toLocaleString('en-IN')} free completed online orders every billing cycle`];
+  lines.push(
+    Number(extraChargePerOrder) > 0
+      ? `${money(extraChargePerOrder)} per completed order after the free limit (deducted from wallet)`
+      : 'No charge for orders after the free limit'
+  );
+  return lines;
+};
+
+/** API view of a plan: adds displayFeatures / customFeatures / summary built from live settings. */
+export const toPlanView = (plan) => {
+  const obj = plan?.toObject ? plan.toObject() : { ...plan };
+  const customFeatures = stripAutoFeatures(obj.features);
+  const benefits = buildPlanBenefits(obj);
+  const summary = obj.tierCode
+    ? [
+        `${money(obj.pricing?.independentStore)}${obj.pricing?.chainBrand !== obj.pricing?.independentStore ? ` / ${money(obj.pricing?.chainBrand)}` : ''} for ${obj.durationDays} days`,
+        obj.freeOrdersPerMonth == null ? 'unlimited orders' : `${obj.freeOrdersPerMonth} free orders`,
+        obj.freeOrdersPerMonth != null && Number(obj.extraChargePerOrder) > 0 ? `${money(obj.extraChargePerOrder)}/extra order` : null,
+      ].filter(Boolean).join(' · ')
+    : null;
+  return {
+    ...obj,
+    customFeatures,
+    displayFeatures: [...benefits, ...customFeatures],
+    summary,
+    // Old seeded descriptions repeated the numbers; replace those with the live summary.
+    description: obj.description && !AUTO_DESCRIPTION_PATTERN.test(obj.description) ? obj.description : summary || obj.description || '',
+  };
+};

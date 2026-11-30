@@ -190,7 +190,7 @@ export default function SendNotificationsPage() {
               <div className="flex flex-wrap gap-2 pt-1">
                 {select(filters.city, (v) => setFilters((f) => ({ ...f, city: v })), (opt.cities || []).map((c) => [c, c]), 'All cities')}
                 {role === 'vendor' && select(filters.vendorCategory, (v) => setFilters((f) => ({ ...f, vendorCategory: v })), (opt.categories || []).map((c) => [c, c]), 'All categories')}
-                {role === 'vendor' && select(filters.subscriptionTier, (v) => setFilters((f) => ({ ...f, subscriptionTier: v })), (opt.tiers || []).map((tr) => [tr, TIER_LABEL[tr] || tr]), 'Any plan')}
+                {role === 'vendor' && select(filters.subscriptionTier, (v) => setFilters((f) => ({ ...f, subscriptionTier: v })), (opt.tiers || []).map((tr) => [tr, opt.tierLabels?.[tr] || TIER_LABEL[tr] || tr]), 'Any plan')}
                 {role === 'delivery' && select(filters.zoneId, (v) => setFilters((f) => ({ ...f, zoneId: v })), (opt.zones || []).map((z) => [z._id, `${z.name}${z.city ? ` · ${z.city}` : ''}`]), 'All zones')}
               </div>
             ) : person ? (

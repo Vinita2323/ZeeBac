@@ -247,11 +247,22 @@ const vendorSchema = new mongoose.Schema(
     // or lower the limit for a specific high-traffic or high-risk store
     // without changing it for everyone else.
     dailyRequestLimitOverride: { type: Number, min: 1, max: 100, default: null },
+    // Unpaid extra-order charges snapshot (maintained by utils/orderDues.util.js).
+    // ordersPaused blocks NEW customer online orders only; existing orders are never affected.
+    orderDues: {
+      pendingAmount: { type: Number, default: 0 },
+      pendingCount: { type: Number, default: 0 },
+      oldestPendingAt: Date,
+      limit: Number,
+      ordersPaused: { type: Boolean, default: false, index: true },
+      pausedAt: Date,
+      lastCollectedAt: Date,
+      updatedAt: Date,
+    },
     subscription: {
       planType: {
         type: String,
-        enum: ['1 Month', '3 Months', 'Yearly', 'Monthly', '3 Month', 'None'],
-        default: 'None',
+        default: 'None', // label of the purchased plan (admin-defined durations allowed)
       },
       price: { type: Number, default: 0 },
       status: {
@@ -268,7 +279,7 @@ const vendorSchema = new mongoose.Schema(
       // change what an already-subscribed merchant agreed to).
       planId: String, // SubscriptionPlan id (string: tolerant of legacy values)
       planName: String,
-      tierCode: { type: String, enum: ['INDEPENDENT', 'ESTABLISHED', 'ENTERPRISE', 'BRAND', null], default: null },
+      tierCode: { type: String, default: null },
       freeOrdersPerMonth: { type: Number, default: null }, // null = unlimited (legacy plan)
       extraChargePerOrder: { type: Number, default: 0 },
       // Billing cycles run monthly from this date (IST), e.g. 15 Nov → 14 Dec.

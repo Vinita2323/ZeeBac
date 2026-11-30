@@ -32,6 +32,8 @@ import {
   getVendorSubscriptionPlans,
   getVendorSubscriptionStatus,
   getVendorOrderUsage,
+  getVendorOrderDues,
+  payVendorOrderDues,
   getVendorOrderUsageHistory,
   getVendorCycleOrders,
   createSubscriptionRazorpayOrder,
@@ -135,6 +137,8 @@ router.post('/products/:id/clearance-discount', requireApprovedVendor, applyProd
 router.get('/subscription/plans', getVendorSubscriptionPlans);
 router.get('/subscription/status', getVendorSubscriptionStatus);
 router.get('/subscription/usage', getVendorOrderUsage);
+router.get('/subscription/dues', getVendorOrderDues);
+router.post('/subscription/dues/pay', payVendorOrderDues);
 router.get('/subscription/usage/history', getVendorOrderUsageHistory);
 router.get('/subscription/usage/cycles/:cycleId', getVendorCycleOrders);
 router.post('/subscription/create-order', createSubscriptionRazorpayOrder);

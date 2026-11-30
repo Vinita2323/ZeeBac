@@ -66,19 +66,22 @@ export const lookupRecipient = async (req, res) => {
 export const getBroadcastFilterOptions = async (req, res) => {
   try {
     const DeliveryZone = (await import('../models/DeliveryZone.js')).default;
-    const [customerCities, vendorCities, vendorCategories, riderCities, zones] = await Promise.all([
+    const SubscriptionPlan = (await import('../models/SubscriptionPlan.js')).default;
+    const [customerCities, vendorCities, vendorCategories, riderCities, zones, planTiers] = await Promise.all([
       User.distinct('location.city', { role: 'customer' }),
       Vendor.distinct('address.city', { status: 'Verified' }),
       Vendor.distinct('category', { status: 'Verified' }),
       DeliveryPartner.distinct('address.city', { applicationStatus: 'APPROVED' }),
       DeliveryZone.find({}).select('name city').sort({ city: 1, name: 1 }).lean(),
+      SubscriptionPlan.find({ tierCode: { $type: 'string' } }).select('tierCode name').sort({ sortOrder: 1 }).lean(),
     ]);
+    const tierLabels = { ...Object.fromEntries(planTiers.map((p) => [p.tierCode, p.name])), NONE: 'No active plan' };
     const clean = (a) => [...new Set(a.filter(Boolean).map((x) => String(x).trim()))].sort();
     res.json({
       success: true,
       data: {
         customer: { cities: clean(customerCities) },
-        vendor: { cities: clean(vendorCities), categories: clean(vendorCategories), tiers: ['INDEPENDENT', 'ESTABLISHED', 'ENTERPRISE', 'BRAND', 'NONE'] },
+        vendor: { cities: clean(vendorCities), categories: clean(vendorCategories), tiers: [...planTiers.map((p) => p.tierCode), 'NONE'], tierLabels },
         delivery: { cities: clean(riderCities), zones },
       },
     });

@@ -25,6 +25,7 @@ import { computeOrderCharges } from '../utils/orderPricing.util.js';
 import { creditSellerForDeliveredOrder, reverseOrderCredit } from '../utils/sellerSettlement.util.js';
 import { enrichOrderItems } from '../utils/orderItemEnricher.util.js';
 import { recordCompletedOrderUsage } from '../utils/orderUsage.util.js';
+import { isVendorOrdersPaused } from '../utils/orderDues.util.js';
 import { cancelOrder, CancellationError } from '../utils/orderCancellation.util.js';
 import { deductOrderStock } from '../utils/orderStock.util.js';
 import { settleDeliveredOrderCoins } from '../utils/coinFlows.util.js';
@@ -104,6 +105,16 @@ export const createOrder = async (req, res) => {
       return res.status(400).json({
         success: false,
         message: 'Direct customer orders are not accepted by Manufacturers or Wholesalers. This store only supplies to registered retail merchants.',
+      });
+    }
+
+    // Vendor owes too much in unpaid extra-order charges → new online orders are paused.
+    // (Only NEW orders are blocked; orders already placed continue normally.)
+    if (isVendorOrdersPaused(vendor)) {
+      return res.status(403).json({
+        success: false,
+        code: 'VENDOR_ORDERS_PAUSED',
+        message: `${vendor.storeName || 'This store'} is temporarily not accepting online orders. Please try again later or visit the store.`,
       });
     }
 

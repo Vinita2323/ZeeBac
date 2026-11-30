@@ -7,7 +7,8 @@ import Wallet from '../models/Wallet.js';
 import WalletTransaction from '../models/WalletTransaction.js';
 import RewardConfig from '../models/RewardConfig.js';
 import PartnerOffer from '../models/PartnerOffer.js';
-import SubscriptionPlan from '../models/SubscriptionPlan.js';
+import SubscriptionPlan, { durationLabel, toPlanView, stripAutoFeatures, buildPlanBenefits } from '../models/SubscriptionPlan.js';
+import { getMaxUnpaidDues, refreshVendorDuesState } from '../utils/orderDues.util.js';
 import SubscriptionPayment from '../models/SubscriptionPayment.js';
 import SupportTicket from '../models/SupportTicket.js';
 import Order from '../models/Order.js';
@@ -16,7 +17,7 @@ import logger from '../utils/logger.js';
 import { enrichOrderItems } from '../utils/orderItemEnricher.util.js';
 import { sendNotification } from '../services/notification.service.js';
 import { debitWallet, creditWallet, InsufficientBalanceError } from '../utils/wallet.util.js';
-import { getVendorSubscriptionState, resolvePlanPrice } from '../utils/subscription.util.js';
+import { getVendorSubscriptionState, resolvePlanPrice, getNewVendorBonusDays } from '../utils/subscription.util.js';
 import { grantVendorWelcomeCoins } from '../utils/vendorWelcomeCoins.util.js';
 import { setZeroCoinGate, syncVendorCoinBalance } from '../utils/vendorCoinSync.util.js';
 import { buildPlanSnapshot, syncOpenCycleWithPlan } from '../utils/orderUsage.util.js';
@@ -1854,6 +1855,50 @@ export const refundTransaction = async (req, res) => {
 };
 
 // ─── Subscription Plans Management (Admin) ───
+
+const LEGACY_LABELS = { Monthly: '1 Month', '1 Month': '1 Month', '3 Month': '3 Months', '3 Months': '3 Months', Yearly: 'Yearly' };
+
+/**
+ * Which plan is a vendor's subscription on? Older subscriptions were saved without a planId,
+ * so fall back to the tier code, then to the duration label of an old (tier-less) plan.
+ */
+const matchPlanForSubscription = (plans, sub = {}) => {
+  if (sub.planId) {
+    const byId = plans.find((p) => String(p._id) === String(sub.planId));
+    if (byId) return byId;
+  }
+  if (sub.tierCode) {
+    const byTier = plans.find((p) => p.tierCode === sub.tierCode);
+    if (byTier) return byTier;
+  }
+  const label = LEGACY_LABELS[sub.planType];
+  if (label) return plans.find((p) => !p.tierCode && (LEGACY_LABELS[p.planType] || p.planType) === label) || null;
+  return null;
+};
+
+// Features offered as checkboxes: the standard ones (actually provided to every active
+// subscriber) plus anything used on an ACTIVE plan. Hidden legacy plans carried marketing
+// lines (e.g. "Dedicated Account Manager") that the app doesn't provide, so they're left out.
+// Order-limit lines are excluded too — those are generated from the plan's settings.
+const STANDARD_FEATURES = ['Listed on Customer Map & Search', 'Offer Cashbacks to ZeeBac users', 'QR Code & In-Store Payments'];
+const buildFeatureCatalog = (plans) => {
+  const seen = new Map();
+  const activePlanFeatures = plans.filter((p) => p.isActive).flatMap((p) => stripAutoFeatures(p.features || []));
+  for (const f of [...STANDARD_FEATURES, ...activePlanFeatures]) {
+    const key = String(f).trim().toLowerCase();
+    if (key && !seen.has(key)) seen.set(key, String(f).trim());
+  }
+  return [...seen.values()];
+};
+
+const countSubscribersByPlan = (plans, vendors) => {
+  const counts = Object.fromEntries(plans.map((p) => [String(p._id), 0]));
+  for (const v of vendors) {
+    const p = matchPlanForSubscription(plans, v.subscription);
+    if (p) counts[String(p._id)] += 1;
+  }
+  return counts;
+};
 export const getAdminSubscriptionPlans = async (req, res) => {
   try {
     await SubscriptionPlan.seedDefaultsIfEmpty();
@@ -1865,7 +1910,10 @@ export const getAdminSubscriptionPlans = async (req, res) => {
     ]);
     const subscribersByTier = Object.fromEntries(tierAgg.map((t) => [t._id, t.count]));
 
-    const totalSubscribers = await Vendor.countDocuments({ 'subscription.status': 'ACTIVE' });
+    // "Active" = status ACTIVE and not past its expiry date (some records keep ACTIVE after expiry).
+    const now = new Date();
+    const liveSubQuery = { 'subscription.status': 'ACTIVE', $or: [{ 'subscription.expiresAt': { $gte: now } }, { 'subscription.expiresAt': null }] };
+    const totalSubscribers = await Vendor.countDocuments(liveSubQuery);
     const oneMonthSubscribers = await Vendor.countDocuments({
       'subscription.status': 'ACTIVE',
       'subscription.planType': { $in: ['1 Month', 'Monthly'] },
@@ -1878,7 +1926,9 @@ export const getAdminSubscriptionPlans = async (req, res) => {
       'subscription.status': 'ACTIVE',
       'subscription.planType': 'Yearly',
     });
-    const expiredVendors = await Vendor.countDocuments({ 'subscription.status': 'EXPIRED' });
+    const expiredVendors = await Vendor.countDocuments({
+      $or: [{ 'subscription.status': 'EXPIRED' }, { 'subscription.status': 'ACTIVE', 'subscription.expiresAt': { $lt: now } }],
+    });
 
     const subRevenueAgg = await SubscriptionPayment.aggregate([
       { $match: { paymentStatus: 'SUCCESS' } },
@@ -1889,11 +1939,17 @@ export const getAdminSubscriptionPlans = async (req, res) => {
     const totalSubscriptionBase = Math.round((totalSubscriptionRevenue / 1.18) * 100) / 100;
     const totalSubscriptionGST = Math.round((totalSubscriptionRevenue - totalSubscriptionBase) * 100) / 100;
 
+    const liveSubs = await Vendor.find(liveSubQuery).select('subscription.planId subscription.tierCode subscription.planType').lean();
+    const subscribersByPlan = countSubscribersByPlan(plans, liveSubs);
+
     res.status(200).json({
       success: true,
       data: {
-        plans,
+        plans: plans.map(toPlanView),
+        featureCatalog: buildFeatureCatalog(plans),
+        settings: { newVendorBonusDays: await getNewVendorBonusDays(), maxUnpaidOrderDues: await getMaxUnpaidDues() },
         stats: {
+          subscribersByPlan,
           totalSubscribers,
           oneMonthSubscribers,
           threeMonthSubscribers,
@@ -1914,45 +1970,83 @@ export const getAdminSubscriptionPlans = async (req, res) => {
   }
 };
 
-const validateQuotaFields = ({ freeOrdersPerMonth, extraChargePerOrder }) => {
-  if (freeOrdersPerMonth !== undefined && freeOrdersPerMonth !== null && freeOrdersPerMonth !== '') {
-    const n = Number(freeOrdersPerMonth);
-    if (!Number.isInteger(n) || n < 0) return 'Free orders per month must be a whole number ≥ 0';
+const MAX_PLAN_DAYS = 3650;
+
+// Validates admin input for a plan. `partial` = only check fields that were sent (edit).
+const validatePlanInput = (body, { partial = false } = {}) => {
+  const has = (k) => body[k] !== undefined;
+  if (!partial || has('name')) {
+    const name = String(body.name || '').trim();
+    if (name.length < 2 || name.length > 60) return 'Plan name must be 2–60 characters';
   }
-  if (extraChargePerOrder !== undefined && extraChargePerOrder !== null && extraChargePerOrder !== '') {
-    const n = Number(extraChargePerOrder);
+  if (!partial || has('durationDays')) {
+    const d = Number(body.durationDays);
+    if (!Number.isInteger(d) || d < 1 || d > MAX_PLAN_DAYS) return `Duration must be a whole number of days between 1 and ${MAX_PLAN_DAYS}`;
+  }
+  if (!partial || has('pricing')) {
+    for (const [k, label] of [['independentStore', 'Independent store price'], ['chainBrand', 'Chain & brand price']]) {
+      const v = body.pricing?.[k];
+      if (partial && v === undefined) continue;
+      const n = Number(v);
+      if (v === '' || v === null || v === undefined || !Number.isFinite(n) || n < 0) return `${label} must be 0 or more`;
+    }
+  }
+  if (has('freeOrdersPerMonth') && body.freeOrdersPerMonth !== null && body.freeOrdersPerMonth !== '') {
+    const n = Number(body.freeOrdersPerMonth);
+    if (!Number.isInteger(n) || n < 0) return 'Free orders per cycle must be a whole number ≥ 0 (leave empty for unlimited)';
+  }
+  if (has('extraChargePerOrder') && body.extraChargePerOrder !== null && body.extraChargePerOrder !== '') {
+    const n = Number(body.extraChargePerOrder);
     if (!Number.isFinite(n) || n < 0 || Math.round(n * 100) !== n * 100) return 'Extra charge per order must be ≥ 0 with at most 2 decimals';
   }
+  if (has('sortOrder') && body.sortOrder !== '' && !Number.isFinite(Number(body.sortOrder))) return 'Display order must be a number';
   return null;
+};
+
+const toFreeOrders = (v) => (v === undefined || v === null || v === '' ? null : Number(v));
+// Order-limit lines are generated from the plan settings, so they're never stored as text.
+const cleanFeatures = (f) =>
+  stripAutoFeatures((Array.isArray(f) ? f : String(f || '').split('\n')).map((x) => String(x).trim()).filter(Boolean)).slice(0, 30);
+
+// Unique code so order quotas & usage billing apply to admin-created plans too.
+const generateTierCode = async (name) => {
+  const slug = String(name).toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 20) || 'PLAN';
+  for (let i = 0; i < 5; i++) {
+    const code = `${slug}_${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+    if (!(await SubscriptionPlan.exists({ tierCode: code }))) return code;
+  }
+  return `PLAN_${Date.now()}`;
 };
 
 export const createAdminSubscriptionPlan = async (req, res) => {
   try {
-    const { name, planType, durationDays, pricing, features, description, isActive, tierCode, freeOrdersPerMonth, extraChargePerOrder, sortOrder } = req.body;
-    if (!name || !planType || !durationDays || !pricing) {
-      return res.status(400).json({ success: false, message: 'Missing required plan fields' });
-    }
-    const quotaErr = validateQuotaFields({ freeOrdersPerMonth, extraChargePerOrder });
-    if (quotaErr) return res.status(400).json({ success: false, message: quotaErr });
+    const body = req.body || {};
+    const err = validatePlanInput(body);
+    if (err) return res.status(400).json({ success: false, message: err });
+
+    const durationDays = Number(body.durationDays);
+    const name = String(body.name).trim();
+    const lastSort = await SubscriptionPlan.findOne().sort({ sortOrder: -1 }).select('sortOrder').lean();
 
     const plan = await SubscriptionPlan.create({
       name,
-      planType,
-      durationDays: Number(durationDays),
+      planType: durationLabel(durationDays),
+      durationDays,
       pricing: {
-        independentStore: Number(pricing.independentStore || 499),
-        chainBrand: Number(pricing.chainBrand || 999),
+        independentStore: Number(body.pricing.independentStore),
+        chainBrand: Number(body.pricing.chainBrand),
       },
-      features: Array.isArray(features) ? features : [],
-      description: description || '',
-      isActive: isActive !== undefined ? isActive : true,
-      tierCode: tierCode || null,
-      freeOrdersPerMonth: freeOrdersPerMonth === undefined || freeOrdersPerMonth === null || freeOrdersPerMonth === '' ? null : Number(freeOrdersPerMonth),
-      extraChargePerOrder: Number(extraChargePerOrder || 0),
-      sortOrder: Number(sortOrder || 0),
+      features: cleanFeatures(body.features),
+      description: String(body.description || '').trim(),
+      isActive: body.isActive !== undefined ? Boolean(body.isActive) : true,
+      tierCode: await generateTierCode(name),
+      freeOrdersPerMonth: toFreeOrders(body.freeOrdersPerMonth),
+      extraChargePerOrder: Number(body.extraChargePerOrder || 0),
+      sortOrder: body.sortOrder !== undefined && body.sortOrder !== '' ? Number(body.sortOrder) : (lastSort?.sortOrder || 0) + 1,
     });
 
-    res.status(201).json({ success: true, message: 'Subscription plan created', data: plan });
+    await writeAudit(req, { action: 'SUBSCRIPTION_PLAN_CREATED', entityType: 'SubscriptionPlan', entityId: plan._id, after: plan.toObject(), meta: { name } });
+    res.status(201).json({ success: true, message: `Plan "${name}" created`, data: toPlanView(plan) });
   } catch (error) {
     logger.error(`Error in createAdminSubscriptionPlan: ${error.message}`);
     res.status(500).json({ success: false, message: error.message || 'Server Error' });
@@ -1962,67 +2056,207 @@ export const createAdminSubscriptionPlan = async (req, res) => {
 export const updateAdminSubscriptionPlan = async (req, res) => {
   try {
     const { id } = req.params;
-    const { name, durationDays, pricing, features, description, isActive, freeOrdersPerMonth, extraChargePerOrder, sortOrder } = req.body;
+    const body = req.body || {};
+    const { name, durationDays, pricing, features, description, isActive, freeOrdersPerMonth, extraChargePerOrder, sortOrder } = body;
 
     const plan = await SubscriptionPlan.findById(id);
     if (!plan) return res.status(404).json({ success: false, message: 'Plan not found' });
-    const quotaErr = validateQuotaFields({ freeOrdersPerMonth, extraChargePerOrder });
-    if (quotaErr) return res.status(400).json({ success: false, message: quotaErr });
-    // Changes apply to new purchases/renewals only — active vendors keep the limits they bought.
-    if (freeOrdersPerMonth !== undefined) plan.freeOrdersPerMonth = freeOrdersPerMonth === null || freeOrdersPerMonth === '' ? null : Number(freeOrdersPerMonth);
-    if (extraChargePerOrder !== undefined) plan.extraChargePerOrder = Number(extraChargePerOrder || 0);
-    if (sortOrder !== undefined) plan.sortOrder = Number(sortOrder || 0);
+    const err = validatePlanInput(body, { partial: true });
+    if (err) return res.status(400).json({ success: false, message: err });
+    const before = plan.toObject();
 
-    if (name !== undefined) plan.name = name;
-    if (durationDays !== undefined) plan.durationDays = Number(durationDays);
+    // Changes apply to new purchases/renewals only — active vendors keep the limits they bought.
+    if (freeOrdersPerMonth !== undefined) plan.freeOrdersPerMonth = toFreeOrders(freeOrdersPerMonth);
+    if (extraChargePerOrder !== undefined) plan.extraChargePerOrder = Number(extraChargePerOrder || 0);
+    if (sortOrder !== undefined && sortOrder !== '') plan.sortOrder = Number(sortOrder);
+
+    if (name !== undefined) plan.name = String(name).trim();
+    if (durationDays !== undefined) {
+      plan.durationDays = Number(durationDays);
+      plan.planType = durationLabel(plan.durationDays);
+    }
     if (pricing) {
       if (pricing.independentStore !== undefined) plan.pricing.independentStore = Number(pricing.independentStore);
       if (pricing.chainBrand !== undefined) plan.pricing.chainBrand = Number(pricing.chainBrand);
 
-      // Keep RewardConfig in sync for backward compatibility
-      const config = await RewardConfig.findOne();
-      if (config) {
-        if (plan.planType === 'Monthly' || plan.planType === '1 Month') {
-          config.independentStoreMonthlyPrice = plan.pricing.independentStore;
-          config.brandMonthlyPrice = plan.pricing.chainBrand;
-        } else if (plan.planType === '3 Months' || plan.planType === '3 Month') {
-          config.independentStoreThreeMonthPrice = plan.pricing.independentStore;
-          config.brandThreeMonthPrice = plan.pricing.chainBrand;
-        } else if (plan.planType === 'Yearly') {
-          config.independentStoreYearlyPrice = plan.pricing.independentStore;
-          config.brandYearlyPrice = plan.pricing.chainBrand;
+      // Keep RewardConfig in sync for legacy duration plans (only used as a fallback price source)
+      if (!plan.tierCode) {
+        const config = await RewardConfig.findOne();
+        if (config) {
+          if (plan.planType === 'Monthly' || plan.planType === '1 Month') {
+            config.independentStoreMonthlyPrice = plan.pricing.independentStore;
+            config.brandMonthlyPrice = plan.pricing.chainBrand;
+          } else if (plan.planType === '3 Months' || plan.planType === '3 Month') {
+            config.independentStoreThreeMonthPrice = plan.pricing.independentStore;
+            config.brandThreeMonthPrice = plan.pricing.chainBrand;
+          } else if (plan.planType === 'Yearly') {
+            config.independentStoreYearlyPrice = plan.pricing.independentStore;
+            config.brandYearlyPrice = plan.pricing.chainBrand;
+          }
+          await config.save();
         }
-        await config.save();
       }
     }
-    if (features !== undefined) plan.features = Array.isArray(features) ? features : [];
-    if (description !== undefined) plan.description = description;
-    if (isActive !== undefined) plan.isActive = isActive;
+    if (features !== undefined) plan.features = cleanFeatures(features);
+    if (description !== undefined) plan.description = String(description || '').trim();
+    if (isActive !== undefined) plan.isActive = Boolean(isActive);
 
     await plan.save();
-    res.status(200).json({ success: true, message: 'Plan updated successfully', data: plan });
+
+    // Benefits changed -> apply them to every vendor currently on this plan, from now on.
+    // Orders already counted/charged are never re-priced (see syncOpenCycleWithPlan).
+    const benefitsChanged =
+      before.freeOrdersPerMonth !== plan.freeOrdersPerMonth ||
+      Number(before.extraChargePerOrder || 0) !== Number(plan.extraChargePerOrder || 0) ||
+      before.name !== plan.name;
+    const subscribersUpdated = benefitsChanged ? await applyPlanToSubscribers(plan) : 0;
+
+    await writeAudit(req, {
+      action: 'SUBSCRIPTION_PLAN_UPDATED', entityType: 'SubscriptionPlan', entityId: plan._id,
+      before, after: plan.toObject(), meta: { name: plan.name, subscribersUpdated },
+    });
+    res.status(200).json({
+      success: true,
+      message: subscribersUpdated
+        ? `Plan updated. New limits applied to ${subscribersUpdated} active subscriber(s).`
+        : 'Plan updated successfully',
+      data: toPlanView(plan),
+      subscribersUpdated,
+    });
   } catch (error) {
     logger.error(`Error in updateAdminSubscriptionPlan: ${error.message}`);
     res.status(500).json({ success: false, message: error.message || 'Server Error' });
   }
 };
 
-export const deleteAdminSubscriptionPlan = async (req, res) => {
-  try {
-    const { id } = req.params;
-    const plan = await SubscriptionPlan.findById(id);
-    if (!plan) return res.status(404).json({ success: false, message: 'Plan not found' });
+// Pushes a plan's current order limits / name to all vendors actively subscribed to it.
+const applyPlanToSubscribers = async (plan) => {
+  if (!plan.tierCode) return 0;
+  const vendors = await Vendor.find({
+    'subscription.status': 'ACTIVE',
+    $or: [{ 'subscription.planId': String(plan._id) }, { 'subscription.tierCode': plan.tierCode }],
+  });
+  const lines = buildPlanBenefits(plan);
+  let updated = 0;
+  for (const v of vendors) {
+    try {
+      v.subscription.planName = plan.name;
+      v.subscription.freeOrdersPerMonth = plan.freeOrdersPerMonth;
+      v.subscription.extraChargePerOrder = Number(plan.extraChargePerOrder || 0);
+      v.markModified('subscription');
+      await v.save();
+      await syncOpenCycleWithPlan(v);
+      updated += 1;
+      sendNotification({
+        recipientId: v._id,
+        recipientType: 'vendor',
+        type: 'system',
+        title: `📋 ${plan.name} plan updated`,
+        message: `Your plan benefits changed: ${lines.join('; ')}. Orders already completed are not affected.`,
+        icon: 'workspace_premium',
+      });
+    } catch (err) {
+      logger.error(`[plans] failed to apply plan ${plan._id} to vendor ${v._id}: ${err.message}`);
+    }
+  }
+  return updated;
+};
 
+// PATCH /admin/subscription-plans/:id/toggle — show / hide a plan for vendors
+export const toggleAdminSubscriptionPlan = async (req, res) => {
+  try {
+    const plan = await SubscriptionPlan.findById(req.params.id);
+    if (!plan) return res.status(404).json({ success: false, message: 'Plan not found' });
     plan.isActive = !plan.isActive;
     await plan.save();
+    await writeAudit(req, {
+      action: plan.isActive ? 'SUBSCRIPTION_PLAN_ACTIVATED' : 'SUBSCRIPTION_PLAN_DEACTIVATED',
+      entityType: 'SubscriptionPlan', entityId: plan._id, meta: { name: plan.name },
+    });
+    res.status(200).json({ success: true, message: `Plan ${plan.isActive ? 'activated' : 'deactivated'} successfully`, data: plan });
+  } catch (error) {
+    logger.error(`Error in toggleAdminSubscriptionPlan: ${error.message}`);
+    res.status(500).json({ success: false, message: 'Server Error' });
+  }
+};
+
+// DELETE /admin/subscription-plans/:id — permanent delete, only for plans no vendor has ever used.
+export const deleteAdminSubscriptionPlan = async (req, res) => {
+  try {
+    const plan = await SubscriptionPlan.findById(req.params.id);
+    if (!plan) return res.status(404).json({ success: false, message: 'Plan not found' });
+
+    const idStr = String(plan._id);
+    // Old subscriptions have no planId: an old tier-less plan also matches by its duration label.
+    const legacyLabel = !plan.tierCode ? LEGACY_LABELS[plan.planType] : null;
+    const legacyTypes = legacyLabel ? Object.keys(LEGACY_LABELS).filter((k) => LEGACY_LABELS[k] === legacyLabel) : [];
+    const [vendorsOnPlan, payments] = await Promise.all([
+      Vendor.countDocuments({
+        $or: [
+          { 'subscription.planId': idStr },
+          ...(plan.tierCode ? [{ 'subscription.tierCode': plan.tierCode }] : []),
+          ...(legacyTypes.length ? [{ 'subscription.planId': { $in: [null, ''] }, 'subscription.tierCode': null, 'subscription.planType': { $in: legacyTypes } }] : []),
+        ],
+      }),
+      SubscriptionPayment.countDocuments({ planId: plan._id }),
+    ]);
+    if (vendorsOnPlan > 0 || payments > 0) {
+      return res.status(409).json({
+        success: false,
+        message: `This plan has been used (${vendorsOnPlan} vendor(s), ${payments} payment(s)), so it can't be deleted without breaking their history. Deactivate it instead — vendors will no longer see it.`,
+        data: { vendorsOnPlan, payments },
+      });
+    }
+
+    await plan.deleteOne();
+    await writeAudit(req, { action: 'SUBSCRIPTION_PLAN_DELETED', entityType: 'SubscriptionPlan', entityId: idStr, before: plan.toObject(), meta: { name: plan.name } });
+    res.status(200).json({ success: true, message: `Plan "${plan.name}" deleted` });
+  } catch (error) {
+    logger.error(`Error in deleteAdminSubscriptionPlan: ${error.message}`);
+    res.status(500).json({ success: false, message: 'Server Error' });
+  }
+};
+
+// PUT /admin/subscription-settings  { newVendorBonusDays }
+export const updateSubscriptionSettings = async (req, res) => {
+  try {
+    const body = req.body || {};
+    const set = {};
+    if (body.newVendorBonusDays !== undefined) {
+      const n = Number(body.newVendorBonusDays);
+      if (!Number.isInteger(n) || n < 0 || n > 365) {
+        return res.status(400).json({ success: false, message: 'Bonus days must be a whole number between 0 and 365' });
+      }
+      set.newVendorBonusDays = n;
+    }
+    if (body.maxUnpaidOrderDues !== undefined) {
+      const n = Number(body.maxUnpaidOrderDues);
+      if (body.maxUnpaidOrderDues === '' || !Number.isFinite(n) || n < 0 || n > 1000000) {
+        return res.status(400).json({ success: false, message: 'Unpaid dues limit must be ₹0 or more (0 = never pause orders)' });
+      }
+      set.maxUnpaidOrderDues = Math.round(n * 100) / 100;
+    }
+    if (!Object.keys(set).length) return res.status(400).json({ success: false, message: 'Nothing to update' });
+
+    const before = { newVendorBonusDays: await getNewVendorBonusDays(), maxUnpaidOrderDues: await getMaxUnpaidDues() };
+    await RewardConfig.updateOne({}, { $set: set }, { upsert: true });
+    await writeAudit(req, { action: 'SUBSCRIPTION_SETTINGS_UPDATED', entityType: 'RewardConfig', before, after: set });
+
+    // A new dues limit can pause or resume vendors right away.
+    if (set.maxUnpaidOrderDues !== undefined && set.maxUnpaidOrderDues !== before.maxUnpaidOrderDues) {
+      const ids = await Vendor.find({ $or: [{ 'orderDues.pendingAmount': { $gt: 0 } }, { 'orderDues.ordersPaused': true }] }).distinct('_id');
+      for (const id of ids) {
+        await refreshVendorDuesState(id).catch((e) => logger.warn(`[settings] dues refresh ${id}: ${e.message}`));
+      }
+    }
 
     res.status(200).json({
       success: true,
-      message: `Plan ${plan.isActive ? 'activated' : 'deactivated'} successfully`,
-      data: plan,
+      message: 'Subscription settings saved',
+      data: { newVendorBonusDays: await getNewVendorBonusDays(), maxUnpaidOrderDues: await getMaxUnpaidDues() },
     });
   } catch (error) {
-    logger.error(`Error in deleteAdminSubscriptionPlan: ${error.message}`);
+    logger.error(`Error in updateSubscriptionSettings: ${error.message}`);
     res.status(500).json({ success: false, message: 'Server Error' });
   }
 };
@@ -2045,13 +2279,14 @@ export const adminActivateVendorSubscription = async (req, res) => {
     }
 
     let effectiveDays = Number(days);
+    if ((!effectiveDays || isNaN(effectiveDays)) && planInfo?.durationDays) effectiveDays = planInfo.durationDays;
     if (!effectiveDays || isNaN(effectiveDays)) {
       if (planType === 'Yearly') effectiveDays = 365;
       else if (planType.includes('3')) effectiveDays = 90;
       else effectiveDays = 30;
     }
 
-    const bonusDays = includeNewUserBonus ? 10 : 0;
+    const bonusDays = includeNewUserBonus ? await getNewVendorBonusDays() : 0;
     const totalDays = effectiveDays + bonusDays;
 
     const now = new Date();
@@ -2097,7 +2332,7 @@ export const adminActivateVendorSubscription = async (req, res) => {
     logger.info(`[admin.controller] Admin activated ${planType} subscription for vendor ${vendorId} until ${expiresAt.toISOString()} (bonus: ${bonusDays}d)`);
     res.status(200).json({
       success: true,
-      message: `Subscription activated until ${expiresAt.toLocaleDateString()}${bonusDays > 0 ? ' (including +10 days bonus)' : ''}`,
+      message: `Subscription activated until ${expiresAt.toLocaleDateString()}${bonusDays > 0 ? ` (including +${bonusDays} days bonus)` : ''}`,
       data: vendor.subscription,
     });
   } catch (error) {

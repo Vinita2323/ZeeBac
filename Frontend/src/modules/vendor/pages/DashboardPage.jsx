@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
+import OrderDuesBanner from '../components/OrderDuesBanner';
 import { createPortal } from 'react-dom';
 import useAuthStore from '../../../store/useAuthStore';
 import { VendorAPI, PosAPI, OrderAPI, API_BASE_URL } from '../../../services/api';
@@ -402,6 +403,9 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-4 sm:space-y-5 pt-0 pb-12 text-left">
+      {/* ── UNPAID EXTRA-ORDER CHARGES (hidden when nothing is owed) ── */}
+      <OrderDuesBanner className="mt-1" />
+
       {/* ── STORE IDENTITY CARD ── */}
       <div
         onClick={() => navigate('/vendor/profile')}

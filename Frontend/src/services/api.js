@@ -621,6 +621,8 @@ export const AdminAPI = {
     const res = await apiClient.delete(`/admin/subscription-plans/${id}`);
     return res.data;
   },
+  toggleSubscriptionPlan: async (id) => (await apiClient.patch(`/admin/subscription-plans/${id}/toggle`)).data,
+  updateSubscriptionSettings: async (settings) => (await apiClient.put('/admin/subscription-settings', settings)).data,
   getVendorOrderUsage: async (vendorId) => {
     const res = await apiClient.get(`/admin/settlements/vendors/${vendorId}/order-usage`);
     return res.data;
@@ -930,6 +932,8 @@ export const VendorAPI = {
     const res = await apiClient.get('/vendor/subscription/usage');
     return res.data;
   },
+  getOrderDues: async () => (await apiClient.get('/vendor/subscription/dues')).data,
+  payOrderDues: async () => (await apiClient.post('/vendor/subscription/dues/pay')).data,
   getOrderUsageHistory: async (limit = 12) => {
     const res = await apiClient.get(`/vendor/subscription/usage/history?limit=${limit}`);
     return res.data;

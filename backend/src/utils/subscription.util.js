@@ -221,7 +221,7 @@ export const resolvePlanPrice = async (planTypeOrId, shopType) => {
   }
 
   // Order-based tier by code (INDEPENDENT / ESTABLISHED / ENTERPRISE / BRAND)
-  if (!plan && typeof planTypeOrId === 'string' && /^[A-Za-z]+$/.test(planTypeOrId.trim())) {
+  if (!plan && typeof planTypeOrId === 'string' && /^[A-Za-z0-9_]+$/.test(planTypeOrId.trim())) {
     plan = await SubscriptionPlan.findOne({ tierCode: planTypeOrId.trim().toUpperCase() });
   }
 
@@ -297,7 +297,16 @@ export const resolvePlanPrice = async (planTypeOrId, shopType) => {
     durationDays,
     planName: plan?.name || planType,
     tierCode: plan?.tierCode || null,
-    freeOrdersPerMonth: plan?.tierCode ? Number(plan.freeOrdersPerMonth ?? 0) : null,
+    // null = unlimited orders
+    freeOrdersPerMonth: plan?.tierCode && plan.freeOrdersPerMonth != null ? Number(plan.freeOrdersPerMonth) : null,
     extraChargePerOrder: plan?.tierCode ? Number(plan.extraChargePerOrder || 0) : 0,
   };
+};
+
+/** Admin-configured bonus days for a vendor's first subscription (Admin → Subscription Plans). */
+export const getNewVendorBonusDays = async () => {
+  const RewardConfig = (await import('../models/RewardConfig.js')).default;
+  const cfg = await RewardConfig.findOne().select('newVendorBonusDays').lean();
+  const n = Number(cfg?.newVendorBonusDays);
+  return Number.isFinite(n) && n >= 0 ? n : 10;
 };

@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import Vendor from '../models/Vendor.js';
+import OrderUsage from '../models/OrderUsage.js';
 import Product from '../models/Product.js';
 import User from '../models/User.js';
 import Wallet from '../models/Wallet.js';
@@ -11,7 +12,7 @@ import PosBill from '../models/PosBill.js';
 import CashbackRule from '../models/CashbackRule.js';
 import RewardConfig from '../models/RewardConfig.js';
 import Referral from '../models/Referral.js';
-import SubscriptionPlan from '../models/SubscriptionPlan.js';
+import SubscriptionPlan, { toPlanView, buildPlanBenefits } from '../models/SubscriptionPlan.js';
 import SubscriptionPayment from '../models/SubscriptionPayment.js';
 import OtpVerification from '../models/OtpVerification.js';
 import AdminUser from '../models/AdminUser.js';
@@ -30,8 +31,9 @@ import { isZeroCoinGateEnabled, syncVendorCoinBalance } from '../utils/vendorCoi
 import logger from '../utils/logger.js';
 import { sendOtpSms } from '../utils/sms.util.js';
 import { verifyOtpOnly } from './auth.controller.js';
-import { getVendorSubscriptionState, resolvePlanPrice, calculateNewSubscriptionDates } from '../utils/subscription.util.js';
+import { getVendorSubscriptionState, resolvePlanPrice, calculateNewSubscriptionDates, getNewVendorBonusDays } from '../utils/subscription.util.js';
 import { getMinRedeemablePoints, redemptionBlockedReason } from '../utils/pointsPolicy.util.js';
+import { refreshVendorDuesState, collectVendorDues } from '../utils/orderDues.util.js';
 import { buildPlanSnapshot, syncOpenCycleWithPlan, getVendorUsageSummary, getVendorCycleHistory, getCycleOrders } from '../utils/orderUsage.util.js';
 import { sendNotification } from '../services/notification.service.js';
 import { notifyAdmins } from '../utils/adminNotification.js';
@@ -3232,7 +3234,7 @@ export const getVendorSubscriptionPlans = async (req, res) => {
 
     const isBrand = vendor?.shopType === 'Chain & Brand';
     const plansWithEffectivePrice = plans.map(p => ({
-      ...p.toObject(),
+      ...toPlanView(p),
       price: isBrand ? p.pricing.chainBrand : p.pricing.independentStore,
       shopType: vendor?.shopType || 'Independent Store',
     }));
@@ -3240,6 +3242,7 @@ export const getVendorSubscriptionPlans = async (req, res) => {
     res.status(200).json({
       success: true,
       data: plansWithEffectivePrice,
+      newVendorBonusDays: await getNewVendorBonusDays(),
     });
   } catch (error) {
     logger.error(`Error in getVendorSubscriptionPlans: ${error.message}`);
@@ -3307,11 +3310,14 @@ export const getVendorSubscriptionStatus = async (req, res) => {
         storeName: vendor.storeName,
         shopType: vendor.shopType,
         isNewUserBonusEligible,
-        newUserBonusDays: 10,
+        newUserBonusDays: await getNewVendorBonusDays(),
         planName: vendor.subscription?.planName || null,
         tierCode: vendor.subscription?.tierCode || null,
         freeOrdersPerMonth: vendor.subscription?.tierCode ? vendor.subscription.freeOrdersPerMonth : null,
         extraChargePerOrder: vendor.subscription?.tierCode ? vendor.subscription.extraChargePerOrder : 0,
+        // Live benefit lines for the vendor's current plan (follow admin edits)
+        benefits: buildPlanBenefits(vendor.subscription || {}),
+        orderDues: vendor.orderDues || null,
       },
     });
   } catch (error) {
@@ -3374,8 +3380,16 @@ export const createSubscriptionRazorpayOrder = async (req, res) => {
     const vendor = await Vendor.findById(req.user.id);
     if (!vendor) return res.status(404).json({ success: false, message: 'Vendor not found' });
 
-    const targetPlan = planType || planId || '1 Month';
+    // Always resolve by the exact plan id the vendor picked. planType is only a display
+    // label ("1 Month") that several plans can share, so it is a last-resort fallback.
+    const targetPlan = planId || planType || '1 Month';
     const planInfo = await resolvePlanPrice(targetPlan, vendor.shopType);
+    if (planId && !planInfo.plan) {
+      return res.status(404).json({ success: false, message: 'This plan no longer exists. Please refresh and pick another plan.' });
+    }
+    if (planInfo.plan && planInfo.plan.isActive === false) {
+      return res.status(400).json({ success: false, message: 'This plan is no longer available. Please refresh and pick another plan.' });
+    }
 
     const successfulPayments = await SubscriptionPayment.countDocuments({
       vendorId: vendor._id,
@@ -3384,7 +3398,7 @@ export const createSubscriptionRazorpayOrder = async (req, res) => {
     const isNewUserBonusEligible = !vendor.hasUsedNewUserBonus &&
       successfulPayments === 0 &&
       (!vendor.subscription?.startDate || vendor.subscription?.status === 'NONE');
-    const bonusDays = isNewUserBonusEligible ? 10 : 0;
+    const bonusDays = isNewUserBonusEligible ? await getNewVendorBonusDays() : 0;
 
     const transactionId = `SUB-RZP-${Date.now()}-${Math.floor(100000 + Math.random() * 900000)}`;
 
@@ -3492,7 +3506,7 @@ export const verifySubscriptionRazorpayPayment = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Payment amount mismatch' });
     }
 
-    // Check if new user bonus applies (+10 days)
+    // Check if new user bonus applies (admin-configured days)
     const successfulPayments = await SubscriptionPayment.countDocuments({
       vendorId: vendor._id,
       paymentStatus: 'SUCCESS',
@@ -3500,7 +3514,7 @@ export const verifySubscriptionRazorpayPayment = async (req, res) => {
     const isNewUserBonusEligible = !vendor.hasUsedNewUserBonus &&
       successfulPayments === 0 &&
       (!vendor.subscription?.startDate || vendor.subscription?.status === 'NONE');
-    const bonusDays = isNewUserBonusEligible ? 10 : 0;
+    const bonusDays = isNewUserBonusEligible ? await getNewVendorBonusDays() : 0;
     const totalDurationDays = planInfo.durationDays + bonusDays;
 
     // Calculate dates (respects active renewal vs new/expired)
@@ -3566,13 +3580,13 @@ export const verifySubscriptionRazorpayPayment = async (req, res) => {
       fcmTokens: vendor.fcmTokens || [],
       type: 'system',
       title: '🎉 Subscription Active!',
-      message: `Your store is active and visible on ZeeBac until ${newDates.expiresAt.toLocaleDateString('en-IN')}.${bonusDays > 0 ? ' (Includes +10 days new user bonus!)' : ''}`,
+      message: `Your store is active and visible on ZeeBac until ${newDates.expiresAt.toLocaleDateString('en-IN')}.${bonusDays > 0 ? ` (Includes +${bonusDays} days new user bonus!)` : ''}`,
       icon: 'card_membership',
     });
 
     res.status(200).json({
       success: true,
-      message: `Successfully subscribed to ${planInfo.planType} plan${bonusDays > 0 ? ' with +10 days new user bonus' : ''}. Valid until ${newDates.expiresAt.toLocaleDateString('en-IN')}`,
+      message: `Successfully subscribed to ${planInfo.planType} plan${bonusDays > 0 ? ` with +${bonusDays} days new user bonus` : ''}. Valid until ${newDates.expiresAt.toLocaleDateString('en-IN')}`,
       data: vendor.subscription,
       bonusDaysApplied: bonusDays,
     });
@@ -3613,8 +3627,16 @@ export const paySubscriptionFromWallet = async (req, res) => {
     const vendor = await Vendor.findById(req.user.id);
     if (!vendor) return res.status(404).json({ success: false, message: 'Vendor not found' });
 
-    const targetPlan = planType || planId || '1 Month';
+    // Always resolve by the exact plan id the vendor picked. planType is only a display
+    // label ("1 Month") that several plans can share, so it is a last-resort fallback.
+    const targetPlan = planId || planType || '1 Month';
     const planInfo = await resolvePlanPrice(targetPlan, vendor.shopType);
+    if (planId && !planInfo.plan) {
+      return res.status(404).json({ success: false, message: 'This plan no longer exists. Please refresh and pick another plan.' });
+    }
+    if (planInfo.plan && planInfo.plan.isActive === false) {
+      return res.status(400).json({ success: false, message: 'This plan is no longer available. Please refresh and pick another plan.' });
+    }
 
     // Check wallet balance
     const wallet = await Wallet.findOne({ ownerId: vendor._id, ownerType: { $in: ['vendor', 'Vendor'] } });
@@ -3637,7 +3659,7 @@ export const paySubscriptionFromWallet = async (req, res) => {
     const isNewUserBonusEligible = !vendor.hasUsedNewUserBonus &&
       successfulPayments === 0 &&
       (!vendor.subscription?.startDate || vendor.subscription?.status === 'NONE');
-    const bonusDays = isNewUserBonusEligible ? 10 : 0;
+    const bonusDays = isNewUserBonusEligible ? await getNewVendorBonusDays() : 0;
     const totalDurationDays = planInfo.durationDays + bonusDays;
 
     const transactionId = `SUB-WLT-${Date.now()}-${Math.floor(100000 + Math.random() * 900000)}`;
@@ -3711,7 +3733,7 @@ export const paySubscriptionFromWallet = async (req, res) => {
       fcmTokens: vendor.fcmTokens || [],
       type: 'system',
       title: '🎉 Subscription Active!',
-      message: `Your store is active and visible on ZeeBac until ${newDates.expiresAt.toLocaleDateString('en-IN')}.${bonusDays > 0 ? ' (Includes +10 days new user bonus!)' : ''}`,
+      message: `Your store is active and visible on ZeeBac until ${newDates.expiresAt.toLocaleDateString('en-IN')}.${bonusDays > 0 ? ` (Includes +${bonusDays} days new user bonus!)` : ''}`,
       icon: 'card_membership',
     });
 
@@ -3719,7 +3741,7 @@ export const paySubscriptionFromWallet = async (req, res) => {
 
     res.status(200).json({
       success: true,
-      message: `Successfully purchased ${planInfo.planType} plan from wallet${bonusDays > 0 ? ' with +10 days new user bonus' : ''}. Valid until ${newDates.expiresAt.toLocaleDateString('en-IN')}`,
+      message: `Successfully purchased ${planInfo.planType} plan from wallet${bonusDays > 0 ? ` with +${bonusDays} days new user bonus` : ''}. Valid until ${newDates.expiresAt.toLocaleDateString('en-IN')}`,
       bonusDaysApplied: bonusDays,
       data: {
         subscription: vendor.subscription,
@@ -5043,5 +5065,61 @@ export const updateVendorUpiId = async (req, res) => {
   } catch (error) {
     logger.error(`updateVendorUpiId error: ${error.message}`);
     return res.status(500).json({ success: false, message: 'Server error updating UPI ID' });
+  }
+};
+
+// ─── Unpaid extra-order charges (dues) ───────────────────────────────────────
+
+// GET /vendor/subscription/dues — unpaid charges, pause state and payment history
+export const getVendorOrderDues = async (req, res) => {
+  try {
+    const vendorId = req.user.id;
+    const state = await refreshVendorDuesState(vendorId);
+    if (!state) return res.status(404).json({ success: false, message: 'Vendor not found' });
+    const [pending, history, wallet] = await Promise.all([
+      OrderUsage.find({ vendorId, chargeStatus: 'PENDING', status: 'COUNTED' })
+        .sort({ completedAt: 1 })
+        .select('orderId orderCode completedAt chargeAmount')
+        .lean(),
+      WalletTransaction.find({ ownerId: vendorId, category: { $in: ['extra_order_fee', 'extra_order_fee_reversal'] } })
+        .sort({ createdAt: -1 })
+        .limit(30)
+        .select('type category amount description createdAt referenceId')
+        .lean(),
+      Wallet.findOne({ ownerId: vendorId, ownerType: { $in: ['vendor', 'Vendor'] } }),
+    ]);
+    const payableBalance = wallet ? getVendorCoinSummary(wallet).withdrawable : 0;
+    res.json({
+      success: true,
+      data: {
+        ...state,
+        payableBalance,
+        shortfall: Math.max(0, Math.round((state.pendingAmount - payableBalance) * 100) / 100),
+        pending,
+        history,
+      },
+    });
+  } catch (error) {
+    logger.error(`getVendorOrderDues: ${error.message}`);
+    res.status(500).json({ success: false, message: 'Server Error' });
+  }
+};
+
+// POST /vendor/subscription/dues/pay — collect unpaid charges from the wallet now
+export const payVendorOrderDues = async (req, res) => {
+  try {
+    const result = await collectVendorDues(req.user.id, { trigger: 'paid by vendor' });
+    const message =
+      result.charged === 0 && result.remaining > 0
+        ? `Not enough eligible balance to pay ₹${result.remaining}. Add money to your wallet (cash earnings or purchased coins) and try again.`
+        : result.remaining > 0
+        ? `Paid ₹${result.amount}. ₹${result.remaining} is still unpaid — add money to your wallet to clear it.`
+        : result.charged > 0
+        ? `Paid ₹${result.amount}. All pending charges are cleared.`
+        : 'You have no pending charges.';
+    res.json({ success: true, message, data: result });
+  } catch (error) {
+    logger.error(`payVendorOrderDues: ${error.message}`);
+    res.status(500).json({ success: false, message: 'Server Error' });
   }
 };

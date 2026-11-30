@@ -13,6 +13,12 @@ const rewardConfigSchema = new mongoose.Schema({
     type: Number,
     default: 50,
   },
+  // Extra validity days given on a vendor's first-ever subscription (0 = no bonus)
+  newVendorBonusDays: { type: Number, default: 10, min: 0, max: 365 },
+  // Unpaid extra-order charges (₹) at which NEW online orders are paused for a vendor (0 = never pause)
+  maxUnpaidOrderDues: { type: Number, default: 300, min: 0 },
+  // Set once the default subscription tiers have been created; admins own the list after that
+  subscriptionPlansSeeded: { type: Boolean, default: false },
   referralReward: {
     type: Number,
     default: 150,

@@ -14,7 +14,6 @@ const subscriptionPaymentSchema = new mongoose.Schema(
     },
     planType: {
       type: String,
-      enum: ['1 Month', '3 Months', 'Yearly', 'Monthly', '3 Month'],
       required: true,
     },
     bonusDaysApplied: {

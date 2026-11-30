@@ -10,6 +10,7 @@ import { startRiderPresenceSweep } from './utils/riderPresence.util.js';
 import { startBroadcastScheduler } from './utils/adminBroadcast.util.js';
 import { refreshZeroCoinGate } from './utils/vendorCoinSync.util.js';
 import { startFraudScanScheduler } from './utils/fraudDetection.util.js';
+import { startDuesScheduler } from './utils/orderDues.util.js';
 import './models/RewardConfig.js';
 
 const PORT = process.env.PORT || 5000;
@@ -28,6 +29,9 @@ connectDB().then(() => {
 
   // Periodic fraud scan (flags only — admins review every alert before any action)
   startFraudScanScheduler();
+
+  // Daily check that collects unpaid extra-order charges (also retried on every wallet credit)
+  startDuesScheduler();
 
   // Load admin's "hide stores at 0 coins" switch before serving store searches
   refreshZeroCoinGate();

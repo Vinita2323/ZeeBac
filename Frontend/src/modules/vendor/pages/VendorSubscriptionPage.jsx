@@ -5,6 +5,7 @@ import { VendorAPI } from '../../../services/api';
 import useAuthStore from '../../../store/useAuthStore';
 import useLanguageStore from '../../../store/useLanguageStore';
 import OrderUsageCard from '../components/OrderUsageCard';
+import OrderDuesBanner from '../components/OrderDuesBanner';
 
 const loadRazorpayScript = () => {
   return new Promise((resolve) => {
@@ -27,6 +28,7 @@ export default function VendorSubscriptionPage() {
   const currentUser = useAuthStore((state) => state.currentUser) || {};
   const [loading, setLoading] = useState(true);
   const [plans, setPlans] = useState([]);
+  const [bonusDays, setBonusDays] = useState(0);
   const [subStatus, setSubStatus] = useState(null);
   const [successMessage, setSuccessMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
@@ -48,6 +50,7 @@ export default function VendorSubscriptionPage() {
 
       if (plansRes.success) {
         setPlans(plansRes.data);
+        setBonusDays(Number(plansRes.newVendorBonusDays) || 0);
       }
       if (statusRes.success) {
         setSubStatus(statusRes.data);
@@ -231,7 +234,8 @@ export default function VendorSubscriptionPage() {
   const isStoreVisible = Boolean(subStatus?.isStoreVisible);
   const walletBalance = subStatus?.walletBalance ?? 0;
 
-  const isBonusEligible = Boolean(subStatus?.isNewUserBonusEligible);
+  // Bonus length is set by the admin; 0 means the offer is switched off.
+  const isBonusEligible = Boolean(subStatus?.isNewUserBonusEligible) && bonusDays > 0;
 
   // Order-based tiers (sorted by the server). Legacy duration plans only show if no tier exists.
   const tierPlans = plans.filter((p) => p.tierCode);
@@ -290,14 +294,14 @@ export default function VendorSubscriptionPage() {
             <div>
               <div className="flex items-center gap-2 flex-wrap">
                 <h3 className="font-display text-[17px] font-black text-gray-900">
-                  {t('Welcome Offer: +10 Days Extra Validity Free!')}
+                  {t('Welcome Offer')}: +{bonusDays} {t('Days Extra Validity Free!')}
                 </h3>
                 <span className="px-2.5 py-0.5 rounded-full text-[10.5px] font-black uppercase tracking-wider bg-emerald-100 text-emerald-800 border border-emerald-300">
                   {t('New Merchant Special')}
                 </span>
               </div>
               <p className="text-[13px] text-gray-600 mt-1 leading-relaxed">
-                {t('Purchase your first subscription today and automatically receive +10 bonus days added to your plan validity upon checkout!')}
+                {t('Purchase your first subscription today and automatically receive')} +{bonusDays} {t('bonus days added to your plan validity upon checkout!')}
               </p>
             </div>
           </div>
@@ -397,6 +401,9 @@ export default function VendorSubscriptionPage() {
         )}
       </div>
 
+      {/* Unpaid extra-order charges (hidden when nothing is owed) */}
+      <OrderDuesBanner />
+
       {/* Current cycle order usage */}
       {isSubActive && <OrderUsageCard />}
 
@@ -432,12 +439,14 @@ export default function VendorSubscriptionPage() {
                   <div className="p-3 rounded-2xl bg-purple-50 border border-purple-100 space-y-1">
                     <div className="flex justify-between text-[12.5px]">
                       <span className="text-gray-600">{t('Free orders / month')}</span>
-                      <strong className="text-gray-900">{plan.freeOrdersPerMonth}</strong>
+                      <strong className="text-gray-900">{plan.freeOrdersPerMonth ?? t('Unlimited')}</strong>
                     </div>
-                    <div className="flex justify-between text-[12.5px]">
-                      <span className="text-gray-600">{t('After limit, per order')}</span>
-                      <strong className="text-purple-700">₹{plan.extraChargePerOrder}</strong>
-                    </div>
+                    {plan.freeOrdersPerMonth != null && (
+                      <div className="flex justify-between text-[12.5px]">
+                        <span className="text-gray-600">{t('After limit, per order')}</span>
+                        <strong className="text-purple-700">₹{plan.extraChargePerOrder}</strong>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -445,7 +454,7 @@ export default function VendorSubscriptionPage() {
                   <div className="p-2.5 bg-emerald-50 rounded-xl border border-emerald-200 flex items-center gap-2">
                     <span className="material-symbols-outlined text-emerald-600 text-[18px]">card_giftcard</span>
                     <span className="text-[11.5px] font-bold text-emerald-800">
-                      +10 {t('Days Bonus')} = {(plan.durationDays || 30) + 10} {t('Days Total')}
+                      +{bonusDays} {t('Days Bonus')} = {(plan.durationDays || 30) + bonusDays} {t('Days Total')}
                     </span>
                   </div>
                 )}
@@ -454,7 +463,7 @@ export default function VendorSubscriptionPage() {
 
                 <div className="space-y-2.5">
                   <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">{t('Plan Highlights')}</p>
-                  {(plan.features || []).map((feat, i) => (
+                  {(plan.displayFeatures || plan.features || []).map((feat, i) => (
                     <div key={i} className="flex items-start gap-2.5 text-[13px] text-gray-700">
                       <span className="material-symbols-outlined text-emerald-600 text-[18px]">check_circle</span>
                       <span>{t(feat)}</span>
@@ -523,7 +532,7 @@ export default function VendorSubscriptionPage() {
                     <span>{t('Validity:')} <strong>{paymentModalPlan.durationDays || 30} {t('Days')}</strong></span>
                     {isBonusEligible && (
                       <span className="px-2 py-0.2 rounded-md bg-emerald-500/30 text-emerald-200 border border-emerald-400/40 text-[11px] font-black">
-                        +10 {t('Days')} {t('New Merchant Special')} = {(paymentModalPlan.durationDays || 30) + 10} {t('Days')}
+                        +{bonusDays} {t('Days')} {t('New Merchant Special')} = {(paymentModalPlan.durationDays || 30) + bonusDays} {t('Days')}
                       </span>
                     )}
                   </div>

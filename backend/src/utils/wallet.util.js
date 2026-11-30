@@ -337,8 +337,34 @@ export const creditWallet = async ({
     ...gateway,
   }], { session });
 
-  if (isVendorType(ownerType)) await syncVendorCoinBalance({ vendorId: ownerId, wallet, session });
+  if (isVendorType(ownerType)) {
+    await syncVendorCoinBalance({ vendorId: ownerId, wallet, session });
+    // Money that can pay vendor fees (cash earnings / purchased coins; legacy wallets: any credit)
+    // lets listeners retry unpaid charges. Earned coins can't pay fees, so they don't trigger it.
+    const moneyCredited = bucketSplit ? r2((bucketSplit.cashEarnings || 0) + (bucketSplit.purchasedPoints || 0)) : cleanAmount;
+    if (moneyCredited > 0) emitVendorMoneyCredited({ vendorId: ownerId, amount: moneyCredited, category });
+  }
   return wallet;
+};
+
+// ── Vendor money-credit listeners (used to retry unpaid extra-order charges) ──
+const vendorMoneyListeners = new Set();
+/** Registers a callback fired (asynchronously, never inside the caller's transaction) after money is credited to a vendor. */
+export const onVendorMoneyCredited = (fn) => {
+  vendorMoneyListeners.add(fn);
+  return () => vendorMoneyListeners.delete(fn);
+};
+const emitVendorMoneyCredited = (payload) => {
+  for (const fn of vendorMoneyListeners) {
+    setImmediate(() => {
+      try {
+        const r = fn(payload);
+        if (r?.catch) r.catch(() => {});
+      } catch {
+        // listeners must never affect wallet credits
+      }
+    });
+  }
 };
 
 /** Read-only view of a vendor wallet's buckets. */
