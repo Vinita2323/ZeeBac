@@ -522,3 +522,34 @@ input:-webkit-autofill:active {
 @media (prefers-reduced-motion: reduce) {
   .page-fade-in { animation: none; }
 }
+
+
+/* ── Print ──
+   margin: 0 stops the browser adding its own header/footer (date, title, URL,
+   page number); the page margin is recreated with padding that repeats on
+   every printed page via box-decoration-break: clone. */
+@media print {
+  @page {
+    size: A4;
+    margin: 0;
+  }
+  html,
+  body,
+  #root {
+    height: auto !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+  body {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .gst-print-page {
+    padding: 12mm !important;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+  }
+  .gst-print-page tr {
+    break-inside: avoid;
+  }
+}

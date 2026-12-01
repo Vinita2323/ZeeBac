@@ -155,7 +155,7 @@ export default function VendorPutawayPage() {
       if (res.success && res.data) {
         playSuccessChime();
         setActiveTask(res.data);
-        setConfirmQty(String(res.data.inwardQuantity || 1));
+        setConfirmQty(res.data.quantityDeclared === false ? '' : String(res.data.inwardQuantity || 1));
         setStationStep(2); // Advance to system-directed location card!
         toast.success(res.message || 'Product identified! Walk to designated bin.');
         setManualProductCode('');
@@ -175,7 +175,7 @@ export default function VendorPutawayPage() {
   // Pick task directly from pending list
   const handlePickTaskFromQueue = (taskItem) => {
     setActiveTask(taskItem);
-    setConfirmQty(String(taskItem.inwardQuantity || 1));
+    setConfirmQty(taskItem.quantityDeclared === false ? '' : String(taskItem.inwardQuantity || 1));
     setStationStep(2);
     setActiveTab('station');
     playSuccessChime();
@@ -265,6 +265,24 @@ export default function VendorPutawayPage() {
       }
     } catch (err) {
       toast.error(err.response?.data?.message || 'Server error confirming putaway');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  // Cancel the active task (e.g. stock never arrived, wrong product scanned)
+  const handleCancelTask = async () => {
+    if (!activeTask?._id) return;
+    setIsSubmitting(true);
+    try {
+      const res = await PutawayAPI.cancelTask(activeTask._id);
+      toast.success(res.message || 'Task cancelled');
+      setActiveTask(null);
+      setStationStep(1);
+      setConfirmQty('');
+      fetchTasks();
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Could not cancel task');
     } finally {
       setIsSubmitting(false);
     }
@@ -698,6 +716,15 @@ export default function VendorPutawayPage() {
                       >
                         Cancel & Switch Item
                       </button>
+
+                      <button
+                        type="button"
+                        onClick={handleCancelTask}
+                        disabled={isSubmitting}
+                        className="text-red-300 hover:text-red-200 text-[11px] cursor-pointer disabled:opacity-50"
+                      >
+                        Cancel Task
+                      </button>
                     </div>
                   </div>
                 </div>
@@ -756,6 +783,8 @@ export default function VendorPutawayPage() {
                     <input
                       type="number"
                       min="1"
+                      step="1"
+                      max={activeTask.quantityDeclared === false ? undefined : activeTask.inwardQuantity}
                       required
                       value={confirmQty}
                       onChange={(e) => setConfirmQty(e.target.value)}
@@ -767,7 +796,11 @@ export default function VendorPutawayPage() {
 
                 {/* Preset Chips */}
                 <div className="flex gap-2">
-                  {[12, 24, activeTask.inwardQuantity].map((preset, idx) => (
+                  {[...new Set(
+                    activeTask.quantityDeclared === false
+                      ? [6, 12, 24]
+                      : [12, 24, activeTask.inwardQuantity].filter((n) => n <= activeTask.inwardQuantity)
+                  )].map((preset, idx) => (
                     <button
                       key={idx}
                       type="button"

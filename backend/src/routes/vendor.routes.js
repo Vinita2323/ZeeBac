@@ -51,6 +51,7 @@ import {
   createMerchantPaymentOrder,
   verifyMerchantPayment,
   getVendorGSTReport,
+  exportVendorGST,
   fileVendorGST,
   getVendorGSTFilingHistory,
   toggleStoreStatus,
@@ -168,6 +169,7 @@ router.post('/merchant-payment/razorpay/verify', requireApprovedVendor, verifyMe
 
 // GST & Tax Filing Routes
 router.get('/gst-report', requireApprovedVendor, getVendorGSTReport);
+router.get('/gst-export', requireApprovedVendor, exportVendorGST);
 router.post('/gst-file', requireApprovedVendor, fileVendorGST);
 router.get('/gst-history', requireApprovedVendor, getVendorGSTFilingHistory);
 

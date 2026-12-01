@@ -86,14 +86,32 @@ const gstFilingSchema = new mongoose.Schema(
       type: String, // Application Reference Number (from GST portal)
       trim: true,
     },
+    // ZEEBAC_AUTO only exists on legacy records whose ARN ZeeBac generated itself
+    // (those were never portal filings). New records are DIRECT_PORTAL / CA_ASSISTED.
     filingMode: {
       type: String,
       enum: ['DIRECT_PORTAL', 'CA_ASSISTED', 'SELF_ASSISTED', 'ZEEBAC_AUTO'],
-      default: 'ZEEBAC_AUTO',
     },
+    // Date the return was filed on the GST portal, as entered by the vendor
     filedAt: {
       type: Date,
-      default: Date.now,
+    },
+    periodType: {
+      type: String,
+      enum: ['MONTHLY', 'QUARTERLY'],
+    },
+    // Month keys ("YYYY-MM") this record covers — used to stop a monthly and a
+    // quarterly record overlapping the same months
+    coveredMonths: {
+      type: [String],
+      index: true,
+    },
+    // ZeeBac's own calculation at the time the record was saved (server-computed)
+    calculatedSnapshot: {
+      type: mongoose.Schema.Types.Mixed,
+    },
+    recordedBy: {
+      type: String,
     },
     acknowledgementNumber: {
       type: String,

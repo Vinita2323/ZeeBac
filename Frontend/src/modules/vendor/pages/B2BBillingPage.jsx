@@ -1179,7 +1179,7 @@ export default function B2BBillingPage() {
                       className="text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-2.5 py-1 rounded-xl transition-all flex items-center gap-1 cursor-pointer"
                     >
                       <span className="material-symbols-outlined text-[16px]">add_circle</span>
-                      <span>+ Custom Item</span>
+                      <span>Custom Item</span>
                     </button>
                   </div>
                 </div>

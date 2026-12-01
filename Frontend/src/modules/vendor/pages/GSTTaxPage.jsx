@@ -10,7 +10,10 @@ export default function GSTTaxPage() {
 
   // Period Selection
   const currentDate = new Date();
-  const [selectedYear, setSelectedYear] = useState(currentDate.getFullYear());
+  // Financial-year start year (FY 2026-27 → 2026) for both monthly and quarterly
+  const [selectedYear, setSelectedYear] = useState(
+    currentDate.getMonth() + 1 >= 4 ? currentDate.getFullYear() : currentDate.getFullYear() - 1
+  );
   const [selectedMonth, setSelectedMonth] = useState(currentDate.getMonth() + 1); // 1-12
   const [periodType, setPeriodType] = useState('monthly'); // 'monthly' | 'quarterly'
   const [selectedQuarter, setSelectedQuarter] = useState('Q3');
@@ -27,7 +30,12 @@ export default function GSTTaxPage() {
   // Filing Modal State
   const [showFilingModal, setShowFilingModal] = useState(false);
   const [customArn, setCustomArn] = useState('');
+  const [filedOn, setFiledOn] = useState('');
+  const [filingType, setFilingType] = useState('COMBINED');
+  const [filingMode, setFilingMode] = useState('DIRECT_PORTAL');
   const [filingNotes, setFilingNotes] = useState('');
+  const [isExporting, setIsExporting] = useState(false);
+  const [showIssues, setShowIssues] = useState(false);
   const [isSubmittingFiling, setIsSubmittingFiling] = useState(false);
   const [filingReceipt, setFilingReceipt] = useState(null);
 
@@ -57,20 +65,17 @@ export default function GSTTaxPage() {
     { value: 'Q4', label: 'Q4 (Jan - Mar)' },
   ];
 
+  // Period query: quarters take the FY start year; a month in Jan–Mar belongs to the next calendar year
+  const periodParams = () =>
+    periodType === 'quarterly'
+      ? { quarter: selectedQuarter, year: selectedYear }
+      : { month: selectedMonth, year: selectedMonth >= 4 ? selectedYear : selectedYear + 1 };
+
   // Fetch Report
   const fetchGSTReport = async () => {
     setIsLoading(true);
     try {
-      const params = {
-        year: selectedYear,
-      };
-      if (periodType === 'quarterly') {
-        params.quarter = selectedQuarter;
-      } else {
-        params.month = selectedMonth;
-      }
-
-      const res = await VendorAPI.getGstReport(params);
+      const res = await VendorAPI.getGstReport(periodParams());
       if (res && res.success) {
         setReportData(res.data);
       } else {
@@ -144,904 +149,532 @@ export default function GSTTaxPage() {
       (inv) =>
         (inv.invoiceNumber && inv.invoiceNumber.toLowerCase().includes(q)) ||
         (inv.customerName && inv.customerName.toLowerCase().includes(q)) ||
-        (inv.type && inv.type.toLowerCase().includes(q))
+        (inv.source && inv.source.toLowerCase().includes(q))
     );
   }, [salesInvoices, filterSearch]);
 
-  // Submit Filing Handler
+  const issues = reportData?.issues || [];
+  const errorIssues = issues.filter((i) => i.severity === 'error');
+  const warningIssues = issues.filter((i) => i.severity === 'warning');
+  const exportReady = reportData?.exportReady || { gstr1: false, csv: false };
+  const vendorDetails = reportData?.vendorDetails || {};
+  const isFiled = filingStatus.status === 'FILED';
+  const fmtInr = (n) => `₹${Number(n || 0).toFixed(2)}`;
+  const taxHeads = (inv) =>
+    Number(inv.igst) > 0
+      ? `IGST: ₹${Number(inv.igst).toFixed(2)}`
+      : `CGST: ₹${Number(inv.cgst || 0).toFixed(2)} | SGST: ₹${Number(inv.sgst || 0).toFixed(2)}`;
+  const rateLabel = (inv) =>
+    inv.taxComplete === false ? 'Missing' : inv.gstRate !== null && inv.gstRate !== undefined
+      ? `${inv.gstRate}%`
+      : (inv.rates || []).map((r) => `${r.rate}%`).join(' + ') || '—';
+
+  // "Mark as Filed": records a return already filed on the GST portal. Totals are
+  // recalculated on the server — none are sent from here.
   const handleFileGST = async (e) => {
     e.preventDefault();
+    if (!customArn.trim()) return toast.error('Enter the ARN shown on the GST portal');
+    if (!filedOn) return toast.error('Enter the date you filed the return');
     setIsSubmittingFiling(true);
     try {
-      const currentPeriodKey = reportData?.period?.key || `${selectedYear}-${String(selectedMonth).padStart(2, '0')}`;
-      const payload = {
-        period: currentPeriodKey,
-        periodName: reportData?.period?.name || `Month ${selectedMonth}-${selectedYear}`,
-        arn: customArn.trim() || undefined,
-        filingMode: customArn.trim() ? 'GST_PORTAL_MANUAL' : 'ZEEBAC_AUTO',
-        totalSalesTaxable: summary.totalSalesTaxable,
-        totalOutputGst: summary.totalOutputGst,
-        totalPurchasesTaxable: summary.totalPurchasesTaxable,
-        totalInputGst: summary.totalInputGst,
-        netGstPayable: summary.netGstPayable,
-        itcCarryForward: summary.itcCarryForward,
+      const res = await VendorAPI.fileGst({
+        ...periodParams(),
+        arn: customArn.trim().toUpperCase(),
+        filedOn,
+        filingType,
+        filingMode,
         notes: filingNotes,
-      };
-
-      const res = await VendorAPI.fileGst(payload);
+      });
       if (res && res.success) {
-        toast.success('GST Return filed and recorded successfully!');
-        setFilingReceipt(res.filing);
+        toast.success('Filing record saved');
+        setFilingReceipt(res.data);
         setShowFilingModal(false);
+        setCustomArn('');
+        setFiledOn('');
+        setFilingNotes('');
         fetchGSTReport();
         fetchFilingHistory();
       } else {
-        toast.error(res?.message || 'Filing failed');
+        toast.error(res?.message || 'Could not save filing record');
       }
     } catch (err) {
-      console.error('GST filing submit error:', err);
-      toast.error(err.response?.data?.message || 'Failed to submit GST filing');
+      toast.error(err.response?.data?.message || 'Could not save filing record');
     } finally {
       setIsSubmittingFiling(false);
     }
   };
 
-  // Export JSON for GST Portal
-  const exportGstr1Json = () => {
-    const periodKey = reportData?.period?.key || `${selectedYear}-${selectedMonth}`;
-    const gstin = reportData?.vendor?.gstin || currentVendor?.gstNumber || '23AAAAA0000A1Z5';
-
-    const gstr1Payload = {
-      gstin: gstin,
-      fp: periodKey.replace('-', ''),
-      version: 'GSTR1_v2.0',
-      hash: 'hash-mock',
-      b2b: purchaseInvoices.map((inv) => ({
-        ctin: inv.sellerGstin || 'UNKNOWN',
-        inv: [
-          {
-            inum: inv.invoiceNumber,
-            idt: new Date(inv.date).toLocaleDateString('en-GB'),
-            val: inv.totalAmount,
-            pos: '23',
-            rchrg: 'N',
-            inv_typ: 'R',
-            itms: [
-              {
-                num: 1,
-                itm_det: {
-                  rt: inv.gstRate || 18,
-                  txval: inv.taxableAmount,
-                  camt: inv.cgst || inv.gstAmount / 2,
-                  samt: inv.sgst || inv.gstAmount / 2,
-                  csamt: 0,
-                },
-              },
-            ],
-          },
-        ],
-      })),
-      b2cs: salesInvoices.map((inv, idx) => ({
-        sply_ty: 'INTRA',
-        rt: inv.gstRate || 18,
-        typ: 'OE',
-        pos: '23',
-        txval: inv.taxableAmount,
-        camt: inv.cgst || inv.gstAmount / 2,
-        samt: inv.sgst || inv.gstAmount / 2,
-        csamt: 0,
-      })),
-      summary: summary,
-    };
-
-    const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(gstr1Payload, null, 2));
-    const downloadAnchor = document.createElement('a');
-    downloadAnchor.setAttribute('href', dataStr);
-    downloadAnchor.setAttribute('download', `GSTR1_${gstin}_${periodKey}.json`);
-    document.body.appendChild(downloadAnchor);
-    downloadAnchor.click();
-    downloadAnchor.remove();
-    toast.success('GSTR-1 JSON downloaded (Ready for GST Portal)');
+  const downloadFile = (content, fileName, mime) => {
+    const url = URL.createObjectURL(new Blob([content], { type: mime }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
   };
 
-  // Export CSV for CA / Tax Consultant
-  const exportCsv = () => {
-    const periodKey = reportData?.period?.key || `${selectedYear}-${selectedMonth}`;
-    let csvContent = 'data:text/csv;charset=utf-8,';
-
-    // Summary header
-    csvContent += `ZEEBAC GST FILING & TAX AUDIT REPORT\r\n`;
-    csvContent += `Store: ${reportData?.vendor?.storeName || currentVendor?.storeName || 'Vendor'}\r\n`;
-    csvContent += `GSTIN: ${reportData?.vendor?.gstin || 'Unregistered'}\r\n`;
-    csvContent += `Period: ${reportData?.period?.name || periodKey}\r\n\r\n`;
-
-    csvContent += `SUMMARY\r\n`;
-    csvContent += `Gross Sales Taxable,Output GST Liability,Wholesaler Purchases Taxable,Input Tax Credit (ITC),Net GST Payable,ITC Surplus Carry Forward\r\n`;
-    csvContent += `${summary.totalSalesTaxable},${summary.totalOutputGst},${summary.totalPurchasesTaxable},${summary.totalInputGst},${summary.netGstPayable},${summary.itcCarryForward}\r\n\r\n`;
-
-    // Inward purchases
-    csvContent += `INWARD SUPPLIES (PURCHASES FROM WHOLESALERS / ITC)\r\n`;
-    csvContent += `Invoice No,Wholesaler Name,Seller GSTIN,Date,Taxable Amount,GST Rate,Input GST (ITC),Total Bill\r\n`;
-    purchaseInvoices.forEach((p) => {
-      csvContent += `"${p.invoiceNumber}","${p.sellerName}","${p.sellerGstin}","${new Date(p.date).toLocaleDateString()}","${p.taxableAmount}","${p.gstRate}%","${p.gstAmount}","${p.totalAmount}"\r\n`;
-    });
-    csvContent += `\r\n`;
-
-    // Outward sales
-    csvContent += `OUTWARD SUPPLIES (CUSTOMER SALES & BILLS)\r\n`;
-    csvContent += `Invoice/Bill No,Type,Channel,Date,Taxable Amount,GST Rate,Output GST Collected,Total Bill\r\n`;
-    salesInvoices.forEach((s) => {
-      csvContent += `"${s.invoiceNumber}","${s.type}","${s.channel}","${new Date(s.date).toLocaleDateString()}","${s.taxableAmount}","${s.gstRate}%","${s.gstAmount}","${s.totalAmount}"\r\n`;
-    });
-
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `GST_Report_${periodKey}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    toast.success('GST CSV Export downloaded for your CA / Accountant');
+  // Exports are built on the server from database records and refused while blocking issues exist
+  const runExport = async (format) => {
+    setIsExporting(true);
+    try {
+      const res = await VendorAPI.exportGst({ ...periodParams(), format });
+      if (format === 'gstr1') {
+        downloadFile(JSON.stringify(res.data.gstr1, null, 2), res.data.fileName, 'application/json');
+        toast.success('GSTR-1 JSON downloaded. Check it in the GST offline tool before uploading.');
+      } else {
+        downloadFile(res.data.csv, res.data.fileName, 'text/csv;charset=utf-8');
+        toast.success('GST CSV downloaded');
+      }
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Export failed');
+      if (err.response?.status === 422) setActiveTab('overview');
+    } finally {
+      setIsExporting(false);
+    }
   };
+  const exportGstr1Json = () => runExport('gstr1');
+  const exportCsv = () => runExport('csv');
 
   // Print Report Handler
+  // Expand the issue list first so it appears on paper, then print after re-render
   const handlePrint = () => {
-    window.print();
+    setShowIssues(true);
+    setTimeout(() => window.print(), 50);
   };
 
+  const fyStartNow = currentDate.getMonth() + 1 >= 4 ? currentDate.getFullYear() : currentDate.getFullYear() - 1;
+  const fmtDay = (d) => (d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
+  const netPayable = summary.netGstPayable > 0;
+  const slabRates = ['0', '5', '12', '18', '28', '40'].filter(
+    (r) => r !== '40' || (slabs['40'] && (slabs['40'].outputGst || slabs['40'].inputGst))
+  );
+  const tabs = [
+    { id: 'overview', label: 'Summary' },
+    { id: 'sales', label: 'Sales', count: salesInvoices.length },
+    { id: 'purchases', label: 'Purchases (ITC)', count: purchaseInvoices.length },
+    { id: 'history', label: 'Filing records', count: filingHistory.length },
+  ];
+  const card = 'bg-white rounded-xl border border-slate-200';
+  const th = 'py-2.5 px-4 font-medium';
+  const btnSecondary =
+    'h-9 px-3 rounded-lg border border-slate-200 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer inline-flex items-center gap-1.5';
+
+  // Plain function (not a component) so the input keeps focus while typing
+  const searchBox = (placeholder) => (
+    <div className="relative max-w-sm w-full print:hidden">
+      <span className="material-symbols-outlined absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-[18px]">search</span>
+      <input
+        type="text"
+        placeholder={placeholder}
+        value={filterSearch}
+        onChange={(e) => setFilterSearch(e.target.value)}
+        className="w-full h-9 pl-8 pr-3 text-xs rounded-lg bg-white border border-slate-200 outline-none focus:border-slate-400"
+      />
+    </div>
+  );
+
+  const EmptyState = ({ title, text }) => (
+    <div className={`${card} py-12 px-6 text-center`}>
+      <p className="font-semibold text-slate-700 text-sm">{title}</p>
+      <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">{text}</p>
+    </div>
+  );
+
   return (
-    <div className="min-h-screen bg-slate-50/70 pb-20 font-sans text-slate-800">
-      {/* ─── Top Header (Mobile & Desktop) ─── */}
-      <div className="bg-gradient-to-r from-purple-800 via-indigo-900 to-purple-900 text-white px-4 pt-4 pb-6 sm:px-6 sm:pb-8 shadow-md">
-        <div className="w-full">
-          {/* Top Navbar Row */}
-          <div className="flex items-center justify-between mb-4">
+    <div className="min-h-screen bg-slate-50 pb-20 text-slate-800 gst-print-page print:min-h-0 print:bg-white print:pb-0">
+      {/* ─── Header ─── */}
+      <header className="bg-white border-b border-slate-200">
+        <div className="px-4 sm:px-6 py-3 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+          <div className="flex items-center gap-3 min-w-0">
             <button
               onClick={() => navigate('/vendor')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold backdrop-blur-md transition-all active:scale-95 cursor-pointer"
+              className="print:hidden w-9 h-9 shrink-0 rounded-lg hover:bg-slate-100 flex items-center justify-center text-slate-600 cursor-pointer"
+              title="Back to dashboard"
             >
-              <span className="material-symbols-outlined text-[18px]">arrow_back</span>
-              <span>Dashboard</span>
+              <span className="material-symbols-outlined text-[20px]">arrow_back</span>
             </button>
-
-            <div className="flex items-center gap-2">
-              <a
-                href="https://services.gst.gov.in/services/login"
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-amber-400/20 text-amber-200 border border-amber-300/30 text-xs font-bold hover:bg-amber-400/30 transition-all cursor-pointer"
-                title="Go to official GST Portal"
-              >
-                <span className="material-symbols-outlined text-[16px]">account_balance</span>
-                <span className="hidden sm:inline">GST Portal</span>
-                <span className="material-symbols-outlined text-[14px]">open_in_new</span>
-              </a>
-
-              <button
-                onClick={fetchGSTReport}
-                disabled={isLoading}
-                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-all cursor-pointer"
-                title="Refresh calculations"
-              >
-                <span className={`material-symbols-outlined text-[18px] ${isLoading ? 'animate-spin' : ''}`}>
-                  refresh
+            <div className="min-w-0">
+              <h1 className="text-lg font-semibold text-slate-900 leading-tight">GST Reports</h1>
+              <p className="text-xs text-slate-500 truncate">
+                {vendorDetails.storeName || currentVendor?.storeName || 'My Store'}
+                <span className="mx-1.5 text-slate-300">·</span>
+                GSTIN{' '}
+                <span className={`font-mono ${vendorDetails.gstinStatus === 'VALID' ? 'text-slate-700' : 'text-red-600'}`}>
+                  {vendorDetails.gstin || 'not set'}
+                  {vendorDetails.gstinStatus === 'INVALID' ? ' (invalid)' : ''}
                 </span>
-              </button>
-            </div>
-          </div>
-
-          {/* Hero Title & Identity */}
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="px-2.5 py-0.5 rounded-full bg-purple-500/30 text-purple-200 text-[11px] font-black uppercase tracking-wider border border-purple-400/30">
-                  Tax Automation
-                </span>
-                {filingStatus.status === 'FILED' ? (
-                  <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/30 text-emerald-200 text-[11px] font-black uppercase tracking-wider border border-emerald-400/30 flex items-center gap-1">
-                    <span className="material-symbols-outlined text-[14px]">verified</span>
-                    Return Filed
-                  </span>
-                ) : (
-                  <span className="px-2.5 py-0.5 rounded-full bg-amber-400/30 text-amber-200 text-[11px] font-black uppercase tracking-wider border border-amber-400/30 flex items-center gap-1">
-                    <span className="material-symbols-outlined text-[14px]">pending</span>
-                    Draft (Ready to File)
-                  </span>
+                {vendorDetails.state && (
+                  <>
+                    <span className="mx-1.5 text-slate-300">·</span>
+                    {vendorDetails.state}
+                  </>
                 )}
-              </div>
-              <h1 className="text-2xl sm:text-3xl font-display font-black tracking-tight mt-1">
-                GST & Tax Filing
-              </h1>
-              <p className="text-purple-200/80 text-xs sm:text-sm mt-0.5">
-                Automatic GST calculations from Wholesaler Purchases (ITC) & Sales Invoices
               </p>
             </div>
-
-            {/* Quick Action Buttons */}
-            <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
-              {filingStatus.status !== 'FILED' ? (
-                <button
-                  onClick={() => setShowFilingModal(true)}
-                  className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-400 to-amber-500 text-slate-900 font-display font-black text-xs sm:text-sm shadow-lg hover:shadow-xl hover:from-amber-300 hover:to-amber-400 transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer"
-                >
-                  <span className="material-symbols-outlined text-[18px]">send</span>
-                  <span>File GST Return</span>
-                </button>
-              ) : (
-                <button
-                  onClick={() => setFilingReceipt(filingStatus)}
-                  className="px-4 py-2.5 rounded-xl bg-emerald-500 text-white font-display font-black text-xs sm:text-sm shadow-md hover:bg-emerald-600 transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer"
-                >
-                  <span className="material-symbols-outlined text-[18px]">receipt_long</span>
-                  <span>Filing Receipt</span>
-                </button>
-              )}
-
-              <button
-                onClick={exportGstr1Json}
-                className="px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white font-semibold text-xs transition-all active:scale-95 flex items-center gap-1 cursor-pointer"
-                title="Download JSON for gst.gov.in"
-              >
-                <span className="material-symbols-outlined text-[16px]">download</span>
-                <span>JSON</span>
-              </button>
-
-              <button
-                onClick={exportCsv}
-                className="px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white font-semibold text-xs transition-all active:scale-95 flex items-center gap-1 cursor-pointer"
-                title="Export Excel/CSV for CA"
-              >
-                <span className="material-symbols-outlined text-[16px]">table_chart</span>
-                <span>Excel</span>
-              </button>
-
-              <button
-                onClick={handlePrint}
-                className="px-3 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white font-semibold text-xs transition-all active:scale-95 hidden sm:flex items-center gap-1 cursor-pointer"
-                title="Print Report"
-              >
-                <span className="material-symbols-outlined text-[16px]">print</span>
-              </button>
-            </div>
           </div>
 
-          {/* Business & GST Details Banner */}
-          <div className="mt-4 pt-3 border-t border-white/10 flex flex-wrap items-center justify-between text-xs text-purple-200/90 gap-2">
-            <div className="flex items-center gap-4 flex-wrap">
-              <span>
-                <strong className="text-white">Store:</strong> {reportData?.vendor?.storeName || currentVendor?.storeName || 'My Store'}
-              </span>
-              <span>
-                <strong className="text-white">GSTIN:</strong>{' '}
-                <span className="font-mono px-1.5 py-0.5 rounded bg-white/10 text-amber-300 font-bold">
-                  {reportData?.vendor?.gstin || currentVendor?.gstNumber || 'UNREGISTERED'}
-                </span>
-              </span>
-              <span>
-                <strong className="text-white">Zeebac ID:</strong>{' '}
-                <span className="font-mono text-purple-100">{reportData?.vendor?.zeebacId || currentVendor?.zeebacId || 'ZBV-1001'}</span>
-              </span>
-            </div>
-            {filingStatus.status === 'FILED' && filingStatus.arn && (
-              <div className="text-[11px] bg-emerald-400/20 px-2 py-0.5 rounded-md border border-emerald-400/30 text-emerald-200">
-                ARN: <span className="font-mono font-bold">{filingStatus.arn}</span>
-              </div>
+          <div className="flex items-center gap-2 flex-wrap print:hidden">
+            <button onClick={fetchGSTReport} disabled={isLoading} className={btnSecondary} title="Recalculate">
+              <span className={`material-symbols-outlined text-[16px] ${isLoading ? 'animate-spin' : ''}`}>refresh</span>
+            </button>
+            <button onClick={handlePrint} className={`${btnSecondary} hidden sm:inline-flex`} title="Print">
+              <span className="material-symbols-outlined text-[16px]">print</span>
+            </button>
+            <button
+              onClick={exportCsv}
+              disabled={isExporting || !exportReady.csv}
+              className={btnSecondary}
+              title={exportReady.csv ? 'Invoice-level CSV for your accountant' : 'Resolve the issues below to export'}
+            >
+              <span className="material-symbols-outlined text-[16px]">download</span>
+              CSV
+            </button>
+            <button
+              onClick={exportGstr1Json}
+              disabled={isExporting || !exportReady.gstr1}
+              className={btnSecondary}
+              title={exportReady.gstr1 ? 'GSTR-1 JSON for the GST offline tool' : 'Resolve the issues below to export'}
+            >
+              <span className="material-symbols-outlined text-[16px]">download</span>
+              GSTR-1
+            </button>
+            {isFiled ? (
+              <button
+                onClick={() => setFilingReceipt(filingStatus)}
+                className="h-9 px-3.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-black cursor-pointer"
+              >
+                View filing record
+              </button>
+            ) : (
+              <button
+                onClick={() => setShowFilingModal(true)}
+                className="h-9 px-3.5 rounded-lg bg-purple-700 text-white text-xs font-semibold hover:bg-purple-800 cursor-pointer"
+              >
+                Mark as filed
+              </button>
             )}
           </div>
         </div>
-      </div>
+      </header>
 
-      {/* ─── Main Content Container ─── */}
-      <div className="w-full px-4 sm:px-6 -mt-3">
-        {/* Period Selector Card */}
-        <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-3 sm:p-4 mb-4 flex flex-col md:flex-row items-center justify-between gap-3">
-          {/* Period type toggle */}
-          <div className="flex items-center gap-2 w-full md:w-auto">
-            <div className="bg-slate-100 p-1 rounded-xl flex items-center text-xs font-bold text-slate-600">
-              <button
-                onClick={() => setPeriodType('monthly')}
-                className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
-                  periodType === 'monthly' ? 'bg-white text-purple-800 shadow-2xs font-extrabold' : 'hover:text-slate-900'
-                }`}
-              >
-                Monthly
-              </button>
-              <button
-                onClick={() => setPeriodType('quarterly')}
-                className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
-                  periodType === 'quarterly' ? 'bg-white text-purple-800 shadow-2xs font-extrabold' : 'hover:text-slate-900'
-                }`}
-              >
-                Quarterly
-              </button>
+      <main className="px-4 sm:px-6 py-5 space-y-5">
+        {/* ─── Period & status ─── */}
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <p className="hidden print:block text-sm font-semibold text-slate-900">
+            {reportData?.periodName} · FY {reportData?.financialYear}
+          </p>
+          <div className="flex items-center gap-2 flex-wrap print:hidden">
+            <div className="inline-flex h-9 rounded-lg border border-slate-200 bg-white p-0.5 text-xs font-medium">
+              {['monthly', 'quarterly'].map((t) => (
+                <button
+                  key={t}
+                  onClick={() => setPeriodType(t)}
+                  className={`px-3 rounded-md capitalize cursor-pointer ${periodType === t ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'}`}
+                >
+                  {t}
+                </button>
+              ))}
             </div>
-
-            {/* Year selector */}
             <select
               value={selectedYear}
               onChange={(e) => setSelectedYear(parseInt(e.target.value, 10))}
-              className="bg-slate-100 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-700 outline-none focus:border-purple-500 cursor-pointer"
+              className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 outline-none focus:border-slate-400 cursor-pointer"
             >
-              <option value={2026}>FY 2026 - 2027</option>
-              <option value={2025}>FY 2025 - 2026</option>
-              <option value={2024}>FY 2024 - 2025</option>
+              {[0, 1, 2, 3].map((back) => (
+                <option key={back} value={fyStartNow - back}>
+                  FY {fyStartNow - back}-{String(fyStartNow - back + 1).slice(-2)}
+                </option>
+              ))}
             </select>
-          </div>
-
-          {/* Month or Quarter Chips */}
-          <div className="w-full md:w-auto overflow-x-auto scroll-hide">
             {periodType === 'monthly' ? (
-              <div className="flex items-center gap-1.5 min-w-max">
-                {months.map((m) => (
-                  <button
-                    key={m.value}
-                    onClick={() => setSelectedMonth(m.value)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                      selectedMonth === m.value
-                        ? 'bg-purple-700 text-white shadow-2xs'
-                        : 'bg-slate-50 text-slate-600 hover:bg-slate-100 border border-slate-200/60'
-                    }`}
-                  >
-                    {m.label.slice(0, 3)}
-                  </button>
+              <select
+                value={selectedMonth}
+                onChange={(e) => setSelectedMonth(parseInt(e.target.value, 10))}
+                className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 outline-none focus:border-slate-400 cursor-pointer"
+              >
+                {/* Financial-year order: April → March */}
+                {[...months.slice(3), ...months.slice(0, 3)].map((m) => (
+                  <option key={m.value} value={m.value}>
+                    {m.label}
+                  </option>
                 ))}
-              </div>
+              </select>
             ) : (
-              <div className="flex items-center gap-2">
+              <select
+                value={selectedQuarter}
+                onChange={(e) => setSelectedQuarter(e.target.value)}
+                className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 outline-none focus:border-slate-400 cursor-pointer"
+              >
                 {quarters.map((q) => (
-                  <button
-                    key={q.value}
-                    onClick={() => setSelectedQuarter(q.value)}
-                    className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                      selectedQuarter === q.value
-                        ? 'bg-purple-700 text-white shadow-2xs'
-                        : 'bg-slate-50 text-slate-600 hover:bg-slate-100 border border-slate-200/60'
-                    }`}
-                  >
+                  <option key={q.value} value={q.value}>
                     {q.label}
-                  </button>
+                  </option>
                 ))}
-              </div>
+              </select>
             )}
           </div>
+
+          <p className="text-xs text-slate-500 flex items-center gap-1.5">
+            <span className={`w-1.5 h-1.5 rounded-full ${isFiled ? (filingStatus.isLegacyAutoRecord ? 'bg-amber-500' : 'bg-emerald-500') : 'bg-slate-300'}`} />
+            {isFiled
+              ? filingStatus.isLegacyAutoRecord
+                ? 'Legacy record (unverified ARN)'
+                : `Marked as filed · ARN ${filingStatus.arn}`
+              : 'Not marked as filed'}
+          </p>
         </div>
 
-        {/* ─── 3 PRIMARY GST SUMMARY CARDS ─── */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-4 mb-6">
-          {/* CARD 1: Wholesaler Purchases (Input Tax Credit) */}
-          <div className="bg-white rounded-2xl p-4 sm:p-5 border border-indigo-100 shadow-sm relative overflow-hidden group hover:border-indigo-300 transition-all">
-            <div className="absolute top-0 right-0 w-24 h-24 bg-indigo-50/70 rounded-full -mr-8 -mt-8 pointer-events-none" />
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-[11px] font-black uppercase tracking-wider text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-md">
-                Inward (Purchases)
-              </span>
-              <span className="material-symbols-outlined text-indigo-600 text-[20px]">
-                shopping_cart_checkout
-              </span>
-            </div>
-
-            <p className="text-xs text-slate-500 font-medium">Input Tax Credit (ITC)</p>
-            <div className="flex items-baseline gap-2 mt-1">
-              <span className="text-2xl sm:text-3xl font-display font-black text-slate-900">
-                ₹{summary.totalInputGst.toLocaleString('en-IN', { maximumFractionDigits: 2 })}
-              </span>
-            </div>
-
-            <div className="mt-3 pt-3 border-t border-slate-100 grid grid-cols-2 gap-2 text-xs">
-              <div>
-                <p className="text-slate-400 text-[10px]">Taxable Purchases</p>
-                <p className="font-bold text-slate-700">₹{summary.totalPurchasesTaxable.toLocaleString('en-IN')}</p>
-              </div>
-              <div>
-                <p className="text-slate-400 text-[10px]">Wholesaler Invoices</p>
-                <p className="font-bold text-slate-700">{summary.purchaseInvoicesCount} Invoices</p>
-              </div>
-            </div>
-
-            <div className="mt-2.5 flex items-center justify-between text-[11px] text-indigo-700 bg-indigo-50/70 px-2.5 py-1 rounded-lg">
-              <span>CGST: ₹{summary.totalCgstInput.toLocaleString('en-IN')}</span>
-              <span>SGST: ₹{summary.totalSgstInput.toLocaleString('en-IN')}</span>
-            </div>
-          </div>
-
-          {/* CARD 2: Customer Sales (Output GST Liability) */}
-          <div className="bg-white rounded-2xl p-4 sm:p-5 border border-purple-100 shadow-sm relative overflow-hidden group hover:border-purple-300 transition-all">
-            <div className="absolute top-0 right-0 w-24 h-24 bg-purple-50/70 rounded-full -mr-8 -mt-8 pointer-events-none" />
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-[11px] font-black uppercase tracking-wider text-purple-700 bg-purple-50 px-2 py-0.5 rounded-md">
-                Outward (Sales)
-              </span>
-              <span className="material-symbols-outlined text-purple-600 text-[20px]">
-                point_of_sale
-              </span>
-            </div>
-
-            <p className="text-xs text-slate-500 font-medium">Output GST Collected</p>
-            <div className="flex items-baseline gap-2 mt-1">
-              <span className="text-2xl sm:text-3xl font-display font-black text-slate-900">
-                ₹{summary.totalOutputGst.toLocaleString('en-IN', { maximumFractionDigits: 2 })}
-              </span>
-            </div>
-
-            <div className="mt-3 pt-3 border-t border-slate-100 grid grid-cols-2 gap-2 text-xs">
-              <div>
-                <p className="text-slate-400 text-[10px]">Taxable Sales</p>
-                <p className="font-bold text-slate-700">₹{summary.totalSalesTaxable.toLocaleString('en-IN')}</p>
-              </div>
-              <div>
-                <p className="text-slate-400 text-[10px]">Customer Bills</p>
-                <p className="font-bold text-slate-700">{summary.salesInvoicesCount} Orders/Bills</p>
-              </div>
-            </div>
-
-            <div className="mt-2.5 flex items-center justify-between text-[11px] text-purple-700 bg-purple-50/70 px-2.5 py-1 rounded-lg">
-              <span>CGST: ₹{summary.totalCgstOutput.toLocaleString('en-IN')}</span>
-              <span>SGST: ₹{summary.totalSgstOutput.toLocaleString('en-IN')}</span>
-            </div>
-          </div>
-
-          {/* CARD 3: Net GST Position (Payable vs Surplus) */}
-          <div
-            className={`rounded-2xl p-4 sm:p-5 border shadow-sm relative overflow-hidden transition-all ${
-              summary.netGstPayable > 0
-                ? 'bg-gradient-to-br from-amber-500/10 via-white to-amber-500/5 border-amber-300'
-                : 'bg-gradient-to-br from-emerald-500/10 via-white to-emerald-500/5 border-emerald-300'
-            }`}
-          >
-            <div className="flex items-center justify-between mb-2">
-              <span
-                className={`text-[11px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md ${
-                  summary.netGstPayable > 0 ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'
-                }`}
-              >
-                {summary.netGstPayable > 0 ? 'Tax Payable to Govt' : 'ITC Surplus (Carry Forward)'}
-              </span>
-              <span
-                className={`material-symbols-outlined text-[20px] ${
-                  summary.netGstPayable > 0 ? 'text-amber-600' : 'text-emerald-600'
-                }`}
-              >
-                {summary.netGstPayable > 0 ? 'account_balance' : 'savings'}
-              </span>
-            </div>
-
-            <p className="text-xs text-slate-500 font-medium">
-              Net Tax = Output GST − Input Credit (ITC)
+        {/* ─── Summary figures ─── */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className={`${card} p-4`}>
+            <p className="text-xs text-slate-500">Output GST (sales)</p>
+            <p className="text-2xl font-semibold text-slate-900 mt-1">{fmtInr(summary.totalOutputGst)}</p>
+            <p className="text-[11px] text-slate-500 mt-2">
+              On taxable sales of {fmtInr(summary.totalSalesTaxable)} · {summary.salesInvoicesCount} bills
             </p>
-            <div className="flex items-baseline gap-2 mt-1">
-              <span
-                className={`text-2xl sm:text-3xl font-display font-black ${
-                  summary.netGstPayable > 0 ? 'text-amber-900' : 'text-emerald-900'
-                }`}
-              >
-                ₹
-                {summary.netGstPayable > 0
-                  ? summary.netGstPayable.toLocaleString('en-IN', { maximumFractionDigits: 2 })
-                  : summary.itcCarryForward.toLocaleString('en-IN', { maximumFractionDigits: 2 })}
+          </div>
+          <div className={`${card} p-4`}>
+            <p className="text-xs text-slate-500">Input Tax Credit (purchases)</p>
+            <p className="text-2xl font-semibold text-slate-900 mt-1">{fmtInr(summary.totalInputGst)}</p>
+            <p className="text-[11px] text-slate-500 mt-2">
+              On taxable purchases of {fmtInr(summary.totalPurchasesTaxable)} · {summary.purchaseInvoicesCount} invoices
+            </p>
+          </div>
+          <div className={`${card} p-4 ${netPayable ? 'border-l-4 border-l-amber-500' : 'border-l-4 border-l-emerald-500'}`}>
+            <p className="text-xs text-slate-500">{netPayable ? 'Net GST payable' : 'ITC carried forward'}</p>
+            <p className={`text-2xl font-semibold mt-1 ${netPayable ? 'text-amber-700' : 'text-emerald-700'}`}>
+              {fmtInr(netPayable ? summary.netGstPayable : summary.itcCarryForward)}
+            </p>
+            <p className="text-[11px] text-slate-500 mt-2">Output GST − Input Tax Credit</p>
+          </div>
+        </div>
+
+        {/* ─── Issues ─── */}
+        {issues.length > 0 && (
+          <div className={`${card} ${errorIssues.length ? 'border-red-200' : 'border-amber-200'}`}>
+            <button
+              onClick={() => setShowIssues((v) => !v)}
+              className="w-full px-4 py-3 flex items-center justify-between text-left cursor-pointer"
+            >
+              <span className="flex items-center gap-2 text-sm">
+                <span className={`material-symbols-outlined text-[18px] ${errorIssues.length ? 'text-red-600' : 'text-amber-600'}`}>
+                  {errorIssues.length ? 'error' : 'warning'}
+                </span>
+                <span className="font-medium text-slate-800">
+                  {errorIssues.length > 0 && `${errorIssues.length} ${errorIssues.length > 1 ? 'issues' : 'issue'} to resolve`}
+                  {errorIssues.length > 0 && warningIssues.length > 0 && ', '}
+                  {warningIssues.length > 0 && `${warningIssues.length} ${warningIssues.length > 1 ? 'warnings' : 'warning'}`}
+                </span>
+                {errorIssues.length > 0 && (
+                  <span className="hidden sm:inline text-xs text-slate-500">· exports are disabled until resolved</span>
+                )}
               </span>
-            </div>
-
-            <div className="mt-3 pt-3 border-t border-slate-200/60 text-xs">
-              {summary.netGstPayable > 0 ? (
-                <div className="flex items-center justify-between text-amber-900 font-medium">
-                  <span>Payable via GST Challan / Cash Ledger</span>
-                  <span className="material-symbols-outlined text-[16px] text-amber-600">error</span>
-                </div>
-              ) : (
-                <div className="flex items-center justify-between text-emerald-800 font-medium">
-                  <span>₹0 Tax to Pay • Surplus carries forward</span>
-                  <span className="material-symbols-outlined text-[16px] text-emerald-600">check_circle</span>
-                </div>
-              )}
-            </div>
-
-            <div className="mt-2.5">
-              {filingStatus.status === 'FILED' ? (
-                <div className="bg-emerald-600 text-white text-center py-1.5 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1">
-                  <span className="material-symbols-outlined text-[16px]">verified</span>
-                  <span>Filed & Recorded</span>
-                </div>
-              ) : (
-                <button
-                  onClick={() => setShowFilingModal(true)}
-                  className="w-full bg-slate-900 hover:bg-black text-white text-center py-1.5 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1 active:scale-98"
-                >
-                  <span className="material-symbols-outlined text-[16px]">task_alt</span>
-                  <span>Review & File This Period</span>
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* ─── TABS NAVIGATION ─── */}
-        <div className="bg-white rounded-2xl border border-slate-100 shadow-sm p-1.5 mb-4 flex items-center gap-1 overflow-x-auto scroll-hide">
-          <button
-            onClick={() => {
-              setActiveTab('overview');
-              setFilterSearch('');
-            }}
-            className={`flex-1 min-w-[120px] py-2.5 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
-              activeTab === 'overview'
-                ? 'bg-purple-700 text-white shadow-2xs font-extrabold'
-                : 'text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            <span className="material-symbols-outlined text-[18px]">analytics</span>
-            <span>Tax Slabs & Formula</span>
-          </button>
-
-          <button
-            onClick={() => {
-              setActiveTab('purchases');
-              setFilterSearch('');
-            }}
-            className={`flex-1 min-w-[130px] py-2.5 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
-              activeTab === 'purchases'
-                ? 'bg-purple-700 text-white shadow-2xs font-extrabold'
-                : 'text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            <span className="material-symbols-outlined text-[18px]">shopping_bag</span>
-            <span>Wholesaler ITC ({purchaseInvoices.length})</span>
-          </button>
-
-          <button
-            onClick={() => {
-              setActiveTab('sales');
-              setFilterSearch('');
-            }}
-            className={`flex-1 min-w-[130px] py-2.5 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
-              activeTab === 'sales'
-                ? 'bg-purple-700 text-white shadow-2xs font-extrabold'
-                : 'text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            <span className="material-symbols-outlined text-[18px]">receipt</span>
-            <span>Sales & Counter ({salesInvoices.length})</span>
-          </button>
-
-          <button
-            onClick={() => {
-              setActiveTab('history');
-              setFilterSearch('');
-            }}
-            className={`flex-1 min-w-[110px] py-2.5 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
-              activeTab === 'history'
-                ? 'bg-purple-700 text-white shadow-2xs font-extrabold'
-                : 'text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            <span className="material-symbols-outlined text-[18px]">history</span>
-            <span>Filing History ({filingHistory.length})</span>
-          </button>
-        </div>
-
-        {/* ─── TAB CONTENT 1: OVERVIEW & TAX SLABS ─── */}
-        {activeTab === 'overview' && (
-          <div className="space-y-4">
-            {/* Calculation Walkthrough Card */}
-            <div className="bg-white rounded-2xl p-5 border border-slate-100 shadow-sm">
-              <h3 className="font-display font-black text-sm sm:text-base text-slate-900 mb-2 flex items-center gap-2">
-                <span className="material-symbols-outlined text-purple-700 text-[20px]">calculate</span>
-                <span>Automatic GST Calculation Formula</span>
-              </h3>
-              <p className="text-xs text-slate-500 mb-4">
-                Under Indian GST law, a retailer subtracts the Input Tax Credit (ITC) paid on goods purchased from wholesalers/manufacturers from the Output GST collected on customer retail sales.
-              </p>
-
-              <div className="bg-slate-50 rounded-xl p-4 border border-slate-200/80 flex flex-col md:flex-row items-center justify-between gap-4 font-mono text-xs">
-                <div className="text-center md:text-left">
-                  <p className="text-[10px] text-slate-400 uppercase font-sans font-bold">1. Output GST Collected</p>
-                  <p className="text-base font-bold text-purple-800">
-                    + ₹{Number(summary.totalOutputGst || 0).toFixed(2)}
+              <span className="material-symbols-outlined text-[20px] text-slate-400 print:hidden">{showIssues ? 'expand_less' : 'expand_more'}</span>
+            </button>
+            {showIssues && (
+              <div className="border-t border-slate-100 px-4 py-3 space-y-3 max-h-72 overflow-y-auto print:max-h-none print:overflow-visible">
+                {errorIssues.length > 0 && (
+                  <p className="text-xs text-slate-500">
+                    Bills with missing tax information are left out of the totals — GST rates are never guessed.
                   </p>
-                  <p className="text-[10px] text-slate-500 font-sans">Customer Sales & POS Bills</p>
-                </div>
-
-                <div className="text-slate-400 font-bold text-lg hidden md:block">−</div>
-
-                <div className="text-center md:text-left">
-                  <p className="text-[10px] text-slate-400 uppercase font-sans font-bold">2. Input Tax Credit (ITC)</p>
-                  <p className="text-base font-bold text-indigo-700">
-                    − ₹{Number(summary.totalInputGst || 0).toFixed(2)}
-                  </p>
-                  <p className="text-[10px] text-slate-500 font-sans">Wholesaler B2B Invoices</p>
-                </div>
-
-                <div className="text-slate-400 font-bold text-lg hidden md:block">=</div>
-
-                <div className="text-center md:text-left bg-white px-4 py-2 rounded-xl border border-slate-200 shadow-2xs">
-                  <p className="text-[10px] text-slate-400 uppercase font-sans font-bold">
-                    {summary.netGstPayable > 0 ? '3. Net Tax Payable' : '3. ITC Carried Forward'}
-                  </p>
-                  <p
-                    className={`text-base font-bold ${
-                      summary.netGstPayable > 0 ? 'text-amber-700' : 'text-emerald-700'
-                    }`}
-                  >
-                    = ₹{summary.netGstPayable > 0 ? Number(summary.netGstPayable || 0).toFixed(2) : Number(summary.itcCarryForward || 0).toFixed(2)}
-                  </p>
-                  <p className="text-[10px] text-slate-500 font-sans">
-                    {summary.netGstPayable > 0 ? 'To pay to Govt' : 'Carried to next month'}
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {/* GST Tax Slab Breakdown Table */}
-            <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
-              <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-                <div>
-                  <h3 className="font-display font-black text-sm sm:text-base text-slate-900">
-                    Tax Slab Wise Distribution (GSTR-3B Summary)
-                  </h3>
-                  <p className="text-xs text-slate-400 mt-0.5">
-                    Breakdown across 0% (Exempt), 5%, 12%, 18%, and 28% slabs
-                  </p>
-                </div>
-              </div>
-
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50/80 text-slate-500 uppercase text-[10px] font-bold border-b border-slate-100">
-                    <tr>
-                      <th className="py-3 px-4">GST Slab</th>
-                      <th className="py-3 px-4">Purchase Taxable</th>
-                      <th className="py-3 px-4 text-indigo-700">Input Tax Credit (ITC)</th>
-                      <th className="py-3 px-4">Sales Taxable</th>
-                      <th className="py-3 px-4 text-purple-700">Output GST</th>
-                      <th className="py-3 px-4 text-right">Net Position</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 text-slate-700">
-                    {['0', '5', '12', '18', '28'].map((rate) => {
-                      const item = slabs[rate] || {
-                        purchaseTaxable: 0,
-                        inputGst: 0,
-                        salesTaxable: 0,
-                        outputGst: 0,
-                        netGst: 0,
-                      };
-                      return (
-                        <tr key={rate} className="hover:bg-slate-50/50 transition-colors">
-                          <td className="py-3 px-4 font-bold text-slate-900">
-                            <span className="px-2 py-0.5 rounded-md bg-purple-50 text-purple-800 text-[11px] font-black">
-                              {rate}% GST
-                            </span>
-                          </td>
-                          <td className="py-3 px-4 font-medium">₹{Number(item.purchaseTaxable || 0).toFixed(2)}</td>
-                          <td className="py-3 px-4 font-bold text-indigo-700">₹{Number(item.inputGst || 0).toFixed(2)}</td>
-                          <td className="py-3 px-4 font-medium">₹{Number(item.salesTaxable || 0).toFixed(2)}</td>
-                          <td className="py-3 px-4 font-bold text-purple-700">₹{Number(item.outputGst || 0).toFixed(2)}</td>
-                          <td className="py-3 px-4 text-right font-mono font-bold">
-                            {item.netGst > 0 ? (
-                              <span className="text-amber-700">+₹{Number(item.netGst || 0).toFixed(2)}</span>
-                            ) : item.netGst < 0 ? (
-                              <span className="text-emerald-700">ITC ₹{Math.abs(item.netGst).toFixed(2)}</span>
-                            ) : (
-                              <span className="text-slate-400">₹0.00</span>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                  <tfoot className="bg-slate-50 font-bold border-t-2 border-slate-200 text-slate-900">
-                    <tr>
-                      <td className="py-3 px-4 font-black">Total</td>
-                      <td className="py-3 px-4">₹{Number(summary.totalPurchasesTaxable || 0).toFixed(2)}</td>
-                      <td className="py-3 px-4 text-indigo-700">₹{Number(summary.totalInputGst || 0).toFixed(2)}</td>
-                      <td className="py-3 px-4">₹{Number(summary.totalSalesTaxable || 0).toFixed(2)}</td>
-                      <td className="py-3 px-4 text-purple-700">₹{Number(summary.totalOutputGst || 0).toFixed(2)}</td>
-                      <td className="py-3 px-4 text-right font-mono">
-                        {summary.netGstPayable > 0 ? (
-                          <span className="text-amber-800 font-black">Payable ₹{Number(summary.netGstPayable || 0).toFixed(2)}</span>
-                        ) : (
-                          <span className="text-emerald-800 font-black">Surplus ₹{Number(summary.itcCarryForward || 0).toFixed(2)}</span>
-                        )}
-                      </td>
-                    </tr>
-                  </tfoot>
-                </table>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* ─── TAB CONTENT 2: PURCHASES FROM WHOLESALERS (ITC) ─── */}
-        {activeTab === 'purchases' && (
-          <div className="space-y-4">
-            {/* Search Bar */}
-            <div className="bg-white rounded-2xl p-3 border border-slate-100 shadow-sm flex items-center justify-between gap-3">
-              <div className="relative flex-1">
-                <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-[18px]">
-                  search
-                </span>
-                <input
-                  type="text"
-                  placeholder="Search by wholesaler name, invoice number, or GSTIN..."
-                  value={filterSearch}
-                  onChange={(e) => setFilterSearch(e.target.value)}
-                  className="w-full pl-9 pr-4 py-2 text-xs rounded-xl bg-slate-50 border border-slate-200 outline-none focus:border-purple-500 font-medium"
-                />
-              </div>
-              <button
-                onClick={exportCsv}
-                className="px-3 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-xl text-xs font-bold transition-all flex items-center gap-1 cursor-pointer shrink-0"
-              >
-                <span className="material-symbols-outlined text-[16px]">file_download</span>
-                <span>Export Invoices</span>
-              </button>
-            </div>
-
-            {filteredPurchases.length === 0 ? (
-              <div className="bg-white rounded-2xl p-8 border border-slate-100 text-center text-slate-400">
-                <span className="material-symbols-outlined text-[44px] text-slate-300 mb-2">
-                  receipt_long
-                </span>
-                <p className="font-bold text-slate-600 text-sm">No Wholesaler Invoices Found</p>
-                <p className="text-xs text-slate-400 mt-1">
-                  Purchases made from wholesalers via B2B Invoices will automatically appear here with claimable Input Tax Credit (ITC).
-                </p>
-              </div>
-            ) : (
-              <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 text-slate-500 uppercase text-[10px] font-bold border-b border-slate-100">
-                      <tr>
-                        <th className="py-3 px-4">Invoice #</th>
-                        <th className="py-3 px-4">Wholesaler / Supplier</th>
-                        <th className="py-3 px-4">Date</th>
-                        <th className="py-3 px-4">Taxable Value</th>
-                        <th className="py-3 px-4">GST Rate</th>
-                        <th className="py-3 px-4 text-indigo-700">Input GST (ITC)</th>
-                        <th className="py-3 px-4">Total Amount</th>
-                        <th className="py-3 px-4 text-center">Status</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {filteredPurchases.map((inv) => (
-                        <tr key={inv.id || inv.invoiceNumber} className="hover:bg-slate-50/60 transition-colors">
-                          <td className="py-3 px-4 font-mono font-bold text-purple-900">
-                            {inv.invoiceNumber}
-                          </td>
-                          <td className="py-3 px-4">
-                            <p className="font-bold text-slate-900">{inv.sellerName}</p>
-                            <p className="text-[10px] text-slate-400 font-mono">
-                              GSTIN: {inv.sellerGstin || 'Not Provided'}
-                            </p>
-                          </td>
-                          <td className="py-3 px-4 text-slate-500">
-                            {new Date(inv.date).toLocaleDateString('en-IN', {
-                              day: '2-digit',
-                              month: 'short',
-                              year: 'numeric',
-                            })}
-                          </td>
-                          <td className="py-3 px-4 font-medium">₹{Number(inv.taxableAmount || 0).toFixed(2)}</td>
-                          <td className="py-3 px-4">
-                            <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-bold text-[10px]">
-                              {inv.gstRate}%
-                            </span>
-                          </td>
-                          <td className="py-3 px-4 font-black text-indigo-700">
-                            ₹{Number(inv.gstAmount || 0).toFixed(2)}
-                            <div className="text-[9px] text-slate-400 font-normal">
-                              CGST: ₹{(inv.cgst || inv.gstAmount / 2).toFixed(1)} | SGST: ₹{(inv.sgst || inv.gstAmount / 2).toFixed(1)}
-                            </div>
-                          </td>
-                          <td className="py-3 px-4 font-bold text-slate-900">
-                            ₹{Number(inv.totalAmount || 0).toFixed(2)}
-                          </td>
-                          <td className="py-3 px-4 text-center">
-                            <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold inline-flex items-center gap-0.5">
-                              <span className="material-symbols-outlined text-[12px]">verified</span>
-                              Eligible ITC
-                            </span>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                )}
+                <ul className="space-y-1.5 text-xs">
+                  {[...errorIssues, ...warningIssues].map((i, idx) => (
+                    <li key={idx} className="flex gap-2">
+                      <span className={`mt-1.5 w-1.5 h-1.5 shrink-0 rounded-full ${i.severity === 'error' ? 'bg-red-500' : 'bg-amber-500'}`} />
+                      <span className="text-slate-700">{i.message}</span>
+                    </li>
+                  ))}
+                </ul>
               </div>
             )}
           </div>
         )}
 
-        {/* ─── TAB CONTENT 3: CUSTOMER SALES (OUTPUT SUPPLIES) ─── */}
-        {activeTab === 'sales' && (
-          <div className="space-y-4">
-            {/* Search Bar */}
-            <div className="bg-white rounded-2xl p-3 border border-slate-100 shadow-sm flex items-center justify-between gap-3">
-              <div className="relative flex-1">
-                <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-[18px]">
-                  search
-                </span>
-                <input
-                  type="text"
-                  placeholder="Search sales invoices, order ID, channel..."
-                  value={filterSearch}
-                  onChange={(e) => setFilterSearch(e.target.value)}
-                  className="w-full pl-9 pr-4 py-2 text-xs rounded-xl bg-slate-50 border border-slate-200 outline-none focus:border-purple-500 font-medium"
-                />
-              </div>
-              <button
-                onClick={exportCsv}
-                className="px-3 py-2 bg-purple-50 hover:bg-purple-100 text-purple-700 rounded-xl text-xs font-bold transition-all flex items-center gap-1 cursor-pointer shrink-0"
-              >
-                <span className="material-symbols-outlined text-[16px]">file_download</span>
-                <span>Export Sales</span>
-              </button>
-            </div>
+        {/* ─── Tabs ─── */}
+        <div className="border-b border-slate-200 flex gap-6 overflow-x-auto scroll-hide print:hidden">
+          {tabs.map((t) => (
+            <button
+              key={t.id}
+              onClick={() => {
+                setActiveTab(t.id);
+                setFilterSearch('');
+              }}
+              className={`pb-2.5 -mb-px text-sm whitespace-nowrap border-b-2 cursor-pointer ${
+                activeTab === t.id ? 'border-slate-900 text-slate-900 font-semibold' : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              {t.label}
+              {t.count !== undefined && <span className="ml-1.5 text-slate-400 font-normal">{t.count}</span>}
+            </button>
+          ))}
+        </div>
 
+        {/* ─── Summary tab: rate-wise breakdown ─── */}
+        {activeTab === 'overview' && (
+          <div className={`${card} overflow-hidden`}>
+            <div className="px-4 py-3 border-b border-slate-100">
+              <h2 className="text-sm font-semibold text-slate-900">Rate-wise breakdown</h2>
+              <p className="text-xs text-slate-500 mt-0.5">Taxable value and GST by rate for {reportData?.periodName || 'this period'}</p>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="text-slate-500 border-b border-slate-100 bg-slate-50/60">
+                  <tr>
+                    <th className={th}>Rate</th>
+                    <th className={`${th} text-right`}>Sales taxable</th>
+                    <th className={`${th} text-right`}>Output GST</th>
+                    <th className={`${th} text-right`}>Purchases taxable</th>
+                    <th className={`${th} text-right`}>Input credit</th>
+                    <th className={`${th} text-right`}>Net</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-slate-700">
+                  {slabRates.map((rate) => {
+                    const item = slabs[rate] || { purchaseTaxable: 0, inputGst: 0, salesTaxable: 0, outputGst: 0, netGst: 0 };
+                    return (
+                      <tr key={rate}>
+                        <td className="py-2.5 px-4 font-medium text-slate-900">{rate}%</td>
+                        <td className="py-2.5 px-4 text-right tabular-nums">{fmtInr(item.salesTaxable)}</td>
+                        <td className="py-2.5 px-4 text-right tabular-nums">{fmtInr(item.outputGst)}</td>
+                        <td className="py-2.5 px-4 text-right tabular-nums">{fmtInr(item.purchaseTaxable)}</td>
+                        <td className="py-2.5 px-4 text-right tabular-nums">{fmtInr(item.inputGst)}</td>
+                        <td className={`py-2.5 px-4 text-right tabular-nums ${item.netGst > 0 ? 'text-amber-700' : item.netGst < 0 ? 'text-emerald-700' : 'text-slate-400'}`}>
+                          {fmtInr(item.netGst)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+                <tfoot className="border-t border-slate-200 font-semibold text-slate-900">
+                  <tr>
+                    <td className="py-2.5 px-4">Total</td>
+                    <td className="py-2.5 px-4 text-right tabular-nums">{fmtInr(summary.totalSalesTaxable)}</td>
+                    <td className="py-2.5 px-4 text-right tabular-nums">{fmtInr(summary.totalOutputGst)}</td>
+                    <td className="py-2.5 px-4 text-right tabular-nums">{fmtInr(summary.totalPurchasesTaxable)}</td>
+                    <td className="py-2.5 px-4 text-right tabular-nums">{fmtInr(summary.totalInputGst)}</td>
+                    <td className={`py-2.5 px-4 text-right tabular-nums ${netPayable ? 'text-amber-700' : 'text-emerald-700'}`}>
+                      {fmtInr(summary.totalOutputGst - summary.totalInputGst)}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+            <div className="px-4 py-3 border-t border-slate-100 grid grid-cols-2 sm:grid-cols-3 gap-y-2 text-xs text-slate-600">
+              <span>Output IGST {fmtInr(summary.totalIgstOutput)}</span>
+              <span>Output CGST {fmtInr(summary.totalCgstOutput)}</span>
+              <span>Output SGST {fmtInr(summary.totalSgstOutput)}</span>
+              <span>Input IGST {fmtInr(summary.totalIgstInput)}</span>
+              <span>Input CGST {fmtInr(summary.totalCgstInput)}</span>
+              <span>Input SGST {fmtInr(summary.totalSgstInput)}</span>
+            </div>
+          </div>
+        )}
+
+        {/* ─── Sales tab ─── */}
+        {activeTab === 'sales' && (
+          <div className="space-y-3">
+            {searchBox('Search bill number, customer or source')}
             {filteredSales.length === 0 ? (
-              <div className="bg-white rounded-2xl p-8 border border-slate-100 text-center text-slate-400">
-                <span className="material-symbols-outlined text-[44px] text-slate-300 mb-2">
-                  point_of_sale
-                </span>
-                <p className="font-bold text-slate-600 text-sm">No Sales Invoices in Period</p>
-                <p className="text-xs text-slate-400 mt-1">
-                  POS counter bills, app customer orders, and scanned counter transactions automatically register here.
-                </p>
-              </div>
+              <EmptyState title="No sales in this period" text="Delivered app orders and counter bills appear here." />
             ) : (
-              <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
+              <div className={`${card} overflow-hidden`}>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 text-slate-500 uppercase text-[10px] font-bold border-b border-slate-100">
+                    <thead className="text-slate-500 border-b border-slate-100 bg-slate-50/60">
                       <tr>
-                        <th className="py-3 px-4">Invoice / Bill ID</th>
-                        <th className="py-3 px-4">Channel & Type</th>
-                        <th className="py-3 px-4">Date</th>
-                        <th className="py-3 px-4">Taxable Value</th>
-                        <th className="py-3 px-4">GST Rate</th>
-                        <th className="py-3 px-4 text-purple-700">Output GST</th>
-                        <th className="py-3 px-4">Total Amount</th>
+                        <th className={th}>Bill</th>
+                        <th className={th}>Date</th>
+                        <th className={th}>Customer</th>
+                        <th className={th}>Rate</th>
+                        <th className={`${th} text-right`}>Taxable</th>
+                        <th className={`${th} text-right`}>GST</th>
+                        <th className={`${th} text-right`}>Total</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {filteredSales.map((inv) => (
-                        <tr key={inv.id || inv.invoiceNumber} className="hover:bg-slate-50/60 transition-colors">
-                          <td className="py-3 px-4 font-mono font-bold text-slate-900">
-                            {inv.invoiceNumber}
+                        <tr key={inv.id || inv.invoiceNumber} className={inv.taxComplete === false ? 'bg-red-50/40' : ''}>
+                          <td className="py-2.5 px-4">
+                            <p className="font-mono text-slate-900">{inv.invoiceNumber}</p>
+                            <p className="text-[11px] text-slate-500">{inv.source}{inv.category === 'B2B' ? ' · B2B' : ''}</p>
                           </td>
-                          <td className="py-3 px-4">
-                            <span
-                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                inv.type === 'POS_BILL'
-                                  ? 'bg-blue-100 text-blue-800'
-                                  : inv.type === 'APP_ORDER'
-                                  ? 'bg-purple-100 text-purple-800'
-                                  : 'bg-amber-100 text-amber-800'
-                              }`}
-                            >
-                              {inv.type === 'POS_BILL' ? 'POS Counter' : inv.type === 'APP_ORDER' ? 'App Order' : 'Store Counter'}
-                            </span>
+                          <td className="py-2.5 px-4 text-slate-600 whitespace-nowrap">{fmtDay(inv.date)}</td>
+                          <td className="py-2.5 px-4 text-slate-700">{inv.customerName}</td>
+                          <td className="py-2.5 px-4 text-slate-700">{rateLabel(inv)}</td>
+                          <td className="py-2.5 px-4 text-right tabular-nums">{fmtInr(inv.taxableAmount)}</td>
+                          <td className="py-2.5 px-4 text-right tabular-nums">
+                            {inv.taxComplete === false ? (
+                              <span className="text-red-600">Missing</span>
+                            ) : (
+                              <>
+                                <span className="text-slate-900">{fmtInr(inv.gstAmount)}</span>
+                                <p className="text-[10px] text-slate-400">{taxHeads(inv)}</p>
+                              </>
+                            )}
                           </td>
-                          <td className="py-3 px-4 text-slate-500">
-                            {new Date(inv.date).toLocaleDateString('en-IN', {
-                              day: '2-digit',
-                              month: 'short',
-                              year: 'numeric',
-                            })}
+                          <td className="py-2.5 px-4 text-right tabular-nums text-slate-900">{fmtInr(inv.totalAmount)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ─── Purchases tab ─── */}
+        {activeTab === 'purchases' && (
+          <div className="space-y-3">
+            {searchBox('Search supplier, invoice number or GSTIN')}
+            {filteredPurchases.length === 0 ? (
+              <EmptyState title="No purchase invoices in this period" text="B2B invoices from your suppliers appear here with their claimable input tax credit." />
+            ) : (
+              <div className={`${card} overflow-hidden`}>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="text-slate-500 border-b border-slate-100 bg-slate-50/60">
+                      <tr>
+                        <th className={th}>Invoice</th>
+                        <th className={th}>Date</th>
+                        <th className={th}>Supplier</th>
+                        <th className={th}>Rate</th>
+                        <th className={`${th} text-right`}>Taxable</th>
+                        <th className={`${th} text-right`}>GST</th>
+                        <th className={`${th} text-right`}>Total</th>
+                        <th className={th}>ITC</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredPurchases.map((inv) => (
+                        <tr key={inv.id || inv.invoiceNumber}>
+                          <td className="py-2.5 px-4 font-mono text-slate-900">{inv.invoiceNumber}</td>
+                          <td className="py-2.5 px-4 text-slate-600 whitespace-nowrap">{fmtDay(inv.date)}</td>
+                          <td className="py-2.5 px-4">
+                            <p className="text-slate-900">{inv.sellerName}</p>
+                            <p className={`text-[11px] font-mono ${inv.sellerGstinStatus === 'VALID' ? 'text-slate-500' : 'text-red-600'}`}>
+                              {inv.sellerGstin || 'GSTIN not provided'}
+                              {inv.sellerGstinStatus === 'INVALID' ? ' (invalid)' : ''}
+                            </p>
                           </td>
-                          <td className="py-3 px-4 font-medium">₹{Number(inv.taxableAmount || 0).toFixed(2)}</td>
-                          <td className="py-3 px-4">
-                            <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-bold text-[10px]">
-                              {inv.gstRate}%
-                            </span>
+                          <td className="py-2.5 px-4 text-slate-700">{rateLabel(inv)}</td>
+                          <td className="py-2.5 px-4 text-right tabular-nums">{fmtInr(inv.taxableAmount)}</td>
+                          <td className="py-2.5 px-4 text-right tabular-nums">
+                            <span className="text-slate-900">{fmtInr(inv.gstAmount)}</span>
+                            <p className="text-[10px] text-slate-400">{taxHeads(inv)}</p>
                           </td>
-                          <td className="py-3 px-4 font-black text-purple-700">
-                            ₹{Number(inv.gstAmount || 0).toFixed(2)}
-                            <div className="text-[9px] text-slate-400 font-normal">
-                              CGST: ₹{(inv.cgst || inv.gstAmount / 2).toFixed(1)} | SGST: ₹{(inv.sgst || inv.gstAmount / 2).toFixed(1)}
-                            </div>
-                          </td>
-                          <td className="py-3 px-4 font-bold text-slate-900">
-                            ₹{Number(inv.totalAmount || 0).toFixed(2)}
+                          <td className="py-2.5 px-4 text-right tabular-nums text-slate-900">{fmtInr(inv.totalAmount)}</td>
+                          <td className="py-2.5 px-4 whitespace-nowrap">
+                            {inv.itcEligible ? (
+                              <span className="text-emerald-700">Eligible</span>
+                            ) : (
+                              <span className="text-red-600" title={inv.itcNote || 'Tax information missing'}>
+                                Not eligible
+                              </span>
+                            )}
                           </td>
                         </tr>
                       ))}
@@ -1053,101 +686,82 @@ export default function GSTTaxPage() {
           </div>
         )}
 
-        {/* ─── TAB CONTENT 4: FILING HISTORY ─── */}
+        {/* ─── Filing records tab ─── */}
         {activeTab === 'history' && (
-          <div className="space-y-4">
+          <div className="space-y-3">
+            <p className="text-xs text-slate-500">
+              Records of returns you filed on the{' '}
+              <a href="https://services.gst.gov.in/services/login" target="_blank" rel="noreferrer" className="text-purple-700 hover:underline">
+                GST portal
+              </a>
+              . ZeeBac does not submit returns to the government.
+            </p>
             {filingHistory.length === 0 ? (
-              <div className="bg-white rounded-2xl p-8 border border-slate-100 text-center text-slate-400">
-                <span className="material-symbols-outlined text-[44px] text-slate-300 mb-2">
-                  history_edu
-                </span>
-                <p className="font-bold text-slate-600 text-sm">No Returns Filed Yet</p>
-                <p className="text-xs text-slate-400 mt-1">
-                  Once you file your first GST return using the button above, your filing ARN and receipts will be permanently recorded here.
-                </p>
-              </div>
+              <EmptyState
+                title="No filing records yet"
+                text="After filing on the GST portal, use Mark as filed with the portal ARN to keep a record here."
+              />
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {filingHistory.map((item) => (
-                  <div
-                    key={item._id || item.arn}
-                    className="bg-white rounded-2xl p-5 border border-slate-100 shadow-sm hover:border-purple-200 transition-all"
-                  >
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-xs font-black uppercase text-purple-800 bg-purple-50 px-2 py-0.5 rounded-md">
-                        {item.periodName || item.period}
-                      </span>
-                      <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold flex items-center gap-1">
-                        <span className="material-symbols-outlined text-[13px]">check_circle</span>
-                        FILED
-                      </span>
-                    </div>
-
-                    <div className="space-y-1.5 my-3 text-xs">
-                      <div className="flex justify-between">
-                        <span className="text-slate-400">Filing ARN:</span>
-                        <span className="font-mono font-bold text-slate-800">{item.arn}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-slate-400">Filed On:</span>
-                        <span className="text-slate-700">
-                          {new Date(item.filedAt).toLocaleString('en-IN', {
-                            dateStyle: 'medium',
-                            timeStyle: 'short',
-                          })}
-                        </span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-slate-400">Gross Sales Taxable:</span>
-                        <span className="font-bold text-slate-800">₹{Number(item.totalSalesTaxable || 0).toFixed(2)}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-slate-400">Output GST Collected:</span>
-                        <span className="font-bold text-purple-700">₹{Number(item.totalOutputGst || 0).toFixed(2)}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-slate-400">Input Tax Credit (ITC):</span>
-                        <span className="font-bold text-indigo-700">₹{Number(item.totalInputGst || 0).toFixed(2)}</span>
-                      </div>
-                      <div className="flex justify-between pt-1 border-t border-slate-100">
-                        <span className="text-slate-600 font-bold">Net Position:</span>
-                        <span className="font-black text-slate-900">
-                          {item.netGstPayable > 0 ? `Paid ₹${Number(item.netGstPayable || 0).toFixed(2)}` : `Surplus ₹${Number(item.itcCarryForward || 0).toFixed(2)}`}
-                        </span>
-                      </div>
-                    </div>
-
-                    <button
-                      onClick={() => setFilingReceipt(item)}
-                      className="w-full mt-2 py-1.5 rounded-xl bg-slate-100 hover:bg-purple-50 text-slate-700 hover:text-purple-700 font-bold text-xs transition-all flex items-center justify-center gap-1 cursor-pointer"
-                    >
-                      <span className="material-symbols-outlined text-[16px]">receipt</span>
-                      <span>View Filing Receipt</span>
-                    </button>
-                  </div>
-                ))}
+              <div className={`${card} overflow-hidden`}>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="text-slate-500 border-b border-slate-100 bg-slate-50/60">
+                      <tr>
+                        <th className={th}>Period</th>
+                        <th className={th}>Portal ARN</th>
+                        <th className={th}>Filed on</th>
+                        <th className={`${th} text-right`}>Output GST</th>
+                        <th className={`${th} text-right`}>Input credit</th>
+                        <th className={`${th} text-right`}>Net</th>
+                        <th className={th} />
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filingHistory.map((item) => (
+                        <tr key={item._id || item.arn}>
+                          <td className="py-2.5 px-4 text-slate-900">{item.periodName || item.period}</td>
+                          <td className="py-2.5 px-4">
+                            <span className="font-mono text-slate-800">{item.arn || '—'}</span>
+                            {item.isLegacyAutoRecord && (
+                              <p className="text-[11px] text-amber-700" title="Generated by an earlier version of ZeeBac, not by the GST portal">
+                                Legacy record · not a portal ARN
+                              </p>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-4 text-slate-600 whitespace-nowrap">{fmtDay(item.filedAt)}</td>
+                          <td className="py-2.5 px-4 text-right tabular-nums">{fmtInr(item.totalOutputGst)}</td>
+                          <td className="py-2.5 px-4 text-right tabular-nums">{fmtInr(item.totalInputGst)}</td>
+                          <td className="py-2.5 px-4 text-right tabular-nums text-slate-900">
+                            {item.netGstPayable > 0 ? fmtInr(item.netGstPayable) : `${fmtInr(item.itcCarryForward)} CF`}
+                          </td>
+                          <td className="py-2.5 px-4 text-right">
+                            <button onClick={() => setFilingReceipt(item)} className="text-purple-700 hover:underline cursor-pointer">
+                              View
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )}
           </div>
         )}
-      </div>
+      </main>
 
-      {/* ─── MODAL: FILE GST RETURN ─── */}
+      {/* ─── MODAL: MARK AS FILED ─── */}
       {showFilingModal && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-100 animate-in fade-in zoom-in-95 duration-200 max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div className="flex items-center gap-2">
                 <div className="w-9 h-9 rounded-xl bg-purple-100 text-purple-800 flex items-center justify-center">
-                  <span className="material-symbols-outlined text-[20px]">send</span>
+                  <span className="material-symbols-outlined text-[20px]">task_alt</span>
                 </div>
                 <div>
-                  <h3 className="font-display font-black text-base text-slate-900">
-                    File GST Return
-                  </h3>
-                  <p className="text-xs text-slate-400">
-                    Period: {reportData?.period?.name || `${selectedMonth}/${selectedYear}`}
-                  </p>
+                  <h3 className="font-display font-black text-base text-slate-900">Mark as Filed</h3>
+                  <p className="text-xs text-slate-400">Period: {reportData?.periodName || '—'}</p>
                 </div>
               </div>
               <button
@@ -1158,56 +772,99 @@ export default function GSTTaxPage() {
               </button>
             </div>
 
+            <div className="mt-4 p-3 rounded-2xl bg-amber-50 border border-amber-200 text-[12px] text-amber-900 flex gap-2">
+              <span className="material-symbols-outlined text-[18px] text-amber-600">info</span>
+              <span>
+                This only <strong>saves a record</strong> of a return you have already filed on the GST portal
+                (gst.gov.in). ZeeBac does <strong>not</strong> submit returns to the government.
+              </span>
+            </div>
+
             <form onSubmit={handleFileGST} className="mt-4 space-y-4">
-              {/* Summary Review Box */}
               <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200/80 space-y-2 text-xs">
+                <p className="text-[10px] uppercase tracking-wider font-bold text-slate-400">ZeeBac calculation (saved with the record)</p>
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Gross Sales Value:</span>
-                  <span className="font-bold text-slate-800">₹{Number(summary.totalSalesTaxable || 0).toFixed(2)}</span>
+                  <span className="text-slate-500">Sales taxable value:</span>
+                  <span className="font-bold text-slate-800">{fmtInr(summary.totalSalesTaxable)}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Total Output GST (Liability):</span>
-                  <span className="font-bold text-purple-700">₹{Number(summary.totalOutputGst || 0).toFixed(2)}</span>
+                  <span className="text-slate-500">Output GST:</span>
+                  <span className="font-bold text-purple-700">{fmtInr(summary.totalOutputGst)}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Wholesaler Input Credit (ITC):</span>
-                  <span className="font-bold text-indigo-700">₹{Number(summary.totalInputGst || 0).toFixed(2)}</span>
+                  <span className="text-slate-500">Input Tax Credit:</span>
+                  <span className="font-bold text-indigo-700">{fmtInr(summary.totalInputGst)}</span>
                 </div>
                 <div className="flex justify-between pt-2 border-t border-slate-200 font-bold text-sm">
-                  <span className="text-slate-800">Net GST Liability:</span>
+                  <span className="text-slate-800">Net:</span>
                   <span className={summary.netGstPayable > 0 ? 'text-amber-800' : 'text-emerald-800'}>
-                    {summary.netGstPayable > 0
-                      ? `₹${Number(summary.netGstPayable || 0).toFixed(2)} Payable`
-                      : `₹${Number(summary.itcCarryForward || 0).toFixed(2)} ITC Surplus`}
+                    {summary.netGstPayable > 0 ? `${fmtInr(summary.netGstPayable)} payable` : `${fmtInr(summary.itcCarryForward)} ITC surplus`}
                   </span>
+                </div>
+                {errorIssues.length > 0 && (
+                  <p className="text-[11px] text-red-700 pt-1">
+                    {errorIssues.length} {errorIssues.length > 1 ? 'documents have' : 'document has'} missing tax information and {errorIssues.length > 1 ? 'are' : 'is'} not in these totals.
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">GST portal ARN *</label>
+                <input
+                  type="text"
+                  required
+                  maxLength={15}
+                  placeholder="e.g. AA091126XXXXXXX"
+                  value={customArn}
+                  onChange={(e) => setCustomArn(e.target.value.toUpperCase())}
+                  className="w-full px-3 py-2 text-xs rounded-xl bg-white border border-slate-200 outline-none focus:border-purple-500 font-mono"
+                />
+                <p className="text-[10px] text-slate-400 mt-1">The 15-character ARN shown on the GST portal after filing.</p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Filed on *</label>
+                  <input
+                    type="date"
+                    required
+                    value={filedOn}
+                    max={new Date().toISOString().slice(0, 10)}
+                    onChange={(e) => setFiledOn(e.target.value)}
+                    className="w-full px-3 py-2 text-xs rounded-xl bg-white border border-slate-200 outline-none focus:border-purple-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Return</label>
+                  <select
+                    value={filingType}
+                    onChange={(e) => setFilingType(e.target.value)}
+                    className="w-full px-3 py-2 text-xs rounded-xl bg-white border border-slate-200 outline-none focus:border-purple-500"
+                  >
+                    <option value="COMBINED">GSTR-1 + GSTR-3B</option>
+                    <option value="GSTR_1">GSTR-1</option>
+                    <option value="GSTR_3B">GSTR-3B</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Filed by</label>
+                  <select
+                    value={filingMode}
+                    onChange={(e) => setFilingMode(e.target.value)}
+                    className="w-full px-3 py-2 text-xs rounded-xl bg-white border border-slate-200 outline-none focus:border-purple-500"
+                  >
+                    <option value="DIRECT_PORTAL">Me, on the portal</option>
+                    <option value="CA_ASSISTED">My CA</option>
+                  </select>
                 </div>
               </div>
 
-              {/* ARN Input */}
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  GST ARN Number (Optional)
-                </label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Notes</label>
                 <input
                   type="text"
-                  placeholder="Leave empty to auto-generate official Zeebac filing ARN"
-                  value={customArn}
-                  onChange={(e) => setCustomArn(e.target.value)}
-                  className="w-full px-3 py-2 text-xs rounded-xl bg-white border border-slate-200 outline-none focus:border-purple-500 font-mono"
-                />
-                <p className="text-[10px] text-slate-400 mt-1">
-                  If already filed on gst.gov.in, paste your portal ARN here; otherwise Zeebac will issue a verified return acknowledgement.
-                </p>
-              </div>
-
-              {/* Notes */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Notes / Auditor Reference
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g. Verified by CA Sharma & Associates"
+                  maxLength={500}
+                  placeholder="e.g. Filed by CA Sharma & Associates"
                   value={filingNotes}
                   onChange={(e) => setFilingNotes(e.target.value)}
                   className="w-full px-3 py-2 text-xs rounded-xl bg-white border border-slate-200 outline-none focus:border-purple-500"
@@ -1225,19 +882,10 @@ export default function GSTTaxPage() {
                 <button
                   type="submit"
                   disabled={isSubmittingFiling}
-                  className="px-5 py-2 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs font-bold shadow-md transition-all active:scale-95 cursor-pointer flex items-center gap-1.5"
+                  className="px-5 py-2 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs font-bold shadow-md transition-all active:scale-95 cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
                 >
-                  {isSubmittingFiling ? (
-                    <>
-                      <span className="material-symbols-outlined text-[16px] animate-spin">progress_activity</span>
-                      <span>Submitting...</span>
-                    </>
-                  ) : (
-                    <>
-                      <span className="material-symbols-outlined text-[16px]">check_circle</span>
-                      <span>Confirm & File Return</span>
-                    </>
-                  )}
+                  <span className="material-symbols-outlined text-[16px]">{isSubmittingFiling ? 'progress_activity' : 'save'}</span>
+                  <span>{isSubmittingFiling ? 'Saving...' : 'Save Filing Record'}</span>
                 </button>
               </div>
             </form>
@@ -1253,22 +901,25 @@ export default function GSTTaxPage() {
               <div className="w-14 h-14 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto mb-3 shadow-inner">
                 <span className="material-symbols-outlined text-[32px]">verified</span>
               </div>
-              <h3 className="font-display font-black text-lg text-slate-900">
-                GST Return Filed Successfully!
-              </h3>
+              <h3 className="font-display font-black text-lg text-slate-900">Filing Record</h3>
               <p className="text-xs text-slate-400 mt-0.5">
-                Government Acknowledgement & Tax Certificate
+                Saved in ZeeBac. This is not a government acknowledgement.
               </p>
+              {filingReceipt.isLegacyAutoRecord && (
+                <p className="mt-2 text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">
+                  Legacy record: this ARN was generated by an earlier version of ZeeBac and is not a GST portal ARN.
+                </p>
+              )}
             </div>
 
             <div className="mt-4 bg-slate-50 rounded-2xl p-4 border border-slate-200/80 space-y-2 text-xs">
               <div className="flex justify-between">
-                <span className="text-slate-400">ARN Number:</span>
+                <span className="text-slate-400">Portal ARN:</span>
                 <span className="font-mono font-bold text-slate-900">{filingReceipt.arn}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-400">Acknowledgement No:</span>
-                <span className="font-mono text-slate-800">{filingReceipt.acknowledgementNumber || 'ACK-ZEEBAC-VERIFIED'}</span>
+                <span className="text-slate-400">Filed on (portal):</span>
+                <span className="text-slate-800">{filingReceipt.filedAt ? new Date(filingReceipt.filedAt).toLocaleDateString('en-IN', { dateStyle: 'medium' }) : '—'}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-400">Filing Period:</span>
@@ -1277,11 +928,11 @@ export default function GSTTaxPage() {
               <div className="flex justify-between">
                 <span className="text-slate-400">GSTIN:</span>
                 <span className="font-mono font-bold text-purple-800">
-                  {filingReceipt.gstin || reportData?.vendor?.gstin || currentVendor?.gstNumber || 'UNREGISTERED'}
+                  {filingReceipt.gstin || vendorDetails.gstin || '—'}
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-400">Net Tax Paid:</span>
+                <span className="text-slate-400">Net GST (ZeeBac calculation):</span>
                 <span className="font-bold text-slate-900">
                   ₹{filingReceipt.netGstPayable ? Number(filingReceipt.netGstPayable || 0).toFixed(2) : '0.00'}
                 </span>
@@ -1299,7 +950,7 @@ export default function GSTTaxPage() {
                 onClick={() => setFilingReceipt(null)}
                 className="px-4 py-2 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs font-bold transition-all cursor-pointer w-full"
               >
-                Close Receipt
+                Close
               </button>
             </div>
           </div>

@@ -91,6 +91,24 @@ const putawayTaskSchema = new mongoose.Schema(
     completedAt: {
       type: Date,
     },
+    // Set by verify-bin after an exact match; confirm refuses tasks without it.
+    binVerifiedAt: {
+      type: Date,
+    },
+    // false for tasks started by scanning a barcode with no inward quantity given:
+    // the worker declares the received quantity at confirm time instead.
+    quantityDeclared: {
+      type: Boolean,
+      default: true,
+    },
+    cancelledAt: {
+      type: Date,
+    },
+    cancelReason: {
+      type: String,
+      trim: true,
+      maxlength: 300,
+    },
     notes: {
       type: String,
       trim: true,

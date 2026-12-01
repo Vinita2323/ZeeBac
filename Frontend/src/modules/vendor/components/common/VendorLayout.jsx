@@ -126,7 +126,7 @@ export default function VendorLayout({ children }) {
   };
 
   return (
-    <div className="h-[100dvh] bg-[#f9f9ff] text-on-surface font-body-lg flex overflow-hidden">
+    <div className="h-[100dvh] bg-[#f9f9ff] text-on-surface font-body-lg flex overflow-hidden print:block print:h-auto print:overflow-visible print:bg-white">
       {/* ─── FULLSCREEN INCOMING STORE ORDER MODAL (Zomato Merchant Partner Style) ─── */}
       {incomingOrderAlert && (
         <div className="fixed inset-0 z-[9999] bg-black/80 backdrop-blur-md flex flex-col justify-end sm:justify-center items-center p-0 sm:p-4 overflow-y-auto animate-in fade-in">
@@ -340,7 +340,7 @@ export default function VendorLayout({ children }) {
       )}
 
       {/* Desktop Sidebar (from 1024px; phones & tablets use the bottom nav) */}
-      <div className={`hidden lg:block flex-shrink-0 transition-all duration-300 relative z-20 ${isDesktopCollapsed ? 'w-[88px]' : 'w-[260px]'}`}>
+      <div className={`hidden lg:block print:!hidden flex-shrink-0 transition-all duration-300 relative z-20 ${isDesktopCollapsed ? 'w-[88px]' : 'w-[260px]'}`}>
         <VendorSidebar 
           isCollapsed={isDesktopCollapsed} 
           onToggleCollapse={() => setIsDesktopCollapsed(!isDesktopCollapsed)} 
@@ -348,15 +348,15 @@ export default function VendorLayout({ children }) {
       </div>
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0 overflow-hidden relative z-10 lg:mesh-gradient">
+      <div className="flex-1 flex flex-col min-w-0 overflow-hidden relative z-10 lg:mesh-gradient print:block print:overflow-visible">
         {/* Top Bar — only on dashboard for mobile, always for desktop */}
-        <div className={isDashboard ? '' : 'hidden md:block'}>
+        <div className={`print:hidden ${isDashboard ? '' : 'hidden md:block'}`}>
           <VendorTopBar />
         </div>
 
         {/* Page Content */}
-        <main className="flex-1 overflow-y-auto scroll-smooth bg-[#f8f9fc]">
-          <div className="w-full max-w-full sm:max-w-none lg:max-w-7xl 2xl:max-w-[1600px] mx-auto px-3 sm:px-4 md:px-6 lg:px-8 py-3 sm:py-4 md:py-6 lg:py-8 pb-28 lg:pb-8 space-y-4 md:space-y-6">
+        <main className="flex-1 overflow-y-auto scroll-smooth bg-[#f8f9fc] print:overflow-visible print:bg-white">
+          <div className="w-full max-w-full sm:max-w-none lg:max-w-7xl 2xl:max-w-[1600px] mx-auto px-3 sm:px-4 md:px-6 lg:px-8 py-3 sm:py-4 md:py-6 lg:py-8 pb-28 lg:pb-8 space-y-4 md:space-y-6 print:p-0 print:max-w-none">
             {children}
           </div>
         </main>

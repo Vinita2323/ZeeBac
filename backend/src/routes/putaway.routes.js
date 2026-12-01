@@ -6,6 +6,7 @@ import {
   verifyPutawayBin,
   confirmPutaway,
   createPutawayTask,
+  cancelPutawayTask,
   getDarkStoreBins,
   getAdminPutawayTelemetry,
 } from '../controllers/putaway.controller.js';
@@ -18,6 +19,7 @@ router.post('/scan-item', protect, requireRole('vendor'), requireApprovedVendor,
 router.post('/verify-bin', protect, requireRole('vendor'), requireApprovedVendor, verifyPutawayBin);
 router.post('/confirm', protect, requireRole('vendor'), requireApprovedVendor, confirmPutaway);
 router.post('/tasks', protect, requireRole('vendor'), requireApprovedVendor, createPutawayTask);
+router.post('/tasks/:taskId/cancel', protect, requireRole('vendor'), requireApprovedVendor, cancelPutawayTask);
 router.get('/bins', protect, requireRole('vendor'), requireApprovedVendor, getDarkStoreBins);
 
 // ── Admin Telemetry Operations ──

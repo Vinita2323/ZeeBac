@@ -988,6 +988,11 @@ export const VendorAPI = {
     const res = await apiClient.post('/vendor/gst-file', data);
     return res.data;
   },
+  // Server-built export: format 'gstr1' | 'csv'. Returns 422 while blocking issues exist.
+  exportGst: async (params = {}) => {
+    const res = await apiClient.get('/vendor/gst-export', { params });
+    return res.data;
+  },
   getGstHistory: async () => {
     const res = await apiClient.get('/vendor/gst-history');
     return res.data;
@@ -1663,6 +1668,10 @@ export const PutawayAPI = {
   },
   createTask: async (data) => {
     const res = await apiClient.post('/vendor/putaway/tasks', data);
+    return res.data;
+  },
+  cancelTask: async (taskId, reason = '') => {
+    const res = await apiClient.post(`/vendor/putaway/tasks/${taskId}/cancel`, { reason });
     return res.data;
   },
   getDarkStoreBins: async () => {

@@ -1,6 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import mongoose from 'mongoose';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { connectTestDb, disconnectTestDb } from '../test/dbSetup.js';
 import Vendor from '../models/Vendor.js';
 import Product from '../models/Product.js';
 import PutawayTask from '../models/PutawayTask.js';
@@ -14,18 +13,9 @@ import {
   getDarkStoreBins,
 } from './putaway.controller.js';
 
-let mongod;
-
-beforeAll(async () => {
-  mongod = await MongoMemoryServer.create();
-  const uri = mongod.getUri();
-  await mongoose.connect(uri);
-});
-
-afterAll(async () => {
-  await mongoose.disconnect();
-  await mongod.stop();
-});
+// Confirm runs in a transaction, which needs a replica set
+beforeAll(connectTestDb, 60000);
+afterAll(disconnectTestDb, 60000);
 
 describe('Dark Store & Warehouse Putaway End-to-End Suite', () => {
   let vendor;
