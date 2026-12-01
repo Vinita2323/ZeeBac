@@ -36,6 +36,7 @@ import { getMinRedeemablePoints, redemptionBlockedReason } from '../utils/points
 import { refreshVendorDuesState, collectVendorDues } from '../utils/orderDues.util.js';
 import { buildPlanSnapshot, syncOpenCycleWithPlan, getVendorUsageSummary, getVendorCycleHistory, getCycleOrders } from '../utils/orderUsage.util.js';
 import { applyPurchasedPlan, activateDueSubscriptions } from '../utils/subscriptionQueue.util.js';
+import { getVendorPayoutUpi, buildCounterQrUri, canonicalUpi } from '../utils/vendorUpi.util.js';
 import { sendNotification } from '../services/notification.service.js';
 import { notifyAdmins } from '../utils/adminNotification.js';
 import { buildSnapshot, diffSnapshots, validateApplicationComplete, isManufacturerOrWholesaler } from '../utils/vendorApplication.util.js';
@@ -2064,12 +2065,30 @@ export const lookupCustomerByPhone = async (req, res) => {
 // since it's now a live, usable credential, not just a public ID).
 export const getVendorQrToken = async (req, res) => {
   try {
-    const vendor = await Vendor.findById(req.user.id).select('zeebacId storeName bankDetails phone');
+    const vendor = await Vendor.findById(req.user.id).select('zeebacId storeName bankDetails counterQr');
     if (!vendor) return res.status(404).json({ success: false, message: 'Vendor not found' });
 
+    // Customer money is only ever routed to the vendor's own OTP-verified UPI ID.
+    // No platform-account fallback and no guessed (phone-number) UPI IDs.
+    const upi = getVendorPayoutUpi(vendor);
+    if (upi.status !== 'VERIFIED') {
+      return res.status(409).json({
+        success: false,
+        code: upi.code,
+        upiStatus: upi.status,
+        message: upi.message,
+        data: { zeebacId: vendor.zeebacId, storeName: vendor.storeName },
+      });
+    }
+
     const token = signQrToken({ type: 'vendor', id: vendor._id, zeebacId: vendor.zeebacId }, VENDOR_QR_TTL_SECONDS);
-    const payeeVpa = vendor.bankDetails?.upiId || process.env.MERCHANT_UPI_ID || `${vendor.phone}@upi`;
-    const upiUri = `upi://pay?pa=${encodeURIComponent(payeeVpa)}&pn=${encodeURIComponent(vendor.storeName || 'ZeeBac Store')}&tr=${vendor.zeebacId}&tn=Zeebac%20Cashback&cu=INR`;
+    const upiUri = buildCounterQrUri({ upiId: upi.upiId, storeName: vendor.storeName, zeebacId: vendor.zeebacId });
+
+    // Remember which UPI ID the standee was issued for, so a later UPI change can prompt a reprint
+    const previousVpa = canonicalUpi(vendor.counterQr?.vpa);
+    if (previousVpa !== upi.upiId) {
+      await Vendor.updateOne({ _id: vendor._id }, { $set: { counterQr: { vpa: upi.upiId, issuedAt: new Date() } } });
+    }
 
     res.status(200).json({
       success: true,
@@ -2079,12 +2098,16 @@ export const getVendorQrToken = async (req, res) => {
         expiresIn: VENDOR_QR_TTL_SECONDS,
         zeebacId: vendor.zeebacId,
         storeName: vendor.storeName,
-        payeeVpa,
-      }
+        payeeVpa: upi.upiId,
+        upiStatus: 'VERIFIED',
+        // A standee printed for a different UPI ID would pay that old account
+        reprintRecommended: Boolean(previousVpa && previousVpa !== upi.upiId),
+        previousVpa: previousVpa && previousVpa !== upi.upiId ? previousVpa : null,
+      },
     });
   } catch (error) {
     logger.error(`getVendorQrToken error: ${error.message}`);
-    res.status(500).json({ success: false, message: 'Server Error' });
+    res.status(500).json({ success: false, message: 'Could not generate your Counter QR. Please try again.' });
   }
 };
 
@@ -3846,6 +3869,8 @@ export const getVendorBankAccount = async (req, res) => {
       success: true,
       data: {
         bankDetails: vendor.bankDetails || {},
+        // Decided on the server: VERIFIED | MISSING | INVALID | UNVERIFIED
+        upiStatus: getVendorPayoutUpi(vendor).status,
         phone: maskedPhone,
       },
     });
@@ -3901,6 +3926,49 @@ export const sendVendorBankOtp = async (req, res) => {
   }
 };
 
+// 3a. Verify UPI ID with OTP (uses the OTP from POST /bank-account/send-otp).
+// Body: { otp, upiId? } — upiId defaults to the UPI ID already on file.
+export const verifyVendorUpiId = async (req, res) => {
+  try {
+    const { otp } = req.body || {};
+    const vendor = await Vendor.findById(req.user.id);
+    if (!vendor) return res.status(404).json({ success: false, message: 'Vendor not found' });
+
+    const cleanUpi = canonicalUpi(req.body?.upiId || vendor.bankDetails?.upiId);
+    const upiErr = validateUpi(cleanUpi, { required: true });
+    if (upiErr) return res.status(400).json({ success: false, code: cleanUpi ? 'UPI_INVALID' : 'UPI_MISSING', message: upiErr });
+    if (!otp?.toString().trim()) {
+      return res.status(400).json({ success: false, message: 'Verification OTP is required' });
+    }
+
+    const phone = vendor.businessContactNumber || vendor.phone;
+    if (!phone) return res.status(400).json({ success: false, message: 'No registered mobile number found' });
+    try {
+      await verifyOtpOnly(phone, otp.toString().trim(), 'bank_update', 'vendor');
+    } catch (otpErr) {
+      return res.status(400).json({ success: false, message: otpErr.message || 'Invalid or expired OTP' });
+    }
+
+    const now = new Date();
+    if (!vendor.bankDetails) vendor.bankDetails = {};
+    vendor.bankDetails.upiId = cleanUpi;
+    vendor.bankDetails.upiVerifiedValue = cleanUpi;
+    vendor.bankDetails.upiVerifiedAt = now;
+    vendor.upiId = cleanUpi;
+    await vendor.save();
+
+    logger.info(`[verifyVendorUpiId] Vendor ${vendor._id} verified payout UPI ID`);
+    return res.status(200).json({
+      success: true,
+      message: 'UPI ID verified. Your Counter QR is ready.',
+      data: { upiId: cleanUpi, upiVerifiedAt: now },
+    });
+  } catch (error) {
+    logger.error(`Error in verifyVendorUpiId: ${error.message}`);
+    return res.status(500).json({ success: false, message: 'Failed to verify UPI ID' });
+  }
+};
+
 // 3. Verify OTP & Save Bank Account
 export const verifyAndSaveVendorBankAccount = async (req, res) => {
   try {
@@ -3951,14 +4019,18 @@ export const verifyAndSaveVendorBankAccount = async (req, res) => {
 
     // Save Bank Details
     const now = new Date();
+    const cleanUpi = canonicalUpi(upiId);
     vendor.bankDetails = {
       accountHolderName: accountHolderName.trim(),
       bankName: bankName.trim(),
       accountNumber: cleanAcc,
       ifscCode: cleanIfsc,
-      upiId: (upiId || '').toString().trim(),
+      upiId: cleanUpi,
       isVerified: true,
       verifiedAt: now,
+      // The UPI ID saved in this OTP-confirmed step is the verified payout UPI ID
+      upiVerifiedValue: cleanUpi || null,
+      upiVerifiedAt: cleanUpi ? now : undefined,
     };
     await vendor.save();
 
@@ -4775,10 +4847,13 @@ export const updateVendorUpiId = async (req, res) => {
     vendor.upiId = cleanUpi;
     await vendor.save();
 
+    const upiState = getVendorPayoutUpi(vendor);
     return res.status(200).json({
       success: true,
-      message: `UPI ID updated to ${cleanUpi}`,
-      data: { upiId: cleanUpi },
+      message: upiState.status === 'VERIFIED'
+        ? `UPI ID updated to ${cleanUpi}`
+        : `UPI ID updated to ${cleanUpi}. Verify it in Bank Details to use it on your Counter QR.`,
+      data: { upiId: cleanUpi, upiStatus: upiState.status },
     });
   } catch (error) {
     logger.error(`updateVendorUpiId error: ${error.message}`);

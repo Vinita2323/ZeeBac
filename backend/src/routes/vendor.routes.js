@@ -43,6 +43,7 @@ import {
   getVendorBankAccount,
   sendVendorBankOtp,
   verifyAndSaveVendorBankAccount,
+  verifyVendorUpiId,
   setupSecurityPin,
   toggleBiometricSecurity,
   verifySecurityPin,
@@ -177,6 +178,7 @@ router.get('/gst-history', requireApprovedVendor, getVendorGSTFilingHistory);
 router.get('/bank-account', requireApprovedVendor, getVendorBankAccount);
 router.post('/bank-account/send-otp', requireApprovedVendor, sendVendorBankOtp);
 router.post('/bank-account/verify', requireApprovedVendor, verifyAndSaveVendorBankAccount);
+router.post('/bank-account/verify-upi', requireApprovedVendor, verifyVendorUpiId);
 
 // Cashback Requests (Phase 4 Approvals)
 router.get('/requests/pending', requireApprovedVendor, getPendingRequests);

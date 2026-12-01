@@ -17,6 +17,7 @@ export default function useQrCode(fetchToken, enabled = true) {
   const [qrImageUrl, setQrImageUrl] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [data, setData] = useState(null); // full server response data (e.g. reprint hints)
   const timerRef = useRef(null);
   const fetchTokenRef = useRef(fetchToken);
   fetchTokenRef.current = fetchToken;
@@ -27,6 +28,7 @@ export default function useQrCode(fetchToken, enabled = true) {
     try {
       const res = await fetchTokenRef.current();
       const { token, upiUri, expiresIn } = res.data;
+      setData(res.data);
       // Prefer standard interoperable upiUri for external UPI apps (PhonePe, Paytm, GPay), fallback to token
       const qrPayload = upiUri || token;
       const dataUrl = await QRCode.toDataURL(qrPayload, {
@@ -39,6 +41,10 @@ export default function useQrCode(fetchToken, enabled = true) {
       const refreshInMs = Math.max(expiresIn - 30, expiresIn / 2) * 1000;
       timerRef.current = setTimeout(refresh, refreshInMs);
     } catch (err) {
+      // Never keep showing an older QR after a failed refresh — it may carry stale payment details
+      setQrImageUrl(null);
+      setData(null);
+      clearTimeout(timerRef.current);
       setError(err);
     } finally {
       setIsLoading(false);
@@ -52,5 +58,5 @@ export default function useQrCode(fetchToken, enabled = true) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, refresh]);
 
-  return { qrImageUrl, isLoading, error, refresh };
+  return { qrImageUrl, isLoading, error, data, refresh };
 }

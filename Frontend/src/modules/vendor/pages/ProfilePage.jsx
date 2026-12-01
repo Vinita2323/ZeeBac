@@ -102,6 +102,11 @@ export default function ProfilePage({ openDocs = false }) {
     }
   };
   const [showBankModal, setShowBankModal] = useState(false);
+  // UPI ID verification (status decided by the server)
+  const [upiStatus, setUpiStatus] = useState(null); // VERIFIED | MISSING | INVALID | UNVERIFIED
+  const [upiOtpSent, setUpiOtpSent] = useState(false);
+  const [upiOtp, setUpiOtp] = useState('');
+  const [upiBusy, setUpiBusy] = useState(false);
   const [showNotificationsModal, setShowNotificationsModal] = useState(false);
   const [showSecurityModal, setShowSecurityModal] = useState(false);
   const [showSupportModal, setShowSupportModal] = useState(false);
@@ -380,6 +385,60 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
       }
     } catch (err) {
       toast.error(err.response?.data?.message || 'Failed to update store hours');
+    }
+  };
+
+  useEffect(() => {
+    if (new URLSearchParams(location.search).get('tab') === 'bank') setShowBankModal(true);
+  }, [location.search]);
+
+  const loadUpiStatus = async () => {
+    try {
+      const res = await VendorAPI.getBankAccount();
+      setUpiStatus(res?.data?.upiStatus || null);
+    } catch {
+      setUpiStatus(null);
+    }
+  };
+
+  useEffect(() => {
+    if (showBankModal) {
+      setUpiOtpSent(false);
+      setUpiOtp('');
+      loadUpiStatus();
+    }
+  }, [showBankModal]);
+
+  const handleSendUpiOtp = async () => {
+    const err = validateUpi(bankForm.upiId, { required: true });
+    if (err) { toast.error(err); return; }
+    setUpiBusy(true);
+    try {
+      const res = await VendorAPI.sendBankOtp();
+      toast.success(res?.message || 'OTP sent to your registered mobile number');
+      setUpiOtpSent(true);
+    } catch (e) {
+      toast.error(e.response?.data?.message || 'Could not send OTP');
+    } finally {
+      setUpiBusy(false);
+    }
+  };
+
+  const handleVerifyUpi = async () => {
+    if (!upiOtp.trim()) { toast.error('Enter the OTP'); return; }
+    setUpiBusy(true);
+    try {
+      const res = await VendorAPI.verifyUpiId({ upiId: bankForm.upiId.trim(), otp: upiOtp.trim() });
+      toast.success(res?.message || 'UPI ID verified');
+      setUpiOtpSent(false);
+      setUpiOtp('');
+      setVendorData((prev) => ({ ...prev, bankDetails: { ...(prev?.bankDetails || {}), upiId: res?.data?.upiId } }));
+      setBankForm((f) => ({ ...f, upiId: res?.data?.upiId || f.upiId }));
+      await loadUpiStatus();
+    } catch (e) {
+      toast.error(e.response?.data?.message || 'Could not verify UPI ID');
+    } finally {
+      setUpiBusy(false);
     }
   };
 
@@ -1194,10 +1253,60 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
                 <input
                   type="text"
                   value={bankForm.upiId}
-                  onChange={(e) => setBankForm({ ...bankForm, upiId: e.target.value })}
+                  onChange={(e) => {
+                    setBankForm({ ...bankForm, upiId: e.target.value });
+                    setUpiOtpSent(false);
+                  }}
                   placeholder="e.g. yourstore@upi"
                   className="w-full h-10 px-3 bg-slate-50 border border-slate-200 rounded-xl text-[12.5px] outline-none focus:bg-white font-mono"
                 />
+                {(() => {
+                  const saved = (vendorData?.bankDetails?.upiId || '').trim().toLowerCase();
+                  const typed = (bankForm.upiId || '').trim().toLowerCase();
+                  const verified = upiStatus === 'VERIFIED' && typed && typed === saved;
+                  return (
+                    <div className="mt-1.5 space-y-2">
+                      <p className={`text-[11px] font-semibold ${verified ? 'text-emerald-700' : 'text-amber-700'}`}>
+                        {verified
+                          ? '✓ Verified — your Counter QR pays into this UPI ID'
+                          : typed
+                          ? 'Not verified — verify it to generate your Counter QR'
+                          : 'Add a UPI ID and verify it to generate your Counter QR'}
+                      </p>
+                      {!verified && typed && !upiOtpSent && (
+                        <button
+                          type="button"
+                          onClick={handleSendUpiOtp}
+                          disabled={upiBusy}
+                          className="h-8 px-3 rounded-lg bg-slate-900 text-white text-[11.5px] font-bold cursor-pointer disabled:opacity-50"
+                        >
+                          {upiBusy ? 'Sending…' : 'Verify with OTP'}
+                        </button>
+                      )}
+                      {!verified && upiOtpSent && (
+                        <div className="flex gap-2">
+                          <input
+                            type="tel"
+                            inputMode="numeric"
+                            maxLength={6}
+                            value={upiOtp}
+                            onChange={(e) => setUpiOtp(e.target.value.replace(/\D/g, ''))}
+                            placeholder="Enter OTP"
+                            className="flex-1 h-8 px-3 bg-white border border-slate-200 rounded-lg text-[12px] outline-none font-mono"
+                          />
+                          <button
+                            type="button"
+                            onClick={handleVerifyUpi}
+                            disabled={upiBusy || upiOtp.length < 4}
+                            className="h-8 px-3 rounded-lg bg-emerald-600 text-white text-[11.5px] font-bold cursor-pointer disabled:opacity-50"
+                          >
+                            {upiBusy ? 'Verifying…' : 'Verify'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
 
               <div>

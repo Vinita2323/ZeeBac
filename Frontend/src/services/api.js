@@ -979,6 +979,11 @@ export const VendorAPI = {
     const res = await apiClient.post('/vendor/bank-account/verify', bankData);
     return res.data;
   },
+  // Confirms the vendor's UPI ID with the OTP from sendBankOtp. Body: { otp, upiId }
+  verifyUpiId: async (data) => {
+    const res = await apiClient.post('/vendor/bank-account/verify-upi', data);
+    return res.data;
+  },
   // GST and Tax Filing
   getGstReport: async (params = {}) => {
     const res = await apiClient.get('/vendor/gst-report', { params });

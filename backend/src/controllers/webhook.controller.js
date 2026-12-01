@@ -12,6 +12,7 @@ import Wallet from '../models/Wallet.js';
 import logger from '../utils/logger.js';
 import Order from '../models/Order.js';
 import PaymentWebhookEvent from '../models/PaymentWebhookEvent.js';
+import UnassignedPayment from '../models/UnassignedPayment.js';
 import { applyCapturedOrderPayment, applyRefundEvent } from '../utils/orderPayment.util.js';
 import { sendNotification } from '../services/notification.service.js';
 import { getIO } from '../socket/socket.js';
@@ -123,7 +124,9 @@ export const handleRazorpayWebhook = async (req, res) => {
             result = { type: 'customer_recharge', walletBalance: creditedWallet.balance };
           } else {
             // Customer Purchase (In-App or Counter QR Scan via PhonePe / Paytm / GPay)
-            const targetZeebacId = notes.vendorZeebacId || notes.tr || (payment.description && payment.description.match(/ZBV-[A-Z0-9_-]+/i)?.[0]);
+            // Store ID from our own notes, the UPI reference, or the description. Store IDs
+            // look like "ZBV3429" or "ZBV-3429", so the dash is optional.
+            const targetZeebacId = notes.vendorZeebacId || notes.tr || (payment.description && payment.description.match(/\bZBV-?[A-Z0-9_]+\b/i)?.[0]);
 
             let vendor = null;
             if (targetZeebacId) {
@@ -132,15 +135,46 @@ export const handleRazorpayWebhook = async (req, res) => {
             if (!vendor && notes.vendorId && mongoose.Types.ObjectId.isValid(notes.vendorId)) {
               vendor = await Vendor.findOne({ status: 'Verified', _id: notes.vendorId }).session(session);
             }
-            if (!vendor && payment.vpa) {
-              vendor = await Vendor.findOne({ status: 'Verified', 'bankDetails.upiId': payment.vpa.toLowerCase() }).session(session);
-            }
+            // NOTE: payment.vpa is the PAYER's UPI ID, so it must never be used to pick the
+            // receiving store (that would credit a vendor who merely paid ZeeBac something).
 
             if (!vendor) {
-              logger.info(`[Razorpay Webhook] Payment ${paymentId} captured without matching verified vendor`);
+              // Money reached ZeeBac's account but no store could be identified (e.g. an old
+              // standee that pointed at the platform account). Record it for admin settlement.
+              logger.warn(`[Razorpay Webhook] Payment ${paymentId} captured without matching verified vendor — recorded for settlement`);
+              await UnassignedPayment.updateOne(
+                { gatewayPaymentId: paymentId },
+                {
+                  $setOnInsert: {
+                    gatewayPaymentId: paymentId,
+                    gatewayOrderId: orderId,
+                    amount: verifiedAmount,
+                    payerVpa: payment.vpa || null,
+                    payerContact: payment.contact || null,
+                    description: payment.description || null,
+                    notes,
+                    utr,
+                  },
+                },
+                { upsert: true, session }
+              );
               result = { type: 'unassigned_payment', paymentId };
               return;
             }
+
+            // The customer paid into ZeeBac's account on this store's behalf, so the store is
+            // credited the full amount as withdrawable cash. This credit carries the gateway
+            // payment id, whose unique index also blocks any second processing of the payment.
+            await creditWallet({
+              session,
+              ownerId: vendor._id,
+              ownerType: 'Vendor',
+              ownerZeebacId: vendor.zeebacId,
+              amount: verifiedAmount,
+              category: 'payment_received',
+              description: `Counter payment received via Razorpay (${paymentId})`,
+              gateway: { gatewayName: 'Razorpay', gatewayOrderId: orderId, gatewayPaymentId: paymentId },
+            });
 
             // Customer Identification:
             // 1. Direct customerId in notes (in-app flow)
@@ -194,7 +228,6 @@ export const handleRazorpayWebhook = async (req, res) => {
                   amount: cashbackAmount,
                   category: 'cashback',
                   description: `Cashback earned at ${vendor.storeName} (Webhook ${paymentId})`,
-                  gateway: { gatewayName: 'Razorpay', gatewayOrderId: orderId, gatewayPaymentId: paymentId },
                 });
 
                 // Create Approved Transaction

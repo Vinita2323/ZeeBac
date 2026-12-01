@@ -180,10 +180,21 @@ const vendorSchema = new mongoose.Schema(
       upiId: String,
       isVerified: { type: Boolean, default: false },
       verifiedAt: Date,
+      // The exact UPI ID the vendor confirmed with OTP. The UPI ID counts as
+      // verified only while bankDetails.upiId still equals this value, so any
+      // later change (profile edit, payout form) makes it unverified again.
+      upiVerifiedValue: { type: String, default: null },
+      upiVerifiedAt: Date,
     },
     upiId: {
       type: String,
       trim: true,
+    },
+    // UPI ID the latest Counter QR standee was generated for — lets us warn the
+    // vendor to reprint if their UPI ID changes after printing.
+    counterQr: {
+      vpa: String,
+      issuedAt: Date,
     },
     documents: {
       aadhaarPan: documentFieldSchema,

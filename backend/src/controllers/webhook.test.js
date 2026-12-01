@@ -121,9 +121,9 @@ describe('handleRazorpayWebhook', () => {
     const customerWallet = await Wallet.findOne({ ownerId: customer._id, ownerType: 'User' });
     expect(customerWallet.balance).toBe(50);
 
-    // Vendor wallet should be debited ₹50 (1000 - 50 = 950)
+    // Vendor is credited the ₹500 that reached ZeeBac's account, less ₹50 cashback (1000 + 500 - 50)
     const vendorWallet = await Wallet.findOne({ ownerId: vendor._id, ownerType: 'Vendor' });
-    expect(vendorWallet.balance).toBe(950);
+    expect(vendorWallet.balance).toBe(1450);
 
     // Transaction record created
     const tx = await Transaction.findOne({ 'gateway.gatewayPaymentId': paymentId });
@@ -259,9 +259,9 @@ describe('handleRazorpayWebhook', () => {
     const customerWallet = await Wallet.findOne({ ownerId: customer._id, ownerType: 'User' });
     expect(customerWallet.balance).toBe(50);
 
-    // Vendor wallet debited ₹50 (1000 - 50 = 950)
+    // Vendor credited the ₹500 payment, less ₹50 cashback (1000 + 500 - 50)
     const vendorWallet = await Wallet.findOne({ ownerId: vendor._id, ownerType: 'Vendor' });
-    expect(vendorWallet.balance).toBe(950);
+    expect(vendorWallet.balance).toBe(1450);
 
     // Approved Transaction created
     const tx = await Transaction.findOne({ 'gateway.gatewayPaymentId': paymentId });
@@ -324,9 +324,9 @@ describe('handleRazorpayWebhook', () => {
       }),
     }));
 
-    // Vendor wallet remains 1000 (NO cashback debited!)
+    // No cashback debited, but the vendor is credited the ₹500 payment (1000 + 500)
     const vendorWallet = await Wallet.findOne({ ownerId: vendor._id, ownerType: 'Vendor' });
-    expect(vendorWallet.balance).toBe(1000);
+    expect(vendorWallet.balance).toBe(1500);
 
     // Approved Transaction created for guest
     const tx = await Transaction.findOne({ 'gateway.gatewayPaymentId': paymentId });
@@ -387,9 +387,9 @@ describe('handleRazorpayWebhook', () => {
     const customerWallet = await Wallet.findOne({ ownerId: customer._id, ownerType: 'User' });
     expect(customerWallet.balance).toBe(30);
 
-    // Vendor wallet debited ₹30 (1000 - 30 = 970)
+    // Vendor credited the ₹300 payment, less ₹30 cashback (1000 + 300 - 30)
     const vendorWallet = await Wallet.findOne({ ownerId: vendor._id, ownerType: 'Vendor' });
-    expect(vendorWallet.balance).toBe(970);
+    expect(vendorWallet.balance).toBe(1270);
   });
 
   describe('claimUpiCashbackByUtr (GPay Backup Flow)', () => {
@@ -462,9 +462,9 @@ describe('handleRazorpayWebhook', () => {
       const customerWallet = await Wallet.findOne({ ownerId: customer._id, ownerType: 'User' });
       expect(customerWallet.balance).toBe(50);
 
-      // Vendor wallet debited with ₹50 (1000 - 50 = 950)
+      // Vendor credited the ₹500 payment, less ₹50 cashback (1000 + 500 - 50)
       const vendorWallet = await Wallet.findOne({ ownerId: vendor._id, ownerType: 'Vendor' });
-      expect(vendorWallet.balance).toBe(950);
+      expect(vendorWallet.balance).toBe(1450);
 
       // Transaction updated to customer with Approved status
       const updatedTx = await Transaction.findOne({ 'gateway.utr': utr12Digit });

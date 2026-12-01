@@ -26,6 +26,8 @@ const makeVendor = async () => Vendor.create({
   phone: `9${Math.floor(100000000 + Math.random() * 899999999)}`,
   status: 'Verified',
   cashbackRate: 8,
+  // The Counter QR is only issued for an OTP-verified UPI ID
+  bankDetails: { upiId: 'qrvendor@okaxis', upiVerifiedValue: 'qrvendor@okaxis', upiVerifiedAt: new Date() },
 });
 
 const makeCustomer = async () => User.create({
