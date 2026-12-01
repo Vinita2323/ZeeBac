@@ -33,6 +33,12 @@ const load = () => {
 /** Digits-and-plus form for tel: links, e.g. "+91 91119 66732" → "+919111966732" */
 export const toTelHref = (phone) => `tel:${String(phone || '').replace(/[^\d+]/g, '')}`;
 
+/** wa.me link for a phone number, with an optional prefilled message */
+export const toWhatsAppHref = (phone, text) => {
+  const digits = String(phone || '').replace(/\D/g, '');
+  return `https://wa.me/${digits}${text ? `?text=${encodeURIComponent(text)}` : ''}`;
+};
+
 export default function useSupportConfig() {
   const [config, setConfig] = useState(cached || FALLBACK);
 

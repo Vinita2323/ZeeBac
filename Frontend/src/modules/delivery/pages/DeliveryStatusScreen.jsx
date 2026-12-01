@@ -4,8 +4,10 @@ import { DeliveryAPI } from '../../../services/api';
 import useDeliveryStore from '../../../store/useDeliveryStore';
 import { toast } from 'react-hot-toast';
 import LogoutConfirmModal from '../../../components/common/LogoutConfirmModal';
+import useSupportConfig from '../../../hooks/useSupportConfig';
 
 export default function DeliveryStatusScreen() {
+  const { supportEmail } = useSupportConfig();
   const navigate = useNavigate();
   const token = useDeliveryStore((state) => state.token);
   const rider = useDeliveryStore((state) => state.rider);
@@ -635,7 +637,7 @@ export default function DeliveryStatusScreen() {
               )}
 
               <a
-                href="mailto:support@zeebac.com"
+                href={`mailto:${supportEmail}`}
                 className="w-full py-3.5 rounded-2xl bg-slate-900 text-white font-bold text-[13.5px] transition-all cursor-pointer flex items-center justify-center gap-2 block"
               >
                 <span className="material-symbols-outlined text-[18px]">support_agent</span>

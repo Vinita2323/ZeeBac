@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
-import { StoryAPI } from '../../../services/api';
+import { createPortal } from 'react-dom';
+import { StoryAPI, VendorAPI } from '../../../services/api';
 import useLanguageStore from '../../../store/useLanguageStore';
 
 const PRESET_OFFER_TAGS = [
@@ -35,6 +36,13 @@ export default function StoreStoriesModal({ isOpen, onClose, onStoryUpdated }) {
   const [isCustomTag, setIsCustomTag] = useState(false);
   const [bgGradient, setBgGradient] = useState(PRESET_BG_GRADIENTS[0].val);
 
+  // Optional product link (customers tapping the story's CTA land on this product)
+  const [catalog, setCatalog] = useState([]);
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [linkedProduct, setLinkedProduct] = useState(null);
+  const [isPickingProduct, setIsPickingProduct] = useState(false);
+  const [productQuery, setProductQuery] = useState('');
+
   const fileInputRef = useRef(null);
 
   // Story Viewers State
@@ -50,6 +58,61 @@ export default function StoreStoriesModal({ isOpen, onClose, onStoryUpdated }) {
       setSelectedStoryForViewers(null);
     }
   }, [isOpen]);
+
+  // Freeze the page behind the modal so it can't scroll and drag the modal around
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const { body, documentElement: html } = document;
+    const scrollY = window.scrollY;
+    const prev = {
+      bodyOverflow: body.style.overflow,
+      htmlOverflow: html.style.overflow,
+      position: body.style.position,
+      top: body.style.top,
+      width: body.style.width,
+    };
+    html.style.overflow = 'hidden';
+    body.style.overflow = 'hidden';
+    body.style.position = 'fixed';
+    body.style.top = `-${scrollY}px`;
+    body.style.width = '100%';
+    return () => {
+      html.style.overflow = prev.htmlOverflow;
+      body.style.overflow = prev.bodyOverflow;
+      body.style.position = prev.position;
+      body.style.top = prev.top;
+      body.style.width = prev.width;
+      window.scrollTo(0, scrollY);
+    };
+  }, [isOpen]);
+
+  // Load the vendor's active products once, the first time the picker is opened
+  useEffect(() => {
+    if (!isOpen || !isPickingProduct || catalog.length > 0) return undefined;
+    let alive = true;
+    setCatalogLoading(true);
+    VendorAPI.getProducts()
+      .then((res) => {
+        if (alive && res?.success && Array.isArray(res.data)) {
+          setCatalog(res.data.filter((p) => p.isActive !== false));
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (alive) setCatalogLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [isOpen, isPickingProduct, catalog.length]);
+
+  const filteredCatalog = useMemo(() => {
+    const q = productQuery.trim().toLowerCase();
+    if (!q) return catalog;
+    return catalog.filter((p) =>
+      [p.name, p.category, p.sku, p.barcode].some((v) => typeof v === 'string' && v.toLowerCase().includes(q))
+    );
+  }, [catalog, productQuery]);
 
   const fetchMyStories = async () => {
     try {
@@ -172,6 +235,7 @@ export default function StoreStoriesModal({ isOpen, onClose, onStoryUpdated }) {
       formData.append('caption', caption);
       formData.append('offerTag', isCustomTag ? customTag : offerTag);
       formData.append('backgroundColor', bgGradient);
+      if (linkedProduct?._id) formData.append('linkedProductId', linkedProduct._id);
 
       const res = await StoryAPI.createStory(formData);
       if (res.success) {
@@ -179,6 +243,9 @@ export default function StoreStoriesModal({ isOpen, onClose, onStoryUpdated }) {
         setSelectedFile(null);
         setPreviewUrl('');
         setCaption('');
+        setLinkedProduct(null);
+        setIsPickingProduct(false);
+        setProductQuery('');
         fetchMyStories();
         setActiveTab('my_stories');
         if (onStoryUpdated) onStoryUpdated();
@@ -221,9 +288,9 @@ export default function StoreStoriesModal({ isOpen, onClose, onStoryUpdated }) {
 
   if (!isOpen) return null;
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/75 backdrop-blur-sm animate-fadeIn text-left">
-      <div className="relative w-full max-w-xl sm:max-w-2xl bg-white rounded-[32px] shadow-2xl overflow-hidden border border-slate-100 max-h-[92vh] flex flex-col">
+  return createPortal(
+    <div className="fixed inset-0 z-[1000] flex items-center justify-center p-3 sm:p-4 bg-slate-950/75 backdrop-blur-sm animate-fadeIn text-left overscroll-none touch-none">
+      <div className="relative w-full max-w-xl sm:max-w-2xl bg-white rounded-[32px] shadow-2xl overflow-hidden border border-slate-100 max-h-[92dvh] flex flex-col touch-auto">
         
         {/* Header */}
         <div className="px-5 sm:px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-gradient-to-r from-purple-500/5 via-pink-500/5 to-transparent">
@@ -306,7 +373,7 @@ export default function StoreStoriesModal({ isOpen, onClose, onStoryUpdated }) {
         )}
 
         {/* Modal Body */}
-        <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-4">
+        <div className="flex-1 overflow-y-auto overscroll-contain p-5 sm:p-6 space-y-4">
           {selectedStoryForViewers ? (
             /* Story Viewers Detail View */
             <div className="space-y-4">
@@ -389,7 +456,7 @@ export default function StoreStoriesModal({ isOpen, onClose, onStoryUpdated }) {
                   </p>
                 </div>
               ) : (
-                <div className="divide-y divide-slate-100 rounded-2xl border border-slate-200 overflow-hidden bg-white shadow-xs max-h-[320px] overflow-y-auto">
+                <div className="divide-y divide-slate-100 rounded-2xl border border-slate-200 overflow-hidden bg-white shadow-xs max-h-[320px] overflow-y-auto overscroll-contain">
                   {uniqueViewers
                     .filter((v) =>
                       (v.name || 'Customer')
@@ -669,6 +736,109 @@ export default function StoreStoriesModal({ isOpen, onClose, onStoryUpdated }) {
                     )}
                   </div>
 
+                  {/* Linked Product Picker */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                        {t('Link a Product')}
+                      </span>
+                      <span className="text-[10px] text-slate-400">{t('Optional')}</span>
+                    </div>
+
+                    {linkedProduct ? (
+                      <div className="flex items-center gap-3 p-2.5 rounded-2xl border border-purple-200 bg-purple-50/60">
+                        <div className="w-11 h-11 rounded-xl overflow-hidden bg-white border border-slate-200 flex-shrink-0 flex items-center justify-center">
+                          {linkedProduct.image || linkedProduct.images?.[0] ? (
+                            <img src={linkedProduct.image || linkedProduct.images[0]} alt={linkedProduct.name} className="w-full h-full object-cover" />
+                          ) : (
+                            <span className="material-symbols-outlined text-slate-400 text-[20px]">inventory_2</span>
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[13px] font-bold text-slate-900 truncate">{linkedProduct.name}</p>
+                          <p className="text-[11px] font-bold text-purple-700">₹{linkedProduct.price}</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setLinkedProduct(null)}
+                          className="w-8 h-8 rounded-full hover:bg-white flex items-center justify-center text-slate-500 cursor-pointer flex-shrink-0"
+                          title={t('Remove product link')}
+                        >
+                          <span className="material-symbols-outlined text-[18px]">close</span>
+                        </button>
+                      </div>
+                    ) : !isPickingProduct ? (
+                      <button
+                        type="button"
+                        onClick={() => setIsPickingProduct(true)}
+                        className="w-full flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-dashed border-slate-300 text-xs font-bold text-slate-600 hover:border-purple-400 hover:text-purple-700 hover:bg-purple-50/50 transition-all cursor-pointer"
+                      >
+                        <span className="material-symbols-outlined text-[18px]">add_link</span>
+                        {t('Choose a product customers can open from this story')}
+                      </button>
+                    ) : (
+                      <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+                        <div className="flex items-center gap-2 px-3 py-2 border-b border-slate-100">
+                          <span className="material-symbols-outlined text-slate-400 text-[18px]">search</span>
+                          <input
+                            type="text"
+                            autoFocus
+                            value={productQuery}
+                            onChange={(e) => setProductQuery(e.target.value)}
+                            placeholder={t('Search your products...')}
+                            className="flex-1 min-w-0 text-xs bg-transparent outline-hidden"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsPickingProduct(false);
+                              setProductQuery('');
+                            }}
+                            className="text-[11px] font-bold text-slate-500 hover:text-slate-800 cursor-pointer"
+                          >
+                            {t('Cancel')}
+                          </button>
+                        </div>
+                        <div className="max-h-[200px] overflow-y-auto overscroll-contain divide-y divide-slate-100">
+                          {catalogLoading ? (
+                            <p className="p-4 text-center text-xs text-slate-400">{t('Loading products...')}</p>
+                          ) : filteredCatalog.length === 0 ? (
+                            <p className="p-4 text-center text-xs text-slate-400">
+                              {catalog.length === 0 ? t('No active products in your catalog yet') : t('No products match your search')}
+                            </p>
+                          ) : (
+                            filteredCatalog.map((p) => (
+                              <button
+                                key={p._id}
+                                type="button"
+                                onClick={() => {
+                                  setLinkedProduct(p);
+                                  setIsPickingProduct(false);
+                                  setProductQuery('');
+                                }}
+                                className="w-full flex items-center gap-3 px-3 py-2 text-left hover:bg-purple-50/60 transition-colors cursor-pointer"
+                              >
+                                <div className="w-9 h-9 rounded-lg overflow-hidden bg-slate-100 flex-shrink-0 flex items-center justify-center">
+                                  {p.image || p.images?.[0] ? (
+                                    <img src={p.image || p.images[0]} alt={p.name} className="w-full h-full object-cover" loading="lazy" />
+                                  ) : (
+                                    <span className="material-symbols-outlined text-slate-400 text-[16px]">inventory_2</span>
+                                  )}
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <p className="text-xs font-bold text-slate-800 truncate">{p.name}</p>
+                                  <p className="text-[10.5px] text-slate-500 truncate">
+                                    ₹{p.price}{p.category ? ` · ${p.category}` : ''}
+                                  </p>
+                                </div>
+                              </button>
+                            ))
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
                   {/* Caption & Offer Details */}
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between">
@@ -810,6 +980,12 @@ export default function StoreStoriesModal({ isOpen, onClose, onStoryUpdated }) {
                               <span className="text-[11px] text-slate-400 font-medium">
                                 Active • Visible to nearby shoppers
                               </span>
+                              {story.linkedProduct && (
+                                <span className="mt-1 flex items-center gap-1 text-[11px] font-bold text-purple-700 min-w-0">
+                                  <span className="material-symbols-outlined text-[13px]">link</span>
+                                  <span className="truncate">{story.linkedProduct.name}</span>
+                                </span>
+                              )}
                             </div>
                             <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200/70 px-2.5 py-1 rounded-full flex-shrink-0">
                               <span className="material-symbols-outlined text-[13px]">timer</span>
@@ -871,6 +1047,7 @@ export default function StoreStoriesModal({ isOpen, onClose, onStoryUpdated }) {
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

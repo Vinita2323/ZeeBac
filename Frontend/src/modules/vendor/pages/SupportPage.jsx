@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { VendorAPI, SupportAPI } from '../../../services/api';
 import useLanguageStore from '../../../store/useLanguageStore';
 import { safeNavigateBack } from '../../../utils/navigationUtils';
+import useSupportConfig, { toTelHref, toWhatsAppHref } from '../../../hooks/useSupportConfig';
 
 export default function SupportPage() {
   const navigate = useNavigate();
@@ -18,20 +19,11 @@ export default function SupportPage() {
   const [faqs, setFaqs] = useState([]);
   const [isLoadingFaqs, setIsLoadingFaqs] = useState(true);
   const [activeFaq, setActiveFaq] = useState(null);
-  const [supportWhatsapp, setSupportWhatsapp] = useState('+91 91119 66732');
-  const [supportPhone, setSupportPhone] = useState('+91 91119 66732');
+  const { supportWhatsapp, supportPhone } = useSupportConfig();
 
   useEffect(() => {
     fetchTickets();
     fetchFaqs();
-    SupportAPI.getConfig()
-      .then((res) => {
-        if (res.success && res.data) {
-          if (res.data.supportWhatsapp) setSupportWhatsapp(res.data.supportWhatsapp);
-          if (res.data.supportPhone) setSupportPhone(res.data.supportPhone);
-        }
-      })
-      .catch(() => {});
   }, []);
 
   const fetchFaqs = async () => {
@@ -101,7 +93,7 @@ export default function SupportPage() {
         {/* Quick Contact Channels (WhatsApp & Call) */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <a
-            href={`https://wa.me/${(supportWhatsapp || '919111966732').replace(/[^0-9]/g, '')}?text=${encodeURIComponent('Hello Zeebac Support, I am a partner store and need assistance.')}`}
+            href={toWhatsAppHref(supportWhatsapp, 'Hello Zeebac Support, I am a partner store and need assistance.')}
             target="_blank"
             rel="noopener noreferrer"
             className="p-4 bg-gradient-to-r from-emerald-600 via-emerald-500 to-[#25D366] text-white rounded-2xl flex items-center justify-between shadow-md shadow-emerald-500/20 hover:shadow-lg hover:shadow-emerald-500/30 active:scale-[0.98] transition-all cursor-pointer group"
@@ -126,7 +118,7 @@ export default function SupportPage() {
           </a>
 
           <a
-            href={`tel:${(supportPhone || '+919111966732').replace(/\s/g, '')}`}
+            href={toTelHref(supportPhone)}
             className="p-4 bg-white border border-outline-variant/20 hover:border-primary/30 text-on-surface rounded-2xl flex items-center justify-between shadow-sm hover:shadow active:scale-[0.98] transition-all cursor-pointer group"
           >
             <div className="flex items-center gap-3.5">

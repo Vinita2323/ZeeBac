@@ -171,6 +171,10 @@ export default function VendorDetailScreen() {
   const { t } = useLanguageStore();
 
   const passedVendor = location.state?.vendor;
+  // Set when arriving from a store story that links a product
+  const focusProductId = location.state?.focusProductId || null;
+  const [highlightedProductId, setHighlightedProductId] = useState(null);
+  const handledFocusRef = useRef(null);
   const queryParams = new URLSearchParams(location.search);
   const queryId = queryParams.get('id') || queryParams.get('zeebacId');
 
@@ -478,6 +482,31 @@ export default function VendorDetailScreen() {
       return matchesSearch && matchesCat;
     });
   }, [products, searchQuery, activeCategory]);
+
+  // Story deep link: once products load, scroll to the linked product,
+  // flash a highlight on its card and open its photo preview
+  useEffect(() => {
+    if (!focusProductId || isLoadingProducts || handledFocusRef.current === focusProductId) return undefined;
+    const product = products.find((p) => String(p._id || p.id) === String(focusProductId));
+    if (!product) return undefined;
+    handledFocusRef.current = focusProductId;
+    setSearchQuery('');
+    setActiveCategory('All');
+    setHighlightedProductId(String(focusProductId));
+    const scrollTimer = setTimeout(() => {
+      document
+        .getElementById(`product-card-${focusProductId}`)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 150);
+    const openTimer = setTimeout(() => handleOpenProductLightbox(product), 700);
+    const clearTimer = setTimeout(() => setHighlightedProductId(null), 3500);
+    return () => {
+      clearTimeout(scrollTimer);
+      clearTimeout(openTimer);
+      clearTimeout(clearTimer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusProductId, isLoadingProducts, products]);
 
   // Voice Search Handler via Web Speech API
   const handleVoiceSearch = () => {
@@ -924,7 +953,12 @@ export default function VendorDetailScreen() {
                 return (
                   <div
                     key={product._id || product.id}
-                    className="bg-white rounded-2xl p-3 border border-slate-100 shadow-2xs hover:shadow-md transition-all flex flex-col justify-between group"
+                    id={`product-card-${product._id || product.id}`}
+                    className={`bg-white rounded-2xl p-3 border shadow-2xs hover:shadow-md transition-all flex flex-col justify-between group ${
+                      highlightedProductId === String(product._id || product.id)
+                        ? 'border-purple-400 ring-2 ring-purple-400/60'
+                        : 'border-slate-100'
+                    }`}
                   >
                     {/* Product Image Card (Full Ratio + Tap to Open Fullscreen Lightbox) */}
                     <div

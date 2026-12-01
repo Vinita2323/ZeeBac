@@ -33,6 +33,12 @@ const storySchema = new mongoose.Schema(
       type: String,
       default: '#1e1b4b',
     },
+    // Optional product this story promotes; tapping the story's CTA opens it
+    linkedProduct: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Product',
+      default: null,
+    },
     views: [
       {
         userId: {

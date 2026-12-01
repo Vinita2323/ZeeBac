@@ -1,13 +1,47 @@
+import mongoose from 'mongoose';
 import Story from '../models/Story.js';
 import Vendor from '../models/Vendor.js';
 import User from '../models/User.js';
+import Product from '../models/Product.js';
 import logger from '../utils/logger.js';
+
+const LINKED_PRODUCT_FIELDS = 'name price discountPrice mrp image images isActive vendorId';
+
+// Customer-facing shape of a story's linked product, or null when it is gone or hidden,
+// so the viewer falls back to "View Store & Offers"
+const formatLinkedProduct = (product) => {
+  if (!product || !product._id || product.isActive === false) return null;
+  return {
+    _id: product._id,
+    name: product.name,
+    price: product.price,
+    discountPrice: product.discountPrice,
+    mrp: product.mrp,
+    image: product.image || (Array.isArray(product.images) ? product.images[0] : undefined) || null,
+  };
+};
 
 // 1. Create a new 24-hour Store Story (Vendor only)
 export const createStory = async (req, res) => {
   try {
     const vendorId = req.user.id;
-    const { caption, offerTag, backgroundColor, mediaType } = req.body;
+    const { caption, offerTag, backgroundColor, mediaType, linkedProductId } = req.body;
+
+    // Optional product link: must be one of this vendor's own active products
+    let linkedProduct = null;
+    if (linkedProductId) {
+      if (!mongoose.Types.ObjectId.isValid(linkedProductId)) {
+        return res.status(400).json({ success: false, message: 'Invalid product selected' });
+      }
+      const product = await Product.findOne({ _id: linkedProductId, vendorId, isActive: true }).select('_id');
+      if (!product) {
+        return res.status(400).json({
+          success: false,
+          message: 'Selected product was not found in your active catalog',
+        });
+      }
+      linkedProduct = product._id;
+    }
 
     let mediaUrl = null;
     let determinedMediaType = mediaType || 'image';
@@ -41,15 +75,15 @@ export const createStory = async (req, res) => {
       caption: caption || '',
       offerTag: offerTag || '',
       backgroundColor: backgroundColor || '#1e1b4b',
+      linkedProduct,
       expiresAt,
       views: [],
       viewCount: 0,
     });
 
-    const populatedStory = await Story.findById(newStory._id).populate(
-      'vendorId',
-      'storeName profilePic category address phone'
-    );
+    const populatedStory = await Story.findById(newStory._id)
+      .populate('vendorId', 'storeName profilePic category address phone')
+      .populate('linkedProduct', LINKED_PRODUCT_FIELDS);
 
     res.status(201).json({
       success: true,
@@ -101,6 +135,7 @@ export const getActiveStories = async (req, res) => {
     // Fetch active, unexpired stories for nearby vendors
     const activeStories = await Story.find(storyQuery)
       .populate('vendorId', 'storeName profilePic storeLogo storeCoverImage category address phone zeebacId location cashbackRate')
+      .populate('linkedProduct', LINKED_PRODUCT_FIELDS)
       .sort({ createdAt: 1 }); // chronological within each vendor
 
     // Group stories by vendor
@@ -131,6 +166,7 @@ export const getActiveStories = async (req, res) => {
         caption: story.caption,
         offerTag: story.offerTag,
         backgroundColor: story.backgroundColor,
+        linkedProduct: formatLinkedProduct(story.linkedProduct),
         createdAt: story.createdAt,
         expiresAt: story.expiresAt,
         viewCount: story.viewCount,
@@ -177,6 +213,7 @@ export const getVendorStories = async (req, res) => {
       expiresAt: { $gt: now },
     })
       .populate('vendorId', 'storeName profilePic storeLogo storeCoverImage category address phone zeebacId location cashbackRate')
+      .populate('linkedProduct', LINKED_PRODUCT_FIELDS)
       .sort({ createdAt: 1 });
 
     const formatted = stories.map((story) => ({
@@ -187,6 +224,7 @@ export const getVendorStories = async (req, res) => {
       caption: story.caption,
       offerTag: story.offerTag,
       backgroundColor: story.backgroundColor,
+      linkedProduct: formatLinkedProduct(story.linkedProduct),
       createdAt: story.createdAt,
       expiresAt: story.expiresAt,
       viewCount: story.viewCount,
@@ -250,6 +288,7 @@ export const getMyStories = async (req, res) => {
       expiresAt: { $gt: now },
     })
       .populate('views.userId', 'name profileImage phone zeebacId')
+      .populate('linkedProduct', LINKED_PRODUCT_FIELDS)
       .sort({ createdAt: -1 });
 
     const formattedStories = activeStories.map((story) => {
@@ -258,6 +297,7 @@ export const getMyStories = async (req, res) => {
 
       return {
         ...storyObj,
+        linkedProduct: formatLinkedProduct(story.linkedProduct),
         viewCount: viewersList.length,
         viewersList,
       };

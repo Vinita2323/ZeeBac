@@ -20,7 +20,7 @@ import {
 } from '../../../utils/biometric.util';
 import { playNotificationChime, speakVoice } from '../../../utils/voiceUtils';
 
-import useSupportConfig, { toTelHref } from '../../../hooks/useSupportConfig';
+import useSupportConfig, { toTelHref, toWhatsAppHref } from '../../../hooks/useSupportConfig';
 import {
   getStoreTimingStatus,
   formatOperatingHours,
@@ -29,7 +29,7 @@ import {
 } from '../../../utils/storeTiming';
 
 export default function ProfilePage({ openDocs = false }) {
-  const { supportPhone: helplinePhone } = useSupportConfig();
+  const { supportPhone: helplinePhone, supportWhatsapp } = useSupportConfig();
   const navigate = useNavigate();
   const location = useLocation();
   const { t } = useLanguageStore();
@@ -1553,7 +1553,7 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
               </a>
 
               <a
-                href="https://wa.me/919111966732?text=Hello%20Zeebac%20Support"
+                href={toWhatsAppHref(supportWhatsapp, 'Hello Zeebac Support')}
                 target="_blank"
                 rel="noreferrer"
                 className="p-3 rounded-2xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 flex items-center gap-3 transition-colors cursor-pointer"
@@ -1563,7 +1563,7 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
                 </div>
                 <div>
                   <p className="text-[13px] font-bold text-slate-900">WhatsApp Support</p>
-                  <p className="text-[11px] text-emerald-700 font-bold">+91 9111966732</p>
+                  <p className="text-[11px] text-emerald-700 font-bold">{supportWhatsapp}</p>
                 </div>
               </a>
 

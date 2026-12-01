@@ -5,6 +5,7 @@ import BottomNavBar from '../components/common/BottomNavBar';
 import useAuthStore from '../../../store/useAuthStore';
 import { shareContent, downloadImage } from '../../../utils/exportUtils';
 import useQrCode from '../../../hooks/useQrCode';
+import useSupportConfig, { toWhatsAppHref } from '../../../hooks/useSupportConfig';
 import { getBiometricSupportStatus, describeBiometricUnsupportedReason, registerBiometricCredential } from '../../../utils/biometric.util';
 import LoanComingSoonModal from '../components/LoanComingSoonModal';
 import LogoutConfirmModal from '../../../components/common/LogoutConfirmModal';
@@ -1493,20 +1494,8 @@ function SupportSubView({ onBack, t }) {
   const [faqCategory, setFaqCategory] = useState('All');
   const [faqSearch, setFaqSearch] = useState('');
   const [activeFaq, setActiveFaq] = useState(null);
-  const [supportWhatsapp, setSupportWhatsapp] = useState('+91 91119 66732');
-
-  useEffect(() => {
-    SupportAPI.getConfig()
-      .then((res) => {
-        if (res.success && res.data?.supportWhatsapp) {
-          setSupportWhatsapp(res.data.supportWhatsapp);
-        }
-      })
-      .catch(() => {});
-  }, []);
-
-  const cleanWhatsapp = (supportWhatsapp || '919111966732').replace(/[^0-9]/g, '');
-  const waUrl = `https://wa.me/${cleanWhatsapp}?text=${encodeURIComponent('Hello Zeebac Support, I need help with my account.')}`;
+  const { supportWhatsapp, supportEmail } = useSupportConfig();
+  const waUrl = toWhatsAppHref(supportWhatsapp, 'Hello Zeebac Support, I need help with my account.');
 
   const fetchFaqs = useCallback(async (cat = faqCategory, search = faqSearch) => {
     try {
@@ -1789,7 +1778,7 @@ function SupportSubView({ onBack, t }) {
           </a>
 
           <a 
-            href="mailto:support@zeebac.com"
+            href={`mailto:${supportEmail}`}
             className="w-full h-12 border border-outline-variant/40 bg-white text-secondary hover:bg-surface-container-low rounded-xl font-title-md flex items-center justify-center gap-sm active:scale-95 transition-transform cursor-pointer"
           >
             <span className="material-symbols-outlined">mail</span>

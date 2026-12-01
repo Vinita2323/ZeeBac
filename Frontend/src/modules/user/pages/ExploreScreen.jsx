@@ -12,6 +12,7 @@ import markerShadow from 'leaflet/dist/images/marker-shadow.png';
 import PermissionPrimerModal, { LocationPreview } from '../../../components/common/PermissionPrimerModal';
 import { hasSeenPrimer, markPrimerSeen, usePrimerGate, usePrimerSlot, PRIMER_PRIORITY } from '../../../utils/permissionPrimer.util';
 import useLanguageStore from '../../../store/useLanguageStore';
+import StoriesReel from '../components/StoriesReel';
 
 delete L.Icon.Default.prototype._getIconUrl;
 L.Icon.Default.mergeOptions({
@@ -357,6 +358,13 @@ export default function ExploreScreen() {
 
       {/* Main Content Area */}
       <main className="flex-grow app-container px-4 py-4 relative text-left">
+        {/* 24-hour store stories from verified stores within 10 km */}
+        {!showMap && (
+          <div className="mb-4">
+            <StoriesReel location={location} />
+          </div>
+        )}
+
         {showMap ? (
           /* Map View */
           <div className="w-full h-[450px] rounded-3xl overflow-hidden relative shadow-lg animate-reveal border border-slate-200">

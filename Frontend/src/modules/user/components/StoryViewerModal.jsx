@@ -17,7 +17,6 @@ export default function StoryViewerModal({
   const [currentStoryIndex, setCurrentStoryIndex] = useState(0);
   const [progress, setProgress] = useState(0); // 0 to 100%
   const [isPaused, setIsPaused] = useState(false);
-  const [isFit, setIsFit] = useState(true); // Toggle: default to contain (fit full image without cutting) & cover (full immersion)
 
   const startTimeRef = useRef(null);
   const elapsedBeforePauseRef = useRef(0);
@@ -160,6 +159,7 @@ export default function StoryViewerModal({
         onClick={(e) => e.stopPropagation()}
         onMouseDown={handlePause}
         onMouseUp={handleResume}
+        onMouseLeave={handleResume}
         onTouchStart={handlePause}
         onTouchEnd={handleResume}
       >
@@ -191,17 +191,13 @@ export default function StoryViewerModal({
               muted
               loop
               playsInline
-              className={`relative z-10 w-full h-full select-none transition-all duration-300 pointer-events-none ${
-                isFit ? 'object-contain' : 'object-cover'
-              }`}
+              className="relative z-10 w-full h-full select-none object-contain pointer-events-none"
             />
           ) : (
             <img
               src={currentStory.mediaUrl}
               alt={vendor?.storeName || 'Story Image'}
-              className={`relative z-10 w-full h-full select-none transition-all duration-300 pointer-events-none ${
-                isFit ? 'object-contain' : 'object-cover'
-              }`}
+              className="relative z-10 w-full h-full select-none object-contain pointer-events-none"
             />
           )}
 
@@ -221,8 +217,17 @@ export default function StoryViewerModal({
           title="Next Story"
         />
 
+        {/* Hold-to-pause indicator */}
+        {isPaused && (
+          <div className="absolute inset-0 z-20 flex items-center justify-center pointer-events-none">
+            <div className="w-16 h-16 rounded-full bg-black/45 backdrop-blur-sm flex items-center justify-center animate-fadeIn">
+              <span className="material-symbols-outlined text-white text-[34px]">pause</span>
+            </div>
+          </div>
+        )}
+
         {/* ================= 1. TOP HEADER (Profile img & Name UPAR) ================= */}
-        <div className="relative z-30 pt-3 px-3.5 pb-2 space-y-2.5 pointer-events-auto">
+        <div className="relative z-30 pt-3 px-3.5 pb-2 space-y-2.5 pointer-events-auto" onMouseDown={(e) => e.stopPropagation()} onTouchStart={(e) => e.stopPropagation()}>
           {/* Top Segmented Progress Bar */}
           <div className="flex gap-1.5 pointer-events-none">
             {currentStories.map((s, idx) => {
@@ -281,27 +286,7 @@ export default function StoryViewerModal({
             </div>
 
             <div className="flex items-center gap-1.5 flex-shrink-0">
-              {/* Aspect Ratio Toggle (Fit / Fill) */}
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setIsFit(!isFit);
-                }}
-                className={`w-8 h-8 rounded-full flex items-center justify-center transition-all cursor-pointer backdrop-blur-md ${
-                  isFit ? 'bg-amber-400 text-slate-950 font-bold' : 'bg-black/40 hover:bg-black/60 text-white/90 border border-white/20'
-                }`}
-                title={isFit ? 'Switch to Full Screen Fill' : 'Switch to Fit Image'}
-              >
-                <span className="material-symbols-outlined text-[17px]">
-                  {isFit ? 'fullscreen' : 'fit_screen'}
-                </span>
-              </button>
 
-              {isPaused && (
-                <span className="px-2 py-0.5 rounded-full bg-black/60 text-white text-[10px] font-bold backdrop-blur-md border border-white/20 animate-pulse">
-                  Paused
-                </span>
-              )}
               
               <button
                 onClick={onClose}
@@ -331,7 +316,7 @@ export default function StoryViewerModal({
         </div>
 
         {/* ================= 3. BOTTOM SECTION (USKE NEECHE DESCRIPTION PROPER) ================= */}
-        <div className="relative z-30 px-4 pt-4 pb-6 sm:pb-5 space-y-2.5 text-left pointer-events-auto">
+        <div className="relative z-30 px-4 pt-4 pb-6 sm:pb-5 space-y-2.5 text-left pointer-events-auto" onMouseDown={(e) => e.stopPropagation()} onTouchStart={(e) => e.stopPropagation()}>
           {/* Offer Tag Badge (if present) */}
           {currentStory.offerTag && (
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-gradient-to-r from-amber-400 via-orange-500 to-pink-500 text-slate-950 font-black text-[11px] shadow-lg">
@@ -351,6 +336,36 @@ export default function StoryViewerModal({
 
           {/* Action Buttons */}
           <div className="flex items-center gap-2 pt-0.5">
+            {currentStory.linkedProduct ? (
+            <button
+              onClick={() => {
+                onClose();
+                navigate('/vendor-detail', { state: { vendor, focusProductId: currentStory.linkedProduct._id } });
+              }}
+              className="flex-1 min-w-0 h-14 rounded-2xl bg-white hover:bg-slate-50 text-slate-900 transition-all flex items-center gap-2.5 pl-1.5 pr-3 shadow-xl active:scale-95 cursor-pointer text-left"
+            >
+              <div className="w-11 h-11 rounded-xl overflow-hidden bg-slate-100 flex-shrink-0 flex items-center justify-center">
+                {currentStory.linkedProduct.image ? (
+                  <img src={currentStory.linkedProduct.image} alt={currentStory.linkedProduct.name} className="w-full h-full object-cover" />
+                ) : (
+                  <span className="material-symbols-outlined text-slate-400 text-[20px]">inventory_2</span>
+                )}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-[12.5px] font-extrabold truncate">{currentStory.linkedProduct.name}</p>
+                <p className="text-[11.5px] font-bold text-[#6000da]">
+                  ₹{currentStory.linkedProduct.price}
+                  {currentStory.linkedProduct.mrp > currentStory.linkedProduct.price && (
+                    <span className="ml-1.5 text-slate-400 line-through font-medium">₹{currentStory.linkedProduct.mrp}</span>
+                  )}
+                </p>
+              </div>
+              <span className="flex items-center gap-0.5 text-[11.5px] font-extrabold text-[#6000da] flex-shrink-0">
+                View Product
+                <span className="material-symbols-outlined text-[16px]">chevron_right</span>
+              </span>
+            </button>
+            ) : (
             <button
               onClick={() => {
                 onClose();
@@ -366,6 +381,7 @@ export default function StoryViewerModal({
                 </span>
               )}
             </button>
+            )}
 
             <button
               onClick={async () => {
