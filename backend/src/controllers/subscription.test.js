@@ -576,9 +576,13 @@ describe('Vendor Subscription End-to-End & Payment Flow', () => {
     expect(renewJson.bonusDaysApplied).toBe(0);
 
     const renewedVendor = await Vendor.findById(newVendor._id);
-    // Renewed for 30 standard days from previous expiresAt
-    const renewedDurationMs = renewedVendor.subscription.expiresAt.getTime() - updatedVendor.subscription.expiresAt.getTime();
-    const renewedDays = Math.round(renewedDurationMs / (24 * 60 * 60 * 1000));
+    // The renewal is scheduled after the running plan; the running plan is untouched
+    expect(renewJson.activationMode).toBe('SCHEDULED');
+    expect(renewedVendor.subscription.expiresAt.getTime()).toBe(updatedVendor.subscription.expiresAt.getTime());
+    expect(renewedVendor.subscription.planType).toBe('3 Months');
+    const queued = renewedVendor.scheduledSubscriptions[0];
+    expect(queued.startsAt.getTime()).toBe(updatedVendor.subscription.expiresAt.getTime());
+    const renewedDays = Math.round((queued.expiresAt.getTime() - queued.startsAt.getTime()) / (24 * 60 * 60 * 1000));
     expect(renewedDays).toBe(30);
   });
 });

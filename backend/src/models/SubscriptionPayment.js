@@ -77,6 +77,13 @@ const subscriptionPaymentSchema = new mongoose.Schema(
     paidAt: {
       type: Date,
     },
+    // How the purchase was applied: ACTIVATED now, or SCHEDULED after the running plan
+    activationMode: {
+      type: String,
+      enum: ['ACTIVATED', 'SCHEDULED'],
+    },
+    planStartsAt: Date,
+    planExpiresAt: Date,
     errorMessage: {
       type: String,
     },

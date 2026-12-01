@@ -6,6 +6,7 @@ import useAuthStore from '../../../store/useAuthStore';
 import useLanguageStore from '../../../store/useLanguageStore';
 import OrderUsageCard from '../components/OrderUsageCard';
 import OrderDuesBanner from '../components/OrderDuesBanner';
+import useScrollLock from '../../../hooks/useScrollLock';
 
 const loadRazorpayScript = () => {
   return new Promise((resolve) => {
@@ -38,6 +39,9 @@ export default function VendorSubscriptionPage() {
   const [isProcessingPayment, setIsProcessingPayment] = useState(false);
   const [paymentStepMessage, setPaymentStepMessage] = useState('');
   const [modalError, setModalError] = useState('');
+
+  // Keep the page behind the payment modal from scrolling
+  useScrollLock(Boolean(paymentModalPlan));
 
   const loadData = async () => {
     setLoading(true);
@@ -128,7 +132,8 @@ export default function VendorSubscriptionPage() {
             });
 
             if (verifyRes.success) {
-              setSuccessMessage(`🎉 Subscription Activated! Your ${paymentModalPlan.name || planType} plan is now active.`);
+              // Server says whether the plan is active now or scheduled after the current one
+              setSuccessMessage(verifyRes.message || `Your ${paymentModalPlan.name || planType} plan was purchased.`);
               updateProfile({ subscription: verifyRes.data });
               closePaymentModal();
               await loadData();
@@ -200,7 +205,7 @@ export default function VendorSubscriptionPage() {
       });
 
       if (res.success) {
-        setSuccessMessage(`🎉 Success! Your ${paymentModalPlan.name || paymentModalPlan.planType} plan was purchased from your wallet.`);
+        setSuccessMessage(res.message || `Your ${paymentModalPlan.name || paymentModalPlan.planType} plan was purchased from your wallet.`);
         updateProfile({ subscription: res.data?.subscription });
         closePaymentModal();
         await loadData();
@@ -240,6 +245,14 @@ export default function VendorSubscriptionPage() {
   // Order-based tiers (sorted by the server). Legacy duration plans only show if no tier exists.
   const tierPlans = plans.filter((p) => p.tierCode);
   const visiblePlans = tierPlans.length ? tierPlans : plans;
+  const scheduledPlans = subStatus?.scheduledPlans || [];
+  const fmtDate = (d) => new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+  // A new purchase starts after everything already running or queued
+  const nextStartDate = scheduledPlans.length
+    ? scheduledPlans[scheduledPlans.length - 1].expiresAt
+    : isSubActive
+    ? subStatus?.expiresAt
+    : null;
   const isCurrentPlan = (p) => isSubActive && Boolean(p.tierCode) && p.tierCode === subStatus?.tierCode;
 
   return (
@@ -356,9 +369,39 @@ export default function VendorSubscriptionPage() {
 
         {/* Status explanation messages */}
         {isSubActive && subStatus?.expiresAt && (
-          <p className="text-[13px] text-gray-600">
-            ✅ {t('Your subscription is valid until')} <strong className="text-gray-900">{new Date(subStatus.expiresAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}</strong>. {t('Customers can find your store on search and maps.')}
-          </p>
+          <div className="rounded-xl border border-gray-200 divide-y divide-gray-100 text-[13px]">
+            <div className="p-3 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-[11px] text-gray-500">{t('Current plan')}</p>
+                <p className="font-bold text-gray-900">{subStatus?.planName || subStatus?.planType}</p>
+              </div>
+              <div className="text-right text-gray-600">
+                {subStatus?.startDate && <span>{fmtDate(subStatus.startDate)} – </span>}
+                <strong className="text-gray-900">{fmtDate(subStatus.expiresAt)}</strong>
+              </div>
+            </div>
+            {scheduledPlans.map((sp, i) => (
+              <div key={sp.id || i} className="p-3 flex flex-wrap items-center justify-between gap-2 bg-gray-50/60">
+                <div>
+                  <p className="text-[11px] text-gray-500">{i === 0 ? t('Scheduled next') : t('Scheduled')}</p>
+                  <p className="font-bold text-gray-900">{sp.planName}</p>
+                  {sp.freeOrdersPerMonth != null && (
+                    <p className="text-[11px] text-gray-500">
+                      {sp.freeOrdersPerMonth} {t('free orders/month')} · ₹{sp.extraChargePerOrder} {t('per extra order')}
+                    </p>
+                  )}
+                </div>
+                <div className="text-right text-gray-600">
+                  <p>
+                    {t('Starts')} <strong className="text-gray-900">{fmtDate(sp.startsAt)}</strong>
+                  </p>
+                  <p className="text-[12px]">
+                    {t('Expires')} {fmtDate(sp.expiresAt)}
+                  </p>
+                </div>
+              </div>
+            ))}
+          </div>
         )}
 
         {inGrace && (
@@ -541,6 +584,14 @@ export default function VendorSubscriptionPage() {
 
               {/* Modal Body */}
               <div className="p-4 sm:p-5 space-y-4 text-left overflow-y-auto overscroll-contain flex-1">
+              {nextStartDate && (
+                <div className="p-3.5 bg-blue-50 border border-blue-200 text-blue-900 rounded-xl text-[12.5px]">
+                  <p className="font-bold">{t('This plan will start on')} {fmtDate(nextStartDate)}</p>
+                  <p className="mt-0.5">
+                    {t('Your current plan and its benefits continue unchanged until then. The new plan gets its full validity from its start date.')}
+                  </p>
+                </div>
+              )}
               {modalError && (
                 <div className="p-3.5 bg-red-50 border border-red-200 text-red-700 rounded-xl text-[12.5px] font-semibold flex items-start gap-2">
                   <span className="material-symbols-outlined text-[18px] text-red-500 shrink-0">error</span>

@@ -174,6 +174,9 @@ export const getStoreVisibilityQuery = (additionalQuery = {}) => {
 };
 
 /**
+ * @deprecated Purchases no longer extend the running plan — they are queued by
+ * applyPurchasedPlan() in subscriptionQueue.util.js. Kept for any external callers.
+ *
  * Calculates new subscription dates for fresh activation or renewal.
  * If vendor already has an ACTIVE subscription extending into the future,
  * the new duration is appended to current expiresAt (prevents losing paid days).

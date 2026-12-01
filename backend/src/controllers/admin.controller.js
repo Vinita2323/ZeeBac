@@ -21,6 +21,7 @@ import { getVendorSubscriptionState, resolvePlanPrice, getNewVendorBonusDays } f
 import { grantVendorWelcomeCoins } from '../utils/vendorWelcomeCoins.util.js';
 import { setZeroCoinGate, syncVendorCoinBalance } from '../utils/vendorCoinSync.util.js';
 import { buildPlanSnapshot, syncOpenCycleWithPlan } from '../utils/orderUsage.util.js';
+import { rechainScheduledSubscriptions } from '../utils/subscriptionQueue.util.js';
 import { writeAudit } from '../utils/sellerSettlement.util.js';
 
 // ─── Dashboard Stats ───
@@ -2311,6 +2312,9 @@ export const adminActivateVendorSubscription = async (req, res) => {
       bonusDaysApplied: bonusDays,
       ...planSnapshot,
     };
+    // Admin activation replaces the running plan directly; plans the vendor already
+    // bought stay queued and are re-dated to follow the new plan back-to-back.
+    rechainScheduledSubscriptions(vendor, now);
     await vendor.save();
     await syncOpenCycleWithPlan(vendor).catch((e) => logger.warn(`[admin] cycle sync failed: ${e.message}`));
 

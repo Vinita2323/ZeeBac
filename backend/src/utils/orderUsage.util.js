@@ -303,6 +303,14 @@ export const chargePendingUsage = async (usage, session, { note } = {}) => {
  */
 export const recordCompletedOrderUsage = async (order, { session = null } = {}) => {
   if (!order || order.orderStatus !== 'DELIVERED' || !order.vendorId) return { skipped: 'not delivered' };
+  // If the running plan just ended and a bought plan is waiting, activate it first
+  // (dynamic import: subscriptionQueue.util imports this module)
+  try {
+    const { activateDueSubscriptions } = await import('./subscriptionQueue.util.js');
+    await activateDueSubscriptions(order.vendorId);
+  } catch (e) {
+    logger.warn(`[OrderUsage] scheduled-plan activation check failed: ${e.message}`);
+  }
   const result = session ? await recordInSession(order, session) : await runInTransaction((s) => recordInSession(order, s));
   if (result?.cycle) {
     const c = result.cycle;

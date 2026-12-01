@@ -12,6 +12,7 @@ import { refreshZeroCoinGate } from './utils/vendorCoinSync.util.js';
 import { startFraudScanScheduler } from './utils/fraudDetection.util.js';
 import { startDuesScheduler } from './utils/orderDues.util.js';
 import { startAccountDeletionSweep } from './utils/accountDeletion.util.js';
+import { startSubscriptionActivationSweep } from './utils/subscriptionQueue.util.js';
 import './models/RewardConfig.js';
 
 const PORT = process.env.PORT || 5000;
@@ -33,6 +34,9 @@ connectDB().then(() => {
 
   // Daily check that collects unpaid extra-order charges (also retried on every wallet credit)
   startDuesScheduler();
+
+  // Activates plans bought in advance once the plan before them ends (works while vendors are offline)
+  startSubscriptionActivationSweep();
 
   // Anonymises accounts whose 30-day deletion grace period has ended
   startAccountDeletionSweep();

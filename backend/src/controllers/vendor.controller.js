@@ -31,10 +31,11 @@ import { isZeroCoinGateEnabled, syncVendorCoinBalance } from '../utils/vendorCoi
 import logger from '../utils/logger.js';
 import { sendOtpSms } from '../utils/sms.util.js';
 import { verifyOtpOnly } from './auth.controller.js';
-import { getVendorSubscriptionState, resolvePlanPrice, calculateNewSubscriptionDates, getNewVendorBonusDays } from '../utils/subscription.util.js';
+import { getVendorSubscriptionState, resolvePlanPrice, getNewVendorBonusDays } from '../utils/subscription.util.js';
 import { getMinRedeemablePoints, redemptionBlockedReason } from '../utils/pointsPolicy.util.js';
 import { refreshVendorDuesState, collectVendorDues } from '../utils/orderDues.util.js';
 import { buildPlanSnapshot, syncOpenCycleWithPlan, getVendorUsageSummary, getVendorCycleHistory, getCycleOrders } from '../utils/orderUsage.util.js';
+import { applyPurchasedPlan, activateDueSubscriptions } from '../utils/subscriptionQueue.util.js';
 import { sendNotification } from '../services/notification.service.js';
 import { notifyAdmins } from '../utils/adminNotification.js';
 import { buildSnapshot, diffSnapshots, validateApplicationComplete, isManufacturerOrWholesaler } from '../utils/vendorApplication.util.js';
@@ -3252,6 +3253,7 @@ export const getVendorSubscriptionPlans = async (req, res) => {
 
 export const getVendorSubscriptionStatus = async (req, res) => {
   try {
+    await activateDueSubscriptions(req.user.id).catch((e) => logger.warn(`[subscription] activation check failed: ${e.message}`));
     const vendor = await Vendor.findById(req.user.id);
     if (!vendor) return res.status(404).json({ success: false, message: 'Vendor not found' });
 
@@ -3317,6 +3319,21 @@ export const getVendorSubscriptionStatus = async (req, res) => {
         extraChargePerOrder: vendor.subscription?.tierCode ? vendor.subscription.extraChargePerOrder : 0,
         // Live benefit lines for the vendor's current plan (follow admin edits)
         benefits: buildPlanBenefits(vendor.subscription || {}),
+        startDate: vendor.subscription?.startDate || null,
+        // Plans bought while the current one runs, in activation order
+        scheduledPlans: (vendor.scheduledSubscriptions || []).map((q) => ({
+          id: q._id,
+          planName: q.planName || q.planType,
+          planType: q.planType,
+          price: q.price,
+          durationDays: q.durationDays,
+          bonusDaysApplied: q.bonusDaysApplied || 0,
+          freeOrdersPerMonth: q.tierCode ? q.freeOrdersPerMonth : null,
+          extraChargePerOrder: q.tierCode ? q.extraChargePerOrder : 0,
+          startsAt: q.startsAt,
+          expiresAt: q.expiresAt,
+          purchasedAt: q.purchasedAt,
+        })),
         orderDues: vendor.orderDues || null,
       },
     });
@@ -3366,6 +3383,31 @@ export const subscribePlan = async (req, res) => {
   return res.status(400).json({
     success: false,
     message: 'Direct subscription is not permitted. Please use /subscription/create-order for Razorpay or /subscription/pay-from-wallet for Wallet payment.',
+  });
+};
+
+const fmtDateIN = (d) => new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+
+/** Response text for a plan purchase: activated now vs scheduled after the running plan. */
+const purchaseMessage = (planInfo, applied, bonusDays) => {
+  const bonus = bonusDays > 0 ? ` (includes +${bonusDays} bonus days)` : '';
+  return applied.mode === 'SCHEDULED'
+    ? `${planInfo.planName || planInfo.planType} is scheduled. It starts on ${fmtDateIN(applied.startsAt)}, when your current plan ends, and runs until ${fmtDateIN(applied.expiresAt)}${bonus}.`
+    : `${planInfo.planName || planInfo.planType} is active until ${fmtDateIN(applied.expiresAt)}${bonus}.`;
+};
+
+const notifyPlanPurchase = (vendor, planInfo, applied, bonusDays) => {
+  const scheduled = applied.mode === 'SCHEDULED';
+  sendNotification({
+    recipientId: vendor._id,
+    recipientType: 'vendor',
+    fcmTokens: vendor.fcmTokens || [],
+    type: 'system',
+    title: scheduled ? 'Plan scheduled' : '🎉 Subscription Active!',
+    message: scheduled
+      ? `${planInfo.planName || planInfo.planType} starts on ${fmtDateIN(applied.startsAt)} when your current plan ends.`
+      : `Your store is active and visible on ZeeBac until ${fmtDateIN(applied.expiresAt)}.${bonusDays > 0 ? ` (Includes +${bonusDays} days new user bonus!)` : ''}`,
+    icon: 'card_membership',
   });
 };
 
@@ -3517,77 +3559,102 @@ export const verifySubscriptionRazorpayPayment = async (req, res) => {
     const bonusDays = isNewUserBonusEligible ? await getNewVendorBonusDays() : 0;
     const totalDurationDays = planInfo.durationDays + bonusDays;
 
-    // Calculate dates (respects active renewal vs new/expired)
-    const newDates = calculateNewSubscriptionDates(vendor.subscription, totalDurationDays);
-
-    vendor.hasUsedNewUserBonus = true;
-    const planSnapshot = buildPlanSnapshot(planInfo, vendor.subscription, newDates.startDate);
-    vendor.subscription = {
-      planType: planInfo.planType,
-      price: planInfo.price,
-      status: 'ACTIVE',
-      startDate: newDates.startDate,
-      expiresAt: newDates.expiresAt,
-      lastRenewedAt: newDates.lastRenewedAt,
-      expiredAt: null,
-      bonusDaysApplied: bonusDays,
-      paymentId: razorpay_payment_id,
-      ...planSnapshot,
-    };
-    await vendor.save();
-    await syncOpenCycleWithPlan(vendor).catch((e) => logger.warn(`[subscription] cycle sync failed: ${e.message}`));
-
     const baseAmount = Math.round((planInfo.price / 1.18) * 100) / 100;
     const gstAmount = Math.round((planInfo.price - baseAmount) * 100) / 100;
 
-    // Update payment record
-    if (payment) {
-      payment.paymentStatus = 'SUCCESS';
-      payment.baseAmount = baseAmount;
-      payment.gstAmount = gstAmount;
-      payment.gstPercent = 18;
-      payment.razorpayPaymentId = razorpay_payment_id;
-      payment.razorpaySignature = razorpay_signature;
-      payment.bonusDaysApplied = bonusDays;
-      payment.paidAt = new Date();
-      await payment.save();
-    } else {
-      await SubscriptionPayment.create({
-        vendorId: vendor._id,
-        planId: planInfo.planId,
-        planType: planInfo.planType,
-        shopType: vendor.shopType,
-        amount: planInfo.price,
-        baseAmount,
-        gstAmount,
-        gstPercent: 18,
-        paymentMethod: 'RAZORPAY',
-        paymentStatus: 'SUCCESS',
-        razorpayOrderId: razorpay_order_id,
-        razorpayPaymentId: razorpay_payment_id,
-        razorpaySignature: razorpay_signature,
-        transactionId: `SUB-RZP-${Date.now()}`,
-        bonusDaysApplied: bonusDays,
-        paidAt: new Date(),
+    // Promote any plan whose turn has already come, so the new purchase queues after the right plan
+    await activateDueSubscriptions(vendor._id);
+
+    // Claim the payment and apply the plan in one transaction. The conditional
+    // claim means repeated callbacks for the same payment can apply it only once.
+    let applied = null;
+    let duplicate = false;
+    const session = await mongoose.startSession();
+    try {
+      await session.withTransaction(async () => {
+        applied = null;
+        duplicate = false;
+        const paidAt = new Date();
+        const successFields = {
+          paymentStatus: 'SUCCESS',
+          baseAmount,
+          gstAmount,
+          gstPercent: 18,
+          razorpayPaymentId: razorpay_payment_id,
+          razorpaySignature: razorpay_signature,
+          bonusDaysApplied: bonusDays,
+          paidAt,
+          errorMessage: null,
+        };
+        let paymentDoc;
+        if (payment) {
+          paymentDoc = await SubscriptionPayment.findOneAndUpdate(
+            { _id: payment._id, paymentStatus: { $ne: 'SUCCESS' } },
+            { $set: successFields },
+            { new: true, session }
+          );
+          if (!paymentDoc) { duplicate = true; return; }
+        } else {
+          const already = await SubscriptionPayment.findOne({ razorpayPaymentId: razorpay_payment_id, paymentStatus: 'SUCCESS' }).session(session);
+          if (already) { duplicate = true; return; }
+          [paymentDoc] = await SubscriptionPayment.create([{
+            vendorId: vendor._id,
+            planId: planInfo.planId,
+            planType: planInfo.planType,
+            shopType: vendor.shopType,
+            amount: planInfo.price,
+            paymentMethod: 'RAZORPAY',
+            razorpayOrderId: razorpay_order_id,
+            transactionId: `SUB-RZP-${razorpay_payment_id}`,
+            ...successFields,
+          }], { session });
+        }
+
+        const fresh = await Vendor.findById(vendor._id).session(session);
+        applied = applyPurchasedPlan(fresh, {
+          planInfo,
+          bonusDays,
+          paymentId: razorpay_payment_id,
+          paymentRecordId: paymentDoc._id,
+        });
+        if (applied.mode === 'DUPLICATE') { duplicate = true; return; }
+        fresh.hasUsedNewUserBonus = true;
+        await fresh.save({ session });
+        await SubscriptionPayment.updateOne(
+          { _id: paymentDoc._id },
+          { $set: { activationMode: applied.mode, planStartsAt: applied.startsAt, planExpiresAt: applied.expiresAt } },
+          { session }
+        );
+        vendor.subscription = fresh.subscription;
+        vendor.scheduledSubscriptions = fresh.scheduledSubscriptions;
       });
+    } finally {
+      await session.endSession();
     }
 
-    logger.info(`[vendor.controller] Vendor ${vendor._id} subscription activated via Razorpay (${planInfo.planType}) with ${bonusDays} bonus days`);
-
-    sendNotification({
-      recipientId: vendor._id,
-      recipientType: 'vendor',
-      fcmTokens: vendor.fcmTokens || [],
-      type: 'system',
-      title: '🎉 Subscription Active!',
-      message: `Your store is active and visible on ZeeBac until ${newDates.expiresAt.toLocaleDateString('en-IN')}.${bonusDays > 0 ? ` (Includes +${bonusDays} days new user bonus!)` : ''}`,
-      icon: 'card_membership',
-    });
+    if (duplicate) {
+      const current = await Vendor.findById(vendor._id).lean();
+      return res.status(200).json({
+        success: true,
+        message: 'Subscription payment already processed',
+        data: current?.subscription,
+        scheduledSubscriptions: current?.scheduledSubscriptions || [],
+      });
+    }
+    if (applied.mode === 'ACTIVATED') {
+      await syncOpenCycleWithPlan(vendor).catch((e) => logger.warn(`[subscription] cycle sync failed: ${e.message}`));
+    }
+    logger.info(`[vendor.controller] Vendor ${vendor._id} subscription ${applied.mode.toLowerCase()} via Razorpay (${planInfo.planType}) with ${bonusDays} bonus days`);
+    notifyPlanPurchase(vendor, planInfo, applied, bonusDays);
 
     res.status(200).json({
       success: true,
-      message: `Successfully subscribed to ${planInfo.planType} plan${bonusDays > 0 ? ` with +${bonusDays} days new user bonus` : ''}. Valid until ${newDates.expiresAt.toLocaleDateString('en-IN')}`,
+      message: purchaseMessage(planInfo, applied, bonusDays),
       data: vendor.subscription,
+      activationMode: applied.mode,
+      planStartsAt: applied.startsAt,
+      planExpiresAt: applied.expiresAt,
+      scheduledSubscriptions: vendor.scheduledSubscriptions || [],
       bonusDaysApplied: bonusDays,
     });
   } catch (error) {
@@ -3663,7 +3730,10 @@ export const paySubscriptionFromWallet = async (req, res) => {
     const totalDurationDays = planInfo.durationDays + bonusDays;
 
     const transactionId = `SUB-WLT-${Date.now()}-${Math.floor(100000 + Math.random() * 900000)}`;
-    let newDates;
+    let applied = null;
+
+    // Promote any plan whose turn has already come, so the new purchase queues after the right plan
+    await activateDueSubscriptions(vendor._id);
 
     const baseAmount = Math.round((planInfo.price / 1.18) * 100) / 100;
     const gstAmount = Math.round((planInfo.price - baseAmount) * 100) / 100;
@@ -3703,48 +3773,43 @@ export const paySubscriptionFromWallet = async (req, res) => {
         referenceType: 'SubscriptionPayment',
       });
 
-      // 3. Calculate dates
-      newDates = calculateNewSubscriptionDates(vendor.subscription, totalDurationDays);
-
-      // 4. Update vendor subscription
-      vendor.hasUsedNewUserBonus = true;
-      const planSnapshot = buildPlanSnapshot(planInfo, vendor.subscription, newDates.startDate);
-      vendor.subscription = {
-        planType: planInfo.planType,
-        price: planInfo.price,
-        status: 'ACTIVE',
-        startDate: newDates.startDate,
-        expiresAt: newDates.expiresAt,
-        lastRenewedAt: newDates.lastRenewedAt,
-        expiredAt: null,
-        bonusDaysApplied: bonusDays,
+      // 3. Activate now, or schedule after the running plan
+      const fresh = await Vendor.findById(vendor._id).session(session);
+      applied = applyPurchasedPlan(fresh, {
+        planInfo,
+        bonusDays,
         paymentId: transactionId,
-        ...planSnapshot,
-      };
-      await vendor.save({ session });
+        paymentRecordId: createdSubPayment._id,
+      });
+      fresh.hasUsedNewUserBonus = true;
+      await fresh.save({ session });
+      await SubscriptionPayment.updateOne(
+        { _id: createdSubPayment._id },
+        { $set: { activationMode: applied.mode, planStartsAt: applied.startsAt, planExpiresAt: applied.expiresAt } },
+        { session }
+      );
+      vendor.subscription = fresh.subscription;
+      vendor.scheduledSubscriptions = fresh.scheduledSubscriptions;
     });
-    await syncOpenCycleWithPlan(vendor).catch((e) => logger.warn(`[subscription] cycle sync failed: ${e.message}`));
+    if (applied.mode === 'ACTIVATED') {
+      await syncOpenCycleWithPlan(vendor).catch((e) => logger.warn(`[subscription] cycle sync failed: ${e.message}`));
+    }
 
-    logger.info(`[vendor.controller] Vendor ${vendor._id} subscription activated via Wallet (${planInfo.planType}) with ${bonusDays} bonus days`);
-
-    sendNotification({
-      recipientId: vendor._id,
-      recipientType: 'vendor',
-      fcmTokens: vendor.fcmTokens || [],
-      type: 'system',
-      title: '🎉 Subscription Active!',
-      message: `Your store is active and visible on ZeeBac until ${newDates.expiresAt.toLocaleDateString('en-IN')}.${bonusDays > 0 ? ` (Includes +${bonusDays} days new user bonus!)` : ''}`,
-      icon: 'card_membership',
-    });
+    logger.info(`[vendor.controller] Vendor ${vendor._id} subscription ${applied.mode.toLowerCase()} via Wallet (${planInfo.planType}) with ${bonusDays} bonus days`);
+    notifyPlanPurchase(vendor, planInfo, applied, bonusDays);
 
     const updatedWallet = await Wallet.findOne({ ownerId: vendor._id, ownerType: { $in: ['vendor', 'Vendor'] } });
 
     res.status(200).json({
       success: true,
-      message: `Successfully purchased ${planInfo.planType} plan from wallet${bonusDays > 0 ? ` with +${bonusDays} days new user bonus` : ''}. Valid until ${newDates.expiresAt.toLocaleDateString('en-IN')}`,
+      message: purchaseMessage(planInfo, applied, bonusDays),
       bonusDaysApplied: bonusDays,
+      activationMode: applied.mode,
+      planStartsAt: applied.startsAt,
+      planExpiresAt: applied.expiresAt,
       data: {
         subscription: vendor.subscription,
+        scheduledSubscriptions: vendor.scheduledSubscriptions || [],
         walletBalance: updatedWallet?.balance ?? 0,
         transactionId,
         bonusDaysApplied: bonusDays,

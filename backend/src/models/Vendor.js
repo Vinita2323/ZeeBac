@@ -284,7 +284,30 @@ const vendorSchema = new mongoose.Schema(
       extraChargePerOrder: { type: Number, default: 0 },
       // Billing cycles run monthly from this date (IST), e.g. 15 Nov → 14 Dec.
       cycleAnchor: Date,
+      // Payment that bought this plan (Razorpay payment id / wallet transaction id)
+      paymentId: String,
     },
+    // Plans bought while another plan was still running. Each one starts when the
+    // plan before it ends (first item = next up). Promoted into `subscription` by
+    // activateDueSubscriptions() — a background sweep, plus on-demand checks.
+    scheduledSubscriptions: [
+      {
+        planType: String,
+        price: { type: Number, default: 0 },
+        planId: String,
+        planName: String,
+        tierCode: { type: String, default: null },
+        freeOrdersPerMonth: { type: Number, default: null },
+        extraChargePerOrder: { type: Number, default: 0 },
+        durationDays: { type: Number, required: true }, // includes bonusDaysApplied
+        bonusDaysApplied: { type: Number, default: 0 },
+        paymentId: String,
+        paymentRecordId: { type: mongoose.Schema.Types.ObjectId, ref: 'SubscriptionPayment' },
+        purchasedAt: { type: Date, default: Date.now },
+        startsAt: { type: Date, required: true }, // planned activation (end of the plan before it)
+        expiresAt: { type: Date, required: true },
+      },
+    ],
     hasUsedNewUserBonus: {
       type: Boolean,
       default: false,
