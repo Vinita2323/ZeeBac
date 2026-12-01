@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
-import { DeliveryAPI } from '../../../services/api';
+import { DeliveryAPI, AuthAPI } from '../../../services/api';
 import useDeliveryStore from '../../../store/useDeliveryStore';
 import { toast } from 'react-hot-toast';
 
@@ -20,6 +20,22 @@ export default function DeliveryLoginScreen() {
   const [showOtpStep, setShowOtpStep] = useState(false);
   const [otp, setOtp] = useState('1234');
   const [notRegisteredError, setNotRegisteredError] = useState(false);
+  // Account in its 30-day deletion grace period: { scheduledFor, otpSent }
+  const [restoreState, setRestoreState] = useState(null);
+
+  const sendRestoreOtp = async () => {
+    setIsLoading(true);
+    try {
+      await AuthAPI.sendOtp({ phone: phone.replace(/\D/g, '').slice(-10), purpose: 'login', role: 'delivery_partner' });
+      setOtp('');
+      setRestoreState((s) => ({ ...s, otpSent: true }));
+      toast.success(`OTP sent to +91 ${phone}`);
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Could not send OTP');
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
   const handlePhoneSubmit = (e) => {
     e.preventDefault();
@@ -39,7 +55,9 @@ export default function DeliveryLoginScreen() {
 
     try {
       const cleanPhone = phone.replace(/\D/g, '').slice(-10);
-      const res = await DeliveryAPI.login({ phone: cleanPhone });
+      const res = await DeliveryAPI.login(
+        restoreState?.otpSent ? { phone: cleanPhone, otp, restoreAccount: true } : { phone: cleanPhone }
+      );
 
       if (res.success && res.data) {
         const { rider, token, applicationStatus } = res.data;
@@ -57,7 +75,9 @@ export default function DeliveryLoginScreen() {
       }
     } catch (err) {
       console.error('Rider login failed', err);
-      if (err.response?.status === 404) {
+      if (err.response?.data?.code === 'ACCOUNT_PENDING_DELETION') {
+        setRestoreState({ scheduledFor: err.response.data.data?.scheduledFor, otpSent: false });
+      } else if (err.response?.status === 404) {
         setNotRegisteredError(true);
         toast.error('No partner account found with this number. Please register first.');
       } else {
@@ -153,6 +173,26 @@ export default function DeliveryLoginScreen() {
               />
             </div>
 
+            {restoreState && (
+              <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-left space-y-2">
+                <p className="text-[12px] text-amber-800 font-medium">
+                  {restoreState.otpSent
+                    ? 'Enter the OTP we just sent, then tap Verify & Login to restore your account.'
+                    : `This account is scheduled for deletion${restoreState.scheduledFor ? ` on ${new Date(restoreState.scheduledFor).toLocaleDateString()}` : ''}. Restore it to keep delivering?`}
+                </p>
+                {!restoreState.otpSent && (
+                  <button
+                    type="button"
+                    disabled={isLoading}
+                    onClick={sendRestoreOtp}
+                    className="w-full py-2.5 rounded-xl btn-primary-gradient text-white font-bold text-[12px] shadow-sm cursor-pointer disabled:opacity-50"
+                  >
+                    Send OTP to restore account
+                  </button>
+                )}
+              </div>
+            )}
+
             {notRegisteredError && (
               <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-left space-y-2">
                 <p className="text-[12px] text-amber-800 font-medium">
@@ -188,6 +228,7 @@ export default function DeliveryLoginScreen() {
               onClick={() => {
                 setShowOtpStep(false);
                 setNotRegisteredError(false);
+                setRestoreState(null);
               }}
               className="w-full py-2 text-center text-xs font-bold text-slate-500 hover:text-slate-800 cursor-pointer"
             >

@@ -9,6 +9,8 @@ import AdminUser from '../models/AdminUser.js';
 import { sendTokens, generateAccessToken } from '../utils/token.utils.js';
 import { sendOtpSms } from '../utils/sms.util.js';
 import logger from '../utils/logger.js';
+import DeliveryPartner from '../models/DeliveryPartner.js';
+import { restoreAccount, anonymiseCustomer, isDeletionActive } from '../utils/accountDeletion.util.js';
 
 // 1. Send OTP
 export const sendOtp = async (req, res) => {
@@ -20,6 +22,14 @@ export const sendOtp = async (req, res) => {
       const accountExists = await Vendor.exists({ phone });
       if (!accountExists) {
         return res.status(404).json({ success: false, message: 'Vendor account not found. Please register.' });
+      }
+    }
+
+    if (purpose === 'delete_account') {
+      const Model = role === 'delivery_partner' ? DeliveryPartner : role === 'customer' ? User : null;
+      const account = Model ? await Model.findOne({ phone }).select('accountDeletion').lean() : null;
+      if (!account || isDeletionActive(account)) {
+        return res.status(404).json({ success: false, message: 'Account not found' });
       }
     }
 
@@ -82,9 +92,22 @@ export const verifyOtpOnly = async (phone, otp, purpose, role) => {
 // 2. Customer Login & Instant Registration
 export const customerLogin = async (req, res) => {
   try {
-    const { phone, otp, referralCode: inputReferralCode, name: inputName } = req.body;
+    const { phone, otp, referralCode: inputReferralCode, name: inputName, restoreAccount: wantsRestore } = req.body;
     let user = await User.findOne({ phone });
     let isNewUser = false;
+
+    // Account in its 30-day deletion grace period: ask before restoring.
+    // Checked before the OTP is consumed so the same OTP can be resent with restoreAccount=true.
+    const pendingDeletion = user?.accountDeletion?.status === 'PENDING';
+    const graceExpired = pendingDeletion && user.accountDeletion.scheduledFor <= new Date();
+    if (pendingDeletion && !graceExpired && !wantsRestore) {
+      return res.status(403).json({
+        success: false,
+        code: 'ACCOUNT_PENDING_DELETION',
+        message: 'This account is scheduled for deletion. Restore it to continue.',
+        data: { scheduledFor: user.accountDeletion.scheduledFor },
+      });
+    }
 
     // Validate referral code for NEW customers BEFORE consuming the OTP
     const cleanReferralCode = typeof inputReferralCode === 'string' ? inputReferralCode.trim().toUpperCase() : '';
@@ -102,6 +125,16 @@ export const customerLogin = async (req, res) => {
     }
 
     await verifyOtpOnly(phone, otp, 'login', 'customer');
+
+    if (pendingDeletion) {
+      if (graceExpired) {
+        // Sweep hasn't run yet — finish the deletion and sign this number up fresh.
+        await anonymiseCustomer(user);
+        user = null;
+      } else {
+        await restoreAccount(user);
+      }
+    }
 
     // Direct registration: If customer does not exist, create account instantly!
     if (!user) {
@@ -325,7 +358,7 @@ export const refreshAccessToken = async (req, res) => {
     if (!account) account = await Vendor.findById(decoded.id);
     if (!account) account = await AdminUser.findById(decoded.id);
 
-    if (!account) {
+    if (!account || isDeletionActive(account)) {
       return res.status(403).json({ message: 'Account not found' });
     }
 

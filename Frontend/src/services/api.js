@@ -1008,6 +1008,9 @@ export const UserAPI = {
     const res = await apiClient.get('/user/me');
     return res.data;
   },
+  getDeletionEligibility: async () => (await apiClient.get('/user/me/deletion-eligibility')).data,
+  // body: { mode: 'IMMEDIATE'|'GRACE', otp, reason, acknowledgeForfeit }
+  deleteAccount: async (body) => (await apiClient.delete('/user/me', { data: body })).data,
   // Signed, short-lived QR payload — render locally, never send it to a
   // third-party QR-image service.
   getQrToken: async () => {
@@ -1550,6 +1553,8 @@ export const DeliveryAPI = {
     const res = await apiClient.patch('/delivery/profile', data);
     return res.data;
   },
+  getDeletionEligibility: async () => (await apiClient.get('/delivery/profile/deletion-eligibility')).data,
+  deleteAccount: async (body) => (await apiClient.delete('/delivery/profile', { data: body })).data,
   toggleAvailability: async (data) => {
     const res = await apiClient.patch('/delivery/availability', data);
     return res.data;

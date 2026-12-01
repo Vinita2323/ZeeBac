@@ -12,6 +12,8 @@ export default function AuthOTPScreen() {
   const [verified, setVerified] = useState(false);
   const [statusText, setStatusText] = useState('');
   const [error, setError] = useState('');
+  // Set when the account is in its 30-day deletion grace period: { otp, scheduledFor }
+  const [restorePrompt, setRestorePrompt] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
   const inputRefs = useRef([]);
   const navigate = useNavigate();
@@ -53,7 +55,7 @@ export default function AuthOTPScreen() {
     }
   };
 
-  const triggerVerify = async (otpString) => {
+  const triggerVerify = async (otpString, { restoreAccount = false } = {}) => {
     if (otpString.length !== 4 || isLoading) return;
 
     try {
@@ -69,6 +71,7 @@ export default function AuthOTPScreen() {
           otp: otpString,
           referralCode,
           name: fullName || undefined,
+          ...(restoreAccount ? { restoreAccount: true } : {}),
         });
       }
 
@@ -151,6 +154,10 @@ export default function AuthOTPScreen() {
         openCustomerHome();
       }
     } catch (err) {
+      if (err.response?.data?.code === 'ACCOUNT_PENDING_DELETION') {
+        setRestorePrompt({ otp: otpString, scheduledFor: err.response.data.data?.scheduledFor });
+        return;
+      }
       setError(err.response?.data?.message || 'Invalid OTP. Please try again.');
       setIsShake(true);
       setTimeout(() => setIsShake(false), 500);
@@ -272,6 +279,37 @@ export default function AuthOTPScreen() {
             )}
           </button>
         </form>
+
+        {restorePrompt && (
+          <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl text-[13px] text-slate-700 space-y-3 animate-reveal">
+            <p>
+              This account is scheduled for deletion
+              {restorePrompt.scheduledFor ? ` on ${new Date(restorePrompt.scheduledFor).toLocaleDateString()}` : ''}.
+              Restore it to keep using ZeeBac?
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => navigate(-1)}
+                className="flex-1 py-2 rounded-lg font-bold bg-white border border-slate-200 text-slate-600 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isLoading}
+                onClick={() => {
+                  const { otp: savedOtp } = restorePrompt;
+                  setRestorePrompt(null);
+                  triggerVerify(savedOtp, { restoreAccount: true });
+                }}
+                className="flex-1 py-2 rounded-lg font-bold bg-primary text-white cursor-pointer disabled:opacity-50"
+              >
+                Restore account
+              </button>
+            </div>
+          </div>
+        )}
 
         {error && (
           <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-red-600 text-[13px] font-medium flex items-center gap-2 animate-reveal">

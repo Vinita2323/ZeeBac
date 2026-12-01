@@ -8,6 +8,7 @@ import useQrCode from '../../../hooks/useQrCode';
 import { getBiometricSupportStatus, describeBiometricUnsupportedReason, registerBiometricCredential } from '../../../utils/biometric.util';
 import LoanComingSoonModal from '../components/LoanComingSoonModal';
 import LogoutConfirmModal from '../../../components/common/LogoutConfirmModal';
+import DeleteAccountModal from '../../../components/common/DeleteAccountModal';
 import useLanguageStore from '../../../store/useLanguageStore';
 import StoreBillsSubView from '../components/StoreBillsSubView';
 import OnlineOrdersSubView from '../components/OnlineOrdersSubView';
@@ -59,6 +60,7 @@ export default function ProfileScreen({ forcedSection = null }) {
 
   const [showLoanModal, setShowLoanModal] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  const [showDeleteAccount, setShowDeleteAccount] = useState(false);
 
   const handleConfirmLogout = () => {
     setShowLogoutConfirm(false);
@@ -621,6 +623,13 @@ export default function ProfileScreen({ forcedSection = null }) {
           <span className="material-symbols-outlined text-[18px]">logout</span>
           {t('Logout Account')}
         </button>
+        <button
+          onClick={() => setShowDeleteAccount(true)}
+          className="hidden lg:flex w-full mt-2 py-2 text-[12.5px] text-red-500 hover:text-red-700 font-semibold cursor-pointer items-center justify-center gap-1"
+        >
+          <span className="material-symbols-outlined text-[16px]">person_remove</span>
+          {t('Delete Account')}
+        </button>
         </div>
 
         {/* Right column (desktop): settings groups */}
@@ -787,6 +796,13 @@ export default function ProfileScreen({ forcedSection = null }) {
           <span className="material-symbols-outlined text-[18px]">logout</span>
           {t('Logout Account')}
         </button>
+        <button
+          onClick={() => setShowDeleteAccount(true)}
+          className="lg:hidden w-full py-2 text-[12.5px] text-red-500 hover:text-red-700 font-semibold cursor-pointer flex items-center justify-center gap-1"
+        >
+          <span className="material-symbols-outlined text-[16px]">person_remove</span>
+          {t('Delete Account')}
+        </button>
 
       </main>
 
@@ -850,6 +866,16 @@ export default function ProfileScreen({ forcedSection = null }) {
         message="Are you sure you want to log out of your ZeeBac account?"
         confirmLabel={t('Log Out')}
         cancelLabel={t('Cancel')}
+      />
+
+      <DeleteAccountModal
+        isOpen={showDeleteAccount}
+        onClose={() => setShowDeleteAccount(false)}
+        role="customer"
+        phone={currentUser?.phone || profile?.phone}
+        getEligibility={UserAPI.getDeletionEligibility}
+        deleteAccount={UserAPI.deleteAccount}
+        onDeleted={() => { setShowDeleteAccount(false); logout('customer'); window.location.replace('/login'); }}
       />
 
       <BottomNavBar />

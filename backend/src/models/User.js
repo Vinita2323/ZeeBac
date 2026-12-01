@@ -165,6 +165,17 @@ const userSchema = new mongoose.Schema(
     refreshToken: {
       type: String,
     },
+    // Account deletion (self-service). PENDING = deactivated, restorable by OTP
+    // until scheduledFor; DELETED = personal data anonymised, no recovery.
+    accountDeletion: {
+      status: { type: String, enum: ['NONE', 'PENDING', 'DELETED'], default: 'NONE', index: true },
+      mode: { type: String, enum: ['IMMEDIATE', 'GRACE', null], default: null },
+      reason: { type: String, default: '', trim: true, maxlength: 500 },
+      requestedAt: Date,
+      scheduledFor: { type: Date, index: true },
+      deletedAt: Date,
+      restoredAt: Date,
+    },
     fcmTokens: [{ type: String }],  // FCM push notification tokens (multiple devices)
     security: {
       biometricEnabled: { type: Boolean, default: false },

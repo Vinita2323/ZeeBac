@@ -29,6 +29,8 @@ import { LATE_CANCEL_STAGES } from '../utils/pointsPolicy.util.js';
 import { getIO } from '../socket/index.js';
 import { haversineDistanceMeters } from '../utils/geo.util.js';
 import { enrichOrderItems } from '../utils/orderItemEnricher.util.js';
+import { restoreAccount, anonymiseRider } from '../utils/accountDeletion.util.js';
+import { verifyOtpOnly } from './auth.controller.js';
 
 const safeSocketEmit = (room, event, data) => {
   try {
@@ -272,14 +274,37 @@ export const deliveryRegister = async (req, res) => {
 // ─────────────────────────────────────────────────────────────
 export const deliveryLogin = async (req, res) => {
   try {
-    const { phone } = req.body;
+    const { phone, otp, restoreAccount: wantsRestore } = req.body;
 
     if (!phone || !/^\d{10}$/.test(String(phone).replace(/\D/g, ''))) {
       return res.status(400).json({ success: false, message: 'Please provide a valid 10-digit mobile number' });
     }
 
     const cleanPhone = String(phone).replace(/\D/g, '').slice(-10);
-    const rider = await DeliveryPartner.findOne({ phone: cleanPhone });
+    let rider = await DeliveryPartner.findOne({ phone: cleanPhone });
+
+    // Account in its 30-day deletion grace period
+    if (rider?.accountDeletion?.status === 'PENDING') {
+      if (rider.accountDeletion.scheduledFor <= new Date()) {
+        await anonymiseRider(rider); // sweep hasn't run yet — finish the deletion
+        rider = null;
+      } else if (!wantsRestore) {
+        return res.status(403).json({
+          success: false,
+          code: 'ACCOUNT_PENDING_DELETION',
+          message: 'This account is scheduled for deletion. Restore it to continue.',
+          data: { scheduledFor: rider.accountDeletion.scheduledFor },
+        });
+      } else {
+        // Restoring requires a server-verified OTP
+        try {
+          await verifyOtpOnly(cleanPhone, String(otp || ''), 'login', 'delivery_partner');
+        } catch (otpErr) {
+          return res.status(400).json({ success: false, message: otpErr.message });
+        }
+        await restoreAccount(rider);
+      }
+    }
 
     if (!rider) {
       return res.status(404).json({

@@ -6,6 +6,7 @@ import { toast } from 'react-hot-toast';
 import { validateVehicleNo, validateUpi } from '../../../utils/documentValidators';
 import { playDeliveryOrderAlarm } from '../../../utils/voiceUtils';
 import LogoutConfirmModal from '../../../components/common/LogoutConfirmModal';
+import DeleteAccountModal from '../../../components/common/DeleteAccountModal';
 
 import useSupportConfig, { toTelHref } from '../../../hooks/useSupportConfig';
 
@@ -22,6 +23,7 @@ export default function DeliveryProfileScreen() {
   const [showAgreementModal, setShowAgreementModal] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [showDeleteAccount, setShowDeleteAccount] = useState(false);
 
   // Edit fields
   const [editName, setEditName] = useState(rider?.name || '');
@@ -430,6 +432,13 @@ export default function DeliveryProfileScreen() {
             <span className="material-symbols-outlined text-[20px]">logout</span>
             <span>Logout Partner Account</span>
           </button>
+          <button
+            onClick={() => setShowDeleteAccount(true)}
+            className="w-full mt-2 py-2 text-[12.5px] text-red-500 hover:text-red-700 font-semibold flex items-center justify-center gap-1 cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-[16px]">person_remove</span>
+            <span>Delete Partner Account</span>
+          </button>
         </div>
 
         {/* ─── 8. BRAND FOOTER ─── */}
@@ -558,6 +567,20 @@ export default function DeliveryProfileScreen() {
         title="Confirm Logout"
         message="Are you sure you want to log out of your Delivery Partner account?"
         confirmLabel="Log Out"
+      />
+
+      <DeleteAccountModal
+        isOpen={showDeleteAccount}
+        onClose={() => setShowDeleteAccount(false)}
+        role="delivery_partner"
+        phone={rider?.phone || fullProfile?.phone}
+        getEligibility={DeliveryAPI.getDeletionEligibility}
+        deleteAccount={DeliveryAPI.deleteAccount}
+        onDeleted={() => {
+          setShowDeleteAccount(false);
+          logout();
+          navigate('/delivery/login');
+        }}
       />
     </div>
   );

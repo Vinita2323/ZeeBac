@@ -54,6 +54,7 @@ import { getRechargePlans, processMobileRecharge, getMyRecharges } from '../cont
 import { protect, requireRole } from '../middlewares/auth.middleware.js';
 import { otpLimiter, pinLimiter } from '../middlewares/rateLimit.middleware.js';
 import { upload } from '../middlewares/multer.middleware.js';
+import { getCustomerDeletionStatus, deleteCustomerAccount } from '../controllers/accountDeletion.controller.js';
 import { getMyBnplInterest, registerBnplInterest } from '../controllers/bnpl.controller.js';
 
 const router = express.Router();
@@ -64,6 +65,8 @@ router.use(requireRole('customer'));
 
 // Profile & Bank Linking
 router.get('/me', getUserProfile);
+router.get('/me/deletion-eligibility', getCustomerDeletionStatus);
+router.delete('/me', otpLimiter, deleteCustomerAccount);
 router.post('/bank-account/send-otp', otpLimiter, sendUserBankOtp);
 router.put('/me/linked-account', updateLinkedAccount);
 

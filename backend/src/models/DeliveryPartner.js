@@ -198,6 +198,17 @@ const deliveryPartnerSchema = new mongoose.Schema(
       updatedAt: Date,
     },
     // Firebase Cloud Messaging device tokens (rider app push notifications)
+    // Account deletion (self-service). PENDING = deactivated, restorable by OTP
+    // until scheduledFor; DELETED = personal data anonymised, no recovery.
+    accountDeletion: {
+      status: { type: String, enum: ['NONE', 'PENDING', 'DELETED'], default: 'NONE', index: true },
+      mode: { type: String, enum: ['IMMEDIATE', 'GRACE', null], default: null },
+      reason: { type: String, default: '', trim: true, maxlength: 500 },
+      requestedAt: Date,
+      scheduledFor: { type: Date, index: true },
+      deletedAt: Date,
+      restoredAt: Date,
+    },
     fcmTokens: { type: [String], default: [] },
     activeOrderId: {
       type: mongoose.Schema.Types.ObjectId,

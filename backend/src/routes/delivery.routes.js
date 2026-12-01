@@ -29,6 +29,8 @@ import {
   checkInRiderGig,
 } from '../controllers/delivery.controller.js';
 
+import { getRiderDeletionStatus, deleteRiderAccount } from '../controllers/accountDeletion.controller.js';
+import { otpLimiter } from '../middlewares/rateLimit.middleware.js';
 import { getRiderUpdatesFeed, getRiderNotifications, markRiderNotificationRead, markAllRiderNotificationsRead, saveRiderFcmToken } from '../controllers/riderUpdates.controller.js';
 
 const router = express.Router();
@@ -47,6 +49,8 @@ router.get('/status', getDeliveryStatus);
 router.post('/resubmit', resubmitApplication);
 router.get('/profile', getDeliveryProfile);
 router.patch('/profile', updateDeliveryProfile);
+router.get('/profile/deletion-eligibility', getRiderDeletionStatus);
+router.delete('/profile', otpLimiter, deleteRiderAccount);
 router.patch('/availability', toggleAvailability);
 router.patch('/location', updateDeliveryLocation);
 

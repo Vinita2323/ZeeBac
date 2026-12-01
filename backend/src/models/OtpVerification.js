@@ -11,12 +11,12 @@ const otpVerificationSchema = new mongoose.Schema({
   },
   purpose: {
     type: String,
-    enum: ['signup', 'login', 'reset', 'bank_update'],
+    enum: ['signup', 'login', 'reset', 'bank_update', 'delete_account'],
     required: true,
   },
   role: {
     type: String,
-    enum: ['customer', 'vendor', 'admin'],
+    enum: ['customer', 'vendor', 'admin', 'delivery_partner'],
     required: true,
   },
   attempts: {

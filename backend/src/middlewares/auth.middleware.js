@@ -2,6 +2,7 @@ import jwt from 'jsonwebtoken';
 import logger from '../utils/logger.js';
 import Vendor from '../models/Vendor.js';
 import User from '../models/User.js';
+import DeliveryPartner from '../models/DeliveryPartner.js';
 
 // Protect routes — verify accessToken
 export const protect = async (req, res, next) => {
@@ -24,6 +25,25 @@ export const protect = async (req, res, next) => {
       _id: decoded.id || decoded._id,
       id: decoded.id || decoded._id
     };
+
+    // Access tokens live for 30 days, so a deleted / deactivated account must be
+    // rejected here rather than waiting for the token to expire.
+    const DeletableModel = decoded.role === 'delivery_partner' ? DeliveryPartner
+      : decoded.role === 'customer' ? User : null;
+    if (DeletableModel) {
+      let gone = false;
+      try {
+        gone = await DeletableModel.exists({
+          _id: req.user.id,
+          'accountDeletion.status': { $in: ['PENDING', 'DELETED'] },
+        });
+      } catch (lookupErr) {
+        logger.warn(`[protect middleware] deletion check skipped: ${lookupErr.message}`);
+      }
+      if (gone) {
+        return res.status(401).json({ success: false, code: 'ACCOUNT_DELETED', message: 'This account has been deleted' });
+      }
+    }
     next();
   } catch (error) {
     logger.error(`[protect middleware] Token failed: ${error.message}`);
