@@ -2,10 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { OrderAPI } from '../../../services/api';
 import useAuthStore from '../../../store/useAuthStore';
+import useCartStore from '../../../store/useCartStore';
 import { getSocket } from '../../../services/socket';
 import { playNotificationChime } from '../../../utils/voiceUtils';
 import { openOrderRazorpayCheckout } from '../../../utils/razorpayOrderCheckout';
 import PayAtStoreCard from '../components/PayAtStoreCard';
+import StoreUpiPaymentCard from '../components/StoreUpiPaymentCard';
 import LiveOrderTrackingModal from '../../../components/common/LiveOrderTrackingModal';
 import BottomNavBar from '../components/common/BottomNavBar';
 
@@ -33,6 +35,9 @@ export default function OrderTrackingScreen() {
   const rawWalletBalance = useAuthStore((state) => state.walletBalance) || 0;
   const walletBalance = Math.round((Number(rawWalletBalance) || 0) * 100) / 100;
   const updateBalance = useAuthStore((state) => state.updateBalance);
+  // Cleared only when a payment for this order is confirmed — an abandoned
+  // checkout leaves the customer's basket exactly as it was.
+  const clearCart = useCartStore((state) => state.clearCart);
 
   const [order, setOrder] = useState(() => location.state?.initialOrder || null);
   const [isLoading, setIsLoading] = useState(!location.state?.initialOrder);
@@ -80,6 +85,7 @@ export default function OrderTrackingScreen() {
       onVerified: (updatedOrder) => {
         setOrder(updatedOrder);
         setPendingRazorpay(null);
+        clearCart();
         playNotificationChime('incoming');
       },
     });
@@ -331,6 +337,13 @@ export default function OrderTrackingScreen() {
 
   const isDelivered = order.orderStatus === 'DELIVERED';
   const isCancelled = order.orderStatus === 'CANCELLED';
+  // The order row is created before the payment goes through. Until it is paid,
+  // the store has not received it, so it must not be presented as a placed order.
+  const isAwaitingPayment =
+    ['ONLINE', 'RAZORPAY', 'UPI', 'UPI_INTENT'].includes(order.paymentMethod) &&
+    order.paymentStatus !== 'PAID' &&
+    !isCancelled &&
+    !isDelivered;
   const isRiderAssigned = [
     'RIDER_ASSIGNED',
     'ARRIVED_AT_PICKUP',
@@ -415,7 +428,9 @@ export default function OrderTrackingScreen() {
           )}
 
           <h2 className="font-display font-black text-[20px] text-slate-900">
-            {isDelivered
+            {isAwaitingPayment
+              ? 'Payment Pending — Order Not Placed Yet'
+              : isDelivered
               ? order.fulfillmentType === 'pickup'
                 ? 'Order Picked Up Successfully!'
                 : 'Order Delivered Successfully!'
@@ -546,7 +561,8 @@ export default function OrderTrackingScreen() {
           !isCancelled && (
             <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 space-y-2.5 shadow-2xs">
               <p className="text-[12.5px] font-bold text-amber-900">
-                Payment pending: your order is sent to the store once payment is received.
+                Payment pending: the store has not received this order yet. It is placed only once the
+                payment is received, and it is dropped automatically if the payment is not completed.
               </p>
               <button
                 type="button"
@@ -556,6 +572,20 @@ export default function OrderTrackingScreen() {
                 Complete Payment ₹{formatCurrency(order.finalPayableAmount)}
               </button>
             </div>
+          )}
+
+        {/* Store Pickup paid online: direct UPI intent into the store's own UPI ID */}
+        {order.paymentMethod === 'UPI_INTENT' &&
+          order.paymentStatus !== 'PAID' &&
+          !isCancelled &&
+          Number(order.finalPayableAmount) > 0 && (
+            <StoreUpiPaymentCard
+              order={order}
+              onPaid={(updated) => {
+                setOrder((prev) => ({ ...prev, ...updated }));
+                clearCart();
+              }}
+            />
           )}
 
         {/* Store Pickup: Pay at Store */}
@@ -789,6 +819,10 @@ export default function OrderTrackingScreen() {
                   ? 'Pay on Delivery (Cash/UPI):'
                   : order.paymentMethod === 'ONLINE'
                   ? 'Total Paid (Online):'
+                  : order.paymentMethod === 'UPI_INTENT'
+                  ? order.paymentStatus === 'PAID'
+                    ? 'Paid to Store (UPI):'
+                    : 'Pay to Store (UPI):'
                   : order.paymentMethod === 'ZEEBAC_POINTS'
                   ? 'Total Paid (Points):'
                   : `Total Paid (${order.paymentMethod}):`}

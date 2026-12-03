@@ -574,11 +574,22 @@ export default function OnlineOrdersSubView({ onBack, t = (k, d) => d || k }) {
               const canRateVendor = order.orderStatus !== 'PLACED' && !isCancelled;
               const canRateRider = isDelivered && !isPickup;
 
+              // The order row is written before the payment completes. Until the money
+              // is in, the store has not received it and it is not a placed order.
+              const isAwaitingPayment =
+                ['ONLINE', 'RAZORPAY', 'UPI', 'UPI_INTENT'].includes(order.paymentMethod) &&
+                order.paymentStatus !== 'PAID' &&
+                isActive;
+
               let statusBadgeClass = 'bg-slate-100 text-slate-700 border-slate-200';
               let statusIcon = 'schedule';
               let statusText = order.orderStatus;
 
-              if (order.orderStatus === 'PLACED') {
+              if (isAwaitingPayment) {
+                statusBadgeClass = 'bg-orange-50 text-orange-800 border-orange-300';
+                statusIcon = 'payments';
+                statusText = 'Payment Pending';
+              } else if (order.orderStatus === 'PLACED') {
                 statusBadgeClass = 'bg-amber-50 text-amber-800 border-amber-200';
                 statusIcon = 'hourglass_top';
                 statusText = 'Waiting for Store';
@@ -766,6 +777,16 @@ export default function OnlineOrdersSubView({ onBack, t = (k, d) => d || k }) {
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
+                      {isAwaitingPayment && (
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/orders/${order.orderId}`)}
+                          className="px-2.5 py-1 rounded-lg bg-orange-600 hover:bg-orange-700 text-white text-[10.5px] font-bold cursor-pointer transition-colors"
+                        >
+                          Complete Payment
+                        </button>
+                      )}
+
                       {order.orderStatus === 'PLACED' && (
                         <button
                           type="button"

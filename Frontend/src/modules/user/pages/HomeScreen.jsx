@@ -69,6 +69,12 @@ const demoShops = [
   }
 ];
 
+const UNPAID_METHODS = ['ONLINE', 'RAZORPAY', 'UPI', 'UPI_INTENT'];
+
+// True while the customer still owes the payment that places the order.
+const isOrderAwaitingPayment = (order) =>
+  UNPAID_METHODS.includes(order?.paymentMethod) && order?.paymentStatus !== 'PAID';
+
 export default function HomeScreen() {
   const navigate = useNavigate();
   const { language, setLanguage, t } = useLanguageStore();
@@ -85,6 +91,9 @@ export default function HomeScreen() {
   const [vendors, setVendors] = useState([]);
   const [recentVendors, setRecentVendors] = useState([]);
   const [activeOrder, setActiveOrder] = useState(null);
+  // An order row exists before the gateway / UPI payment completes. Until the money
+  // is in, it is NOT a placed order and must never be shown as one.
+  const isAwaitingPayment = Boolean(activeOrder) && isOrderAwaitingPayment(activeOrder);
   const [isLoading, setIsLoading] = useState(true);
   const [location, setLocation] = useState(null);
   const [homeSearchQuery, setHomeSearchQuery] = useState('');
@@ -396,18 +405,24 @@ export default function HomeScreen() {
         {activeOrder && (
           <div
             onClick={() => navigate(`/orders/${activeOrder.orderId}`)}
-            className="bg-gradient-to-r from-purple-900 via-indigo-950 to-purple-900 text-white p-3.5 lg:p-5 rounded-2xl lg:rounded-3xl shadow-md border border-purple-400/30 flex items-center justify-between gap-3 cursor-pointer hover:border-purple-300 transition-all active:scale-[0.99]"
+            className={`text-white p-3.5 lg:p-5 rounded-2xl lg:rounded-3xl shadow-md border flex items-center justify-between gap-3 cursor-pointer transition-all active:scale-[0.99] ${
+              isAwaitingPayment
+                ? 'bg-gradient-to-r from-amber-600 via-orange-600 to-amber-600 border-amber-300/40 hover:border-amber-200'
+                : 'bg-gradient-to-r from-purple-900 via-indigo-950 to-purple-900 border-purple-400/30 hover:border-purple-300'
+            }`}
           >
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-10 h-10 rounded-xl bg-purple-500/25 border border-purple-400/40 flex items-center justify-center text-amber-300 shrink-0">
                 <span className="material-symbols-outlined text-[22px]">
-                  {activeOrder.fulfillmentType === 'pickup' ? 'storefront' : 'two_wheeler'}
+                  {isAwaitingPayment ? 'hourglass_top' : activeOrder.fulfillmentType === 'pickup' ? 'storefront' : 'two_wheeler'}
                 </span>
               </div>
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5 flex-wrap">
                   <span className={`text-[9.5px] font-black uppercase tracking-wider px-1.5 py-0.2 rounded ${
-                    activeOrder.orderStatus === 'DELIVERED'
+                    isAwaitingPayment
+                      ? 'bg-white text-amber-700'
+                      : activeOrder.orderStatus === 'DELIVERED'
                       ? 'bg-emerald-500 text-white'
                       : activeOrder.orderStatus === 'OUT_FOR_DELIVERY' || activeOrder.orderStatus === 'PICKED_UP'
                       ? 'bg-amber-400 text-purple-950 animate-pulse'
@@ -417,7 +432,9 @@ export default function HomeScreen() {
                       ? 'bg-purple-300 text-purple-950'
                       : 'bg-white/20 text-white'
                   }`}>
-                    {activeOrder.orderStatus === 'READY_FOR_PICKUP'
+                    {isAwaitingPayment
+                      ? 'Payment Pending'
+                      : activeOrder.orderStatus === 'READY_FOR_PICKUP'
                       ? (activeOrder.fulfillmentType === 'pickup' ? 'Ready at Counter' : 'Ready for Pickup')
                       : activeOrder.orderStatus === 'OUT_FOR_DELIVERY' || activeOrder.orderStatus === 'PICKED_UP'
                       ? 'Out for Delivery'
@@ -429,18 +446,26 @@ export default function HomeScreen() {
                       ? 'Delivered'
                       : 'Order Placed'}
                   </span>
-                  <span className="text-[10.5px] text-purple-200 font-mono">#{activeOrder.orderId}</span>
+                  <span className={`text-[10.5px] font-mono ${isAwaitingPayment ? 'text-amber-100' : 'text-purple-200'}`}>
+                    #{activeOrder.orderId}
+                  </span>
                 </div>
                 <p className="font-display font-black text-[13px] text-white truncate mt-0.5">
                   {activeOrder.storeName || 'Partner Store'}
                 </p>
-                <p className="text-[10.5px] text-purple-200 truncate">
-                  ₹{activeOrder.finalPayableAmount || activeOrder.totalAmount} • {activeOrder.items?.length || 1} items
+                <p className={`text-[10.5px] truncate ${isAwaitingPayment ? 'text-amber-100' : 'text-purple-200'}`}>
+                  {isAwaitingPayment
+                    ? `₹${activeOrder.finalPayableAmount || activeOrder.totalAmount} not paid yet — order not placed`
+                    : `₹${activeOrder.finalPayableAmount || activeOrder.totalAmount} • ${activeOrder.items?.length || 1} items`}
                 </p>
               </div>
             </div>
-            <div className="shrink-0 flex items-center gap-1 bg-white text-purple-900 font-black text-[11.5px] px-3 py-1.5 rounded-xl shadow-xs">
-              <span>Track</span>
+            <div
+              className={`shrink-0 flex items-center gap-1 bg-white font-black text-[11.5px] px-3 py-1.5 rounded-xl shadow-xs ${
+                isAwaitingPayment ? 'text-amber-700' : 'text-purple-900'
+              }`}
+            >
+              <span>{isAwaitingPayment ? 'Pay Now' : 'Track'}</span>
               <span className="material-symbols-outlined text-[14px]">arrow_forward</span>
             </div>
           </div>

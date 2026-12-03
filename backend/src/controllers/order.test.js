@@ -616,6 +616,67 @@ describe('Order System & Product-Level Cashback Model', () => {
     expect(deliveredOrder.cashbackSettled).toBe(true);
   });
 
+  it('pays store pickup with a direct UPI intent into the store owner UPI (never Razorpay)', async () => {
+    const { vendor, customer } = await setupStoreAndCustomer();
+
+    const req = {
+      user: { id: customer._id.toString(), role: 'customer' },
+      body: {
+        vendorZeebacId: vendor.zeebacId,
+        fulfillmentType: 'pickup',
+        paymentMethod: 'ONLINE',
+        items: [{ name: 'Samosa (4 pcs)', price: 80, quantity: 2, cashbackPercentage: 10 }],
+      },
+    };
+    const res = makeRes();
+    await createOrder(req, res);
+    expect(res.status).toHaveBeenCalledWith(201);
+
+    const { order, upiDetails, razorpay } = res.json.mock.calls[0][0].data;
+    // Money goes straight to the store, like buying at the counter: no gateway order.
+    expect(order.paymentMethod).toBe('UPI_INTENT');
+    expect(order.paymentStatus).toBe('PENDING');
+    expect(razorpay).toBeNull();
+    expect(order.razorpay?.orderId).toBeFalsy();
+    expect(order.financials.settlementStatus).toBe('NOT_APPLICABLE');
+
+    expect(upiDetails.payeeVpa).toBe('supermarket@upi');
+    expect(order.upiDetails.payeeVpa).toBe('supermarket@upi');
+    expect(upiDetails.upiUri).toContain('pa=supermarket%40upi');
+    expect(upiDetails.upiUri).toContain(`am=${order.finalPayableAmount.toFixed(2)}`);
+
+    // The customer confirms with a UTR and the store is then notified.
+    const resVerify = makeRes();
+    await verifyOrderUpiPayment(
+      { user: { id: customer._id.toString(), role: 'customer' }, params: { orderId: order.orderId }, body: { utr: '123456789012' } },
+      resVerify
+    );
+    expect(resVerify.status).toHaveBeenCalledWith(200);
+    expect(resVerify.json.mock.calls[0][0].data.order.paymentStatus).toBe('PAID');
+  });
+
+  it('refuses online store pickup when the store has no UPI ID and points the customer to the counter', async () => {
+    const { vendor, customer } = await setupStoreAndCustomer();
+    await Vendor.updateOne({ _id: vendor._id }, { $unset: { upiId: '', 'bankDetails.upiId': '' } });
+
+    const res = makeRes();
+    await createOrder(
+      {
+        user: { id: customer._id.toString(), role: 'customer' },
+        body: {
+          vendorZeebacId: vendor.zeebacId,
+          fulfillmentType: 'pickup',
+          paymentMethod: 'ONLINE',
+          items: [{ name: 'Samosa (4 pcs)', price: 80, quantity: 2, cashbackPercentage: 10 }],
+        },
+      },
+      res
+    );
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json.mock.calls[0][0].code).toBe('STORE_UPI_UNAVAILABLE');
+    expect(await Order.countDocuments()).toBe(0);
+  });
+
   it('executes end-to-end Scheduled Delivery flow: custom date & time -> accept -> ready -> rider assign -> deliver', async () => {
     const { vendor, customer } = await setupStoreAndCustomer();
 

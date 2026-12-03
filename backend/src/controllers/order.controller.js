@@ -344,13 +344,19 @@ export const createOrder = async (req, res) => {
     const deliveryOtp = Math.floor(1000 + Math.random() * 9000).toString();
     const pickupOtp = Math.floor(1000 + Math.random() * 9000).toString();
 
-    // ── Centralized collection ──
-    // Every online cart payment goes to the ADMIN Razorpay account (no direct-to-seller UPI).
+    // ── Collection routing ──
+    // DELIVERY: every online cart payment goes to the ADMIN Razorpay account.
+    // PICKUP:   the customer is buying directly from the store, so an online
+    //           payment is a DIRECT UPI INTENT into the STORE OWNER's own UPI ID
+    //           (no Razorpay, no admin collection) — exactly like paying at the
+    //           counter. Settlement is NOT_APPLICABLE: the store already has the money.
     // CASH = COD for delivery, or pay-at-store (seller bills in store) for pickup.
-    const payeeVpa = '';
+    const isPickupOrder = fulfillmentType === 'pickup';
+    const storeVpa = (vendor.upiId || vendor.bankDetails?.upiId || '').trim();
     const payeeName = vendor.storeName || 'ZeeBac Store';
     const txnRef = orderId;
-    const upiUri = '';
+    let payeeVpa = '';
+    let upiUri = '';
 
     let resolvedPaymentMethod = 'ONLINE';
     let initialPaymentStatus = 'PENDING';
@@ -364,6 +370,19 @@ export const createOrder = async (req, res) => {
     } else if (finalPayableAmount === 0) {
       resolvedPaymentMethod = 'ZEEBAC_POINTS';
       initialPaymentStatus = 'PAID';
+    } else if (isPickupOrder) {
+      if (!storeVpa) {
+        return res.status(400).json({
+          success: false,
+          code: 'STORE_UPI_UNAVAILABLE',
+          message: `${payeeName} has not added a UPI ID yet, so online payment is unavailable for store pickup. Please choose "Pay on Store Pickup" and pay at the counter.`,
+        });
+      }
+      resolvedPaymentMethod = 'UPI_INTENT';
+      payeeVpa = storeVpa;
+      upiUri = `upi://pay?pa=${encodeURIComponent(payeeVpa)}&pn=${encodeURIComponent(payeeName)}&am=${encodeURIComponent(
+        finalPayableAmount.toFixed(2)
+      )}&cu=INR&tr=${encodeURIComponent(txnRef)}&tn=${encodeURIComponent(`ZeeBac Pickup ${orderId}`)}`;
     }
 
     // Create the Razorpay order up-front so a gateway failure aborts before any points are debited.
@@ -485,7 +504,9 @@ export const createOrder = async (req, res) => {
         ...(razorpayOrder ? { razorpay: { orderId: razorpayOrder.id, status: 'CREATED' } } : {}),
         financials: {
           commissionPercent: charges.sellerCommissionPercent,
-          settlementStatus: fulfillmentType === 'pickup' && resolvedPaymentMethod === 'CASH' ? 'NOT_APPLICABLE' : 'PENDING',
+          // Pickup paid at the counter (cash) or straight into the store's UPI never
+          // passes through admin, so there is nothing to settle back to the seller.
+          settlementStatus: isPickupOrder && ['CASH', 'UPI_INTENT'].includes(resolvedPaymentMethod) ? 'NOT_APPLICABLE' : 'PENDING',
         },
       });
 
@@ -575,7 +596,9 @@ export const createOrder = async (req, res) => {
         referenceType: 'Order',
       }).catch(() => {});
     } else {
-      logger.info(`[createOrder] Order #${orderId} created with PENDING UPI payment. Store notification held until Razorpay payment is captured.`);
+      logger.info(
+        `[createOrder] Order #${orderId} created with PENDING payment (${resolvedPaymentMethod}). Store notification held until payment is confirmed.`
+      );
     }
 
     logger.info(`[Order] Created: ${orderId} | Customer: ${customer.zeebacId} | Payable: ₹${finalPayableAmount} | Points Earned: ${totalCashbackPoints}`);
@@ -585,7 +608,10 @@ export const createOrder = async (req, res) => {
       message: 'Order placed successfully',
       data: {
         order: createdOrder,
-        upiDetails: null,
+        upiDetails:
+          resolvedPaymentMethod === 'UPI_INTENT'
+            ? { payeeVpa, payeeName, txnRef, upiUri, amount: finalPayableAmount }
+            : null,
         razorpay: razorpayOrder
           ? {
               keyId: process.env.RAZORPAY_KEY_ID,

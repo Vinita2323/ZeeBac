@@ -748,7 +748,8 @@ export default function CartScreen() {
       // ── CASE 3: ONLINE PAYMENT via Razorpay (collected into ZeeBac admin account) ──
       if ((order.paymentMethod === 'ONLINE' || order.paymentMethod === 'RAZORPAY') && res.data.razorpay) {
         const rzp = { ...res.data.razorpay, orderId: order.orderId };
-        clearCart();
+        // The cart is kept until the payment is confirmed on the tracking screen,
+        // so an abandoned payment never loses the customer their basket.
         setIsProcessing(false);
         navigateToOrderTracking(order, { pendingRazorpay: rzp });
         return;
@@ -760,7 +761,16 @@ export default function CartScreen() {
       navigateToOrderTracking(order);
     } catch (err) {
       console.error('Order checkout error', err);
-      alert(err.response?.data?.message || 'Unable to process order right now. Please try again.');
+      const data = err.response?.data;
+      // Store pickup can only be paid into the store's own UPI. If the store has
+      // not added a UPI ID, fall the customer back to paying at the counter.
+      if (data?.code === 'STORE_UPI_UNAVAILABLE') {
+        setPaymentMethod('Cash');
+        alert(data.message || 'This store has not added a UPI ID yet. Please pay at the store counter on pickup.');
+        setIsProcessing(false);
+        return;
+      }
+      alert(data?.message || 'Unable to process order right now. Please try again.');
       setIsProcessing(false);
     }
   };
@@ -1745,7 +1755,9 @@ export default function CartScreen() {
                     ? 'Pay at Store Selected'
                     : 'COD Selected'
                   : paymentMethod === 'Online'
-                  ? 'Online Selected'
+                  ? isPickup
+                    ? 'Store UPI Selected'
+                    : 'Online Selected'
                   : 'Points Selected'}
               </span>
             </div>
@@ -1811,16 +1823,20 @@ export default function CartScreen() {
                         paymentMethod === 'Online' ? 'bg-indigo-600 text-white shadow-xs' : 'bg-indigo-100 text-indigo-700'
                       }`}
                     >
-                      <span className="material-symbols-outlined text-[20px]">credit_card</span>
+                      <span className="material-symbols-outlined text-[20px]">{isPickup ? 'account_balance_wallet' : 'credit_card'}</span>
                     </div>
                     <div>
                       <div className="flex items-center gap-1.5">
-                        <p className="font-bold text-[13px] text-slate-900">Pay Online</p>
+                        <p className="font-bold text-[13px] text-slate-900">{isPickup ? 'Pay by UPI to Store' : 'Pay Online'}</p>
                         <span className="text-[10px] font-extrabold bg-purple-100 text-purple-800 px-1.5 py-0.5 rounded">
-                          Secure via Razorpay
+                          {isPickup ? 'Direct to Store UPI' : 'Secure via Razorpay'}
                         </span>
                       </div>
-                      <p className="text-[11px] text-slate-500">UPI (GPay, PhonePe, Paytm), Cards, Netbanking, Wallets</p>
+                      <p className="text-[11px] text-slate-500">
+                        {isPickup
+                          ? `Opens GPay / PhonePe / Paytm and pays ${effectiveVendor?.storeName || 'the store'} directly — just like buying at the counter`
+                          : 'UPI (GPay, PhonePe, Paytm), Cards, Netbanking, Wallets'}
+                      </p>
                     </div>
                   </div>
                   <div
@@ -1914,8 +1930,10 @@ export default function CartScreen() {
                 </>
               ) : paymentMethod === 'Online' ? (
                 <>
-                  <span className="material-symbols-outlined text-[18px]">credit_card</span>
-                  <span>Pay ₹{formatCurrency(finalPayableAmount)} Online</span>
+                  <span className="material-symbols-outlined text-[18px]">{isPickup ? 'bolt' : 'credit_card'}</span>
+                  <span>
+                    Pay ₹{formatCurrency(finalPayableAmount)} {isPickup ? 'via Store UPI' : 'Online'}
+                  </span>
                 </>
               ) : (
                 <>
@@ -2226,7 +2244,7 @@ export default function CartScreen() {
                 </div>
                 <div>
                   <h3 className="font-display font-black text-[15px] text-slate-900">
-                    Direct UPI Intent Payment
+                    Pay the Store by UPI
                   </h3>
                   <p className="text-[11px] text-slate-500">Order #{upiIntentData.orderId}</p>
                 </div>
@@ -2263,7 +2281,7 @@ export default function CartScreen() {
             {/* Payee UPI ID display & copy (Clean single row, No QR / Barcode) */}
             <div className="flex items-center justify-between p-3 bg-slate-50 rounded-xl border border-slate-200/80 text-[12px]">
               <div className="flex items-center gap-2">
-                <span className="text-slate-500 font-medium">Merchant UPI:</span>
+                <span className="text-slate-500 font-medium">Store UPI:</span>
                 <span className="font-mono font-bold text-slate-900">{upiIntentData.payeeVpa}</span>
               </div>
               <button

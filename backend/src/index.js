@@ -13,6 +13,7 @@ import { startFraudScanScheduler } from './utils/fraudDetection.util.js';
 import { startDuesScheduler } from './utils/orderDues.util.js';
 import { startAccountDeletionSweep } from './utils/accountDeletion.util.js';
 import { startSubscriptionActivationSweep } from './utils/subscriptionQueue.util.js';
+import { startUnpaidOrderExpirySweep } from './utils/unpaidOrderExpiry.util.js';
 import './models/RewardConfig.js';
 
 const PORT = process.env.PORT || 5000;
@@ -40,6 +41,10 @@ connectDB().then(() => {
 
   // Anonymises accounts whose 30-day deletion grace period has ended
   startAccountDeletionSweep();
+
+  // Cancels checkouts where the customer never completed the payment, so an
+  // unpaid order can never sit in the app looking like a placed order
+  startUnpaidOrderExpirySweep();
 
   // Load admin's "hide stores at 0 coins" switch before serving store searches
   refreshZeroCoinGate();
