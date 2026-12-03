@@ -10,7 +10,7 @@ import StepBusiness from './steps/StepBusiness';
 import StepDocuments from './steps/StepDocuments';
 import StepReview from './steps/StepReview';
 import ReviewChangesScreen from './ReviewChangesScreen';
-import { validateGst, validateFssai, validateAadhaar, validatePan } from '../../../../utils/documentValidators';
+import { validateGst, validateFssai, validateAadhaar, validatePan, validateUpi, validateIfsc, validateAccountNumber } from '../../../../utils/documentValidators';
 import { isFoodSector, isManufacturerOrWholesaler } from '../../../../utils/vendorSectorUtils';
 
 const STEP_LABELS = ['Account', 'Business', 'Documents', 'Review'];
@@ -30,6 +30,8 @@ const emptyFormData = {
   panNumber: '',
   businessContactNumber: '',
   businessEmail: '',
+  upiId: '',
+  bankDetails: { accountHolderName: '', bankName: '', accountNumber: '', ifscCode: '' },
   address: { fullAddress: '', landmark: '', city: '', state: '', pincode: '' },
   lat: null,
   lng: null,
@@ -65,6 +67,13 @@ const vendorToFormData = (vendor) => ({
   panNumber: vendor.panNumber || '',
   businessContactNumber: vendor.businessContactNumber || '',
   businessEmail: vendor.businessEmail || '',
+  upiId: vendor.upiId || vendor.bankDetails?.upiId || '',
+  bankDetails: {
+    accountHolderName: vendor.bankDetails?.accountHolderName || '',
+    bankName: vendor.bankDetails?.bankName || '',
+    accountNumber: vendor.bankDetails?.accountNumber || '',
+    ifscCode: vendor.bankDetails?.ifscCode || '',
+  },
   address: {
     fullAddress: vendor.address?.fullAddress || '',
     landmark: vendor.address?.landmark || '',
@@ -112,11 +121,13 @@ const buildPayload = (data) => {
     'panNumber',
     'businessContactNumber',
     'businessEmail',
+    'upiId',
   ];
   scalarFields.forEach(f => {
     if (data[f] !== undefined && data[f] !== null) payload.append(f, data[f]);
   });
   payload.append('address', JSON.stringify(data.address));
+  payload.append('bankDetails', JSON.stringify({ ...data.bankDetails, upiId: data.upiId || '' }));
   payload.append('businessHours', JSON.stringify(data.businessHours));
   if (data.lat != null) payload.append('lat', data.lat);
   if (data.lng != null) payload.append('lng', data.lng);
@@ -291,6 +302,39 @@ export default function VendorOnboardingWizard({ mode = 'register' }) {
 
     const panErr = validatePan(data.panNumber);
     if (panErr) next.panNumber = t(panErr);
+
+    // Payment collection: a UPI ID, or full bank details. Customers pay the store
+    // directly at pickup, so a store with neither cannot be paid.
+    const bank = data.bankDetails || {};
+    const upi = (data.upiId || '').trim();
+    const holder = (bank.accountHolderName || '').trim();
+    const accNo = (bank.accountNumber || '').trim();
+    const ifsc = (bank.ifscCode || '').trim();
+
+    if (upi) {
+      const upiErr = validateUpi(upi);
+      if (upiErr) next.upiId = t(upiErr);
+    }
+    if (accNo) {
+      const accErr = validateAccountNumber(accNo);
+      if (accErr) next['bankDetails.accountNumber'] = t(accErr);
+    }
+    if (ifsc) {
+      const ifscErr = validateIfsc(ifsc);
+      if (ifscErr) next['bankDetails.ifscCode'] = t(ifscErr);
+    }
+
+    const hasBank = Boolean(holder && accNo && ifsc);
+    if (!upi && !hasBank) {
+      if (holder || accNo || ifsc) {
+        if (!holder) next['bankDetails.accountHolderName'] = t('Enter the account holder name');
+        if (!accNo) next['bankDetails.accountNumber'] = t('Enter the account number');
+        if (!ifsc) next['bankDetails.ifscCode'] = t('Enter the IFSC code');
+        next.payoutDetails = t('Complete your bank details, or give a UPI ID instead.');
+      } else {
+        next.payoutDetails = t('Add your UPI ID, or your full bank details. Customers pay your store directly at pickup, so at least one is required.');
+      }
+    }
 
     setErrors(next);
     return Object.keys(next).length === 0;

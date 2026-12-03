@@ -81,6 +81,17 @@ export default function StepReview({ data, account, onEdit, onSubmit, isSubmitti
         <Row label="Map Pin" value={data.lat && data.lng ? `${data.lat.toFixed(5)}, ${data.lng.toFixed(5)}` : null} />
       </SectionCard>
 
+      <SectionCard title="Payment Details" icon="account_balance_wallet" onEdit={() => onEdit(3)}>
+        <Row label="UPI ID" value={data.upiId || null} />
+        <Row label="Account Holder" value={data.bankDetails?.accountHolderName || null} />
+        <Row label="Bank" value={data.bankDetails?.bankName || null} />
+        <Row
+          label="Account Number"
+          value={data.bankDetails?.accountNumber ? `XXXX${String(data.bankDetails.accountNumber).slice(-4)}` : null}
+        />
+        <Row label="IFSC" value={data.bankDetails?.ifscCode || null} />
+      </SectionCard>
+
       <SectionCard title={isB2B ? "Enterprise Profile" : "Store"} icon="photo_library" onEdit={() => onEdit(3)}>
         <Row label={isB2B ? "Company Logo" : "Logo"} value={data.storeLogo ? '✓ Uploaded' : (isB2B ? 'Optional' : null)} />
         {!isB2B && (

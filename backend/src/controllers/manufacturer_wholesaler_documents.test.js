@@ -43,6 +43,7 @@ describe('Manufacturer and Wholesaler Document Requirements Test Suite', () => {
       const vendorDoc = {
         storeName: 'Sunrise Manufacturing Ltd',
         businessType: 'Manufacturer',
+        upiId: 'sunrise@okaxis',
         category: 'Textiles & Garments',
         cashbackRate: 5,
         gstNumber: '27AAAAA0000A1Z5',
@@ -83,6 +84,7 @@ describe('Manufacturer and Wholesaler Document Requirements Test Suite', () => {
       const foodManufacturer = {
         storeName: 'Royal Spices & Food Processors',
         businessType: 'Manufacturer',
+        upiId: 'royalspices@okicici',
         category: 'Food & Spices',
         cashbackRate: 5,
         gstNumber: '23AAAAA0000A1Z5',
@@ -108,6 +110,7 @@ describe('Manufacturer and Wholesaler Document Requirements Test Suite', () => {
       const wholesalerDoc = {
         storeName: 'Metro Wholesale Trading Co.',
         businessType: 'Wholesaler',
+        bankDetails: { accountHolderName: 'Metro Wholesale', accountNumber: '123456789012', ifscCode: 'HDFC0001234' },
         category: 'Consumer Goods',
         cashbackRate: 3,
         gstNumber: '07AAAAA0000A1Z5',
@@ -147,6 +150,7 @@ describe('Manufacturer and Wholesaler Document Requirements Test Suite', () => {
       const retailerDoc = {
         storeName: 'Verma Provisions',
         businessType: 'Retailer',
+        upiId: 'verma@okhdfcbank',
         shopType: 'Independent Store',
         aadhaarNumber: '234123412346',
         category: 'Grocery',
@@ -182,6 +186,7 @@ describe('Manufacturer and Wholesaler Document Requirements Test Suite', () => {
         body: {
           storeName: 'Seth Organic Agro Industries',
           businessType: 'Manufacturer',
+          upiId: 'sethagro@okaxis',
           category: 'Food & Spices',
           cashbackRate: 5,
           gstNumber: '29ABCDE1234F1Z5',
@@ -245,6 +250,7 @@ describe('Manufacturer and Wholesaler Document Requirements Test Suite', () => {
         body: {
           storeName: 'Mittal Wholesale Traders',
           businessType: 'Wholesaler',
+          bankDetails: JSON.stringify({ accountHolderName: 'Mittal Traders', accountNumber: '987654321098', ifscCode: 'ICIC0004321' }),
           category: 'Textiles & Garments',
           // Note: NO cashbackRate passed!
           gstNumber: '07ABCDE1234F1Z5',

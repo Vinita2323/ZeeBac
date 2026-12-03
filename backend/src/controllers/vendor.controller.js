@@ -24,7 +24,7 @@ import GstFiling from '../models/GstFiling.js';
 import bcrypt from 'bcryptjs';
 import {
   validateGst, validateFssai, validatePan, validateAadhaar, normalizeAadhaar, normalizePan, validateAccountNumber, validateIfsc, validateUpi,
-  collectDocumentErrors, normalizeGst, normalizeFssai, normalizeAccountNumber, normalizeIfsc,
+  collectDocumentErrors, normalizeGst, normalizeFssai, normalizeAccountNumber, normalizeIfsc, normalizeUpi,
 } from '../utils/documentValidators.js';
 import { ensureVendorWelcomeCoins } from '../utils/vendorWelcomeCoins.util.js';
 import { isZeroCoinGateEnabled, syncVendorCoinBalance } from '../utils/vendorCoinSync.util.js';
@@ -86,7 +86,9 @@ export const getVendorDocNumberErrors = (body = {}) => {
     ['panNumber', validatePan, body.panNumber, {}],
     ['accountNumber', validateAccountNumber, acc, {}],
     ['ifscCode', validateIfsc, bank.ifscCode, { required: Boolean(normalizeAccountNumber(acc)) && bank.ifscCode !== undefined }],
-    ['upiId', validateUpi, bank.upiId, {}],
+    // A UPI ID may arrive as bankDetails.upiId (profile / payout form) or as a
+    // top-level upiId (onboarding) — check whichever one was sent.
+    ['upiId', validateUpi, bank.upiId !== undefined ? bank.upiId : body.upiId, {}],
   ]);
 };
 
@@ -196,6 +198,41 @@ export const applyApplicationFields = (vendor, body = {}, files = {}) => {
     }
     if (typeof hoursObj === 'object' && hoursObj !== null) {
       vendor.businessHours = { ...(vendor.businessHours?.toObject ? vendor.businessHours.toObject() : vendor.businessHours), ...hoursObj };
+    }
+  }
+
+  // How the store gets paid. A UPI ID lets the customer app show a pay-to-store
+  // QR / UPI intent at pickup; bank details are used for payouts. At least one of
+  // the two is required before the application can be submitted.
+  if (body.upiId !== undefined) vendor.upiId = normalizeUpi(body.upiId);
+
+  if (body.bankDetails !== undefined) {
+    let bank = body.bankDetails;
+    if (typeof bank === 'string') {
+      try {
+        bank = JSON.parse(bank);
+      } catch {
+        bank = null;
+      }
+    }
+    if (bank && typeof bank === 'object') {
+      if (!vendor.bankDetails) vendor.bankDetails = {};
+      if (bank.upiId !== undefined) vendor.bankDetails.upiId = normalizeUpi(bank.upiId);
+      if (bank.accountHolderName !== undefined) vendor.bankDetails.accountHolderName = String(bank.accountHolderName).trim();
+      if (bank.bankName !== undefined) vendor.bankDetails.bankName = String(bank.bankName).trim();
+      if (bank.accountNumber !== undefined) vendor.bankDetails.accountNumber = normalizeAccountNumber(bank.accountNumber);
+      if (bank.ifscCode !== undefined) vendor.bankDetails.ifscCode = normalizeIfsc(bank.ifscCode);
+    }
+  }
+
+  // A UPI ID given on either field is kept in both, so the pickup QR and the
+  // payout screens always read the same value.
+  if (body.upiId !== undefined || body.bankDetails !== undefined) {
+    const vpa = normalizeUpi(vendor.upiId) || normalizeUpi(vendor.bankDetails?.upiId);
+    if (vpa) {
+      if (!vendor.bankDetails) vendor.bankDetails = {};
+      vendor.upiId = vpa;
+      vendor.bankDetails.upiId = vpa;
     }
   }
 

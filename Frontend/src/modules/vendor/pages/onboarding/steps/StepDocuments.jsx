@@ -238,6 +238,71 @@ export default function StepDocuments({ data, update, errors }) {
           Documents are stored securely and are only visible to Zeebac's verification team.
         </p>
       </div>
+
+      {/* How you get paid — UPI ID or bank details, at least one */}
+      <div className="space-y-4 pt-1 border-t border-gray-100">
+        <div className="pt-4">
+          <h2 className="text-[16px] font-black text-gray-900 flex items-center gap-2">
+            <span className="material-symbols-outlined text-[#7c3aed] text-[20px]">account_balance_wallet</span>
+            How you get paid <span className="text-rose-500">*</span>
+          </h2>
+          <p className="text-[12.5px] text-gray-500 mt-1">
+            Customers pay your store directly when they collect an order, so we need your UPI ID to show
+            them a pay-to-store QR. Give your UPI ID or your full bank details — at least one is required.
+          </p>
+        </div>
+
+        {errors.payoutDetails && (
+          <p className="text-[12px] font-semibold text-rose-600 flex items-center gap-1.5 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2.5">
+            <span className="material-symbols-outlined text-[16px]">error</span>
+            {errors.payoutDetails}
+          </p>
+        )}
+
+        <NumberField
+          label="UPI ID"
+          value={data.upiId}
+          onChange={(v) => update('upiId', v.replace(/\s/g, ''))}
+          placeholder="yourstore@okaxis"
+          error={errors.upiId}
+          hint="Used for the pay-at-store QR customers scan at your counter."
+        />
+
+        <div className="text-[11.5px] font-bold text-gray-400 uppercase tracking-wider text-center">or bank details</div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <NumberField
+            label="Account Holder Name"
+            value={data.bankDetails?.accountHolderName}
+            onChange={(v) => update('bankDetails', { ...data.bankDetails, accountHolderName: v })}
+            placeholder="As printed on the passbook"
+            error={errors['bankDetails.accountHolderName']}
+          />
+          <NumberField
+            label="Bank Name"
+            value={data.bankDetails?.bankName}
+            onChange={(v) => update('bankDetails', { ...data.bankDetails, bankName: v })}
+            placeholder="State Bank of India"
+          />
+          <NumberField
+            label="Account Number"
+            value={data.bankDetails?.accountNumber}
+            onChange={(v) => update('bankDetails', { ...data.bankDetails, accountNumber: v.replace(/\s/g, '') })}
+            placeholder="123456789012"
+            inputMode="numeric"
+            maxLength={18}
+            error={errors['bankDetails.accountNumber']}
+          />
+          <NumberField
+            label="IFSC Code"
+            value={data.bankDetails?.ifscCode}
+            onChange={(v) => update('bankDetails', { ...data.bankDetails, ifscCode: v.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 11) })}
+            placeholder="SBIN0001234"
+            maxLength={11}
+            error={errors['bankDetails.ifscCode']}
+          />
+        </div>
+      </div>
     </div>
   );
 }

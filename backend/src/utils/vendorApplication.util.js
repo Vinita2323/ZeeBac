@@ -32,6 +32,11 @@ export const TRACKED_FIELD_PATHS = [
   'documents.gstCertificate.fileUrl',
   'documents.shopLicense.fileUrl',
   'documents.cancelledCheque.fileUrl',
+  'upiId',
+  'bankDetails.upiId',
+  'bankDetails.accountHolderName',
+  'bankDetails.accountNumber',
+  'bankDetails.ifscCode',
   'documents.panCard.fileUrl',
   'documents.additionalDoc.fileUrl',
   'fssaiNumber',
@@ -86,6 +91,31 @@ export const isManufacturerOrWholesaler = (businessType) => {
   const t = String(businessType).trim().toLowerCase();
   return t === 'manufacturer' || t === 'wholesaler' || t === 'distributor';
 };
+
+/**
+ * How the store gets paid. Every store must give at least ONE of:
+ *   - a UPI ID  → the customer's app can show a pay-to-store QR / UPI intent
+ *   - full bank details (account holder, account number, IFSC) → payouts by transfer
+ * Without one of these a store pickup cannot be collected at the counter.
+ */
+export const getPayoutDetails = (vendorDoc = {}) => {
+  const bank = vendorDoc.bankDetails?.toObject ? vendorDoc.bankDetails.toObject() : vendorDoc.bankDetails || {};
+  const trim = (v) => String(v ?? '').trim();
+  const upiId = trim(vendorDoc.upiId) || trim(bank.upiId);
+  const accountHolderName = trim(bank.accountHolderName);
+  const accountNumber = trim(bank.accountNumber);
+  const ifscCode = trim(bank.ifscCode);
+  const hasBank = Boolean(accountHolderName && accountNumber && ifscCode);
+  return { upiId, accountHolderName, accountNumber, ifscCode, hasUpi: Boolean(upiId), hasBank };
+};
+
+export const hasPayoutDetails = (vendorDoc) => {
+  const { hasUpi, hasBank } = getPayoutDetails(vendorDoc);
+  return hasUpi || hasBank;
+};
+
+export const PAYOUT_DETAILS_REQUIRED_MESSAGE =
+  'Add your UPI ID, or your full bank details (account holder name, account number and IFSC). Customers pay the store directly at pickup, so at least one of these is required.';
 
 export function validateApplicationComplete(vendorDoc) {
   const missing = [];
@@ -143,6 +173,16 @@ export function validateApplicationComplete(vendorDoc) {
         missing.push('GST Certificate (required for Chain & Brand)');
       }
     }
+  }
+
+  // Payment collection: UPI ID or full bank details — at least one.
+  if (!hasPayoutDetails(vendorDoc)) {
+    const { accountNumber, ifscCode, accountHolderName } = getPayoutDetails(vendorDoc);
+    missing.push(
+      accountNumber || ifscCode || accountHolderName
+        ? 'Complete bank details (account holder name, account number and IFSC) — or a UPI ID instead'
+        : 'UPI ID or bank details (needed to collect payment from customers)'
+    );
   }
 
   return missing;
