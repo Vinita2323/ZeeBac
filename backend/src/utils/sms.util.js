@@ -14,7 +14,10 @@ import logger from './logger.js';
 //   - in production, sending throws instead of silently no-op'ing — an
 //     unconfigured SMS provider in production must never look like success.
 
-const DEFAULT_URL = 'http://cloud.smsindiahub.in/vendorsms/pushsms.aspx';
+// The current SendSMS API. The older /vendorsms/pushsms.aspx endpoint takes
+// only user+password and has NO DLT template parameter, so the gateway cannot
+// match the message to an approved template and rejects it as invalid text.
+const DEFAULT_URL = 'https://cloud.smsindiahub.in/api/mt/SendSMS';
 const DEFAULT_TEMPLATE =
   'Welcome to the {{APP}} powered by Appzeto.Your OTP for registration is {{OTP}}.BGADEC';
 
@@ -51,18 +54,23 @@ export const sendOtpSms = async (phone, otp) => {
 
   const params = new URLSearchParams({
     APIKey: apiKey,
-    msisdn: mobile,
-    sid: senderId,
-    msg: buildMessage(otp),
-    fl: '0',
-    gwid: process.env.SMS_INDIA_HUB_GWID || '2',
+    senderid: senderId,
+    channel: 'Trans', // transactional route — OTPs must not go via the promo route
+    DCS: '0',
+    flashsms: '0',
+    number: mobile,
+    text: buildMessage(otp),
   });
 
+  // Parameter names are case-sensitive on this gateway.
   const templateId = process.env.SMS_INDIA_HUB_DLT_TEMPLATE_ID;
-  if (templateId) params.set('dlttempid', templateId);
+  if (templateId) params.set('DLTTemplateId', templateId);
 
-  const entityId = process.env.SMS_INDIA_HUB_ENTITY_ID;
-  if (entityId) params.set('entityid', entityId);
+  const peId = process.env.SMS_INDIA_HUB_PE_ID;
+  if (peId) params.set('PEId', peId);
+
+  const route = process.env.SMS_INDIA_HUB_ROUTE;
+  if (route) params.set('route', route);
 
   const url = process.env.SMS_INDIA_HUB_URL || DEFAULT_URL;
   const timeoutMs = Number(process.env.SMS_INDIA_HUB_TIMEOUT_MS) || 10000;
@@ -94,7 +102,12 @@ export const sendOtpSms = async (phone, otp) => {
   const ok = response.ok && (errorCode === undefined ? /success|done/i.test(body) : String(errorCode) === '000');
 
   if (!ok) {
-    logger.error(`[sendOtpSms] SMS India Hub failed for ${phone}: ${body}`);
+    // Log the message we sent alongside the gateway's reply: template
+    // rejections (ErrorCode 024) can only be diagnosed by comparing our text
+    // against the approved DLT template character for character.
+    logger.error(
+      `[sendOtpSms] SMS India Hub failed for ${phone}: ${body} | sent text: ${JSON.stringify(buildMessage('____'))}`
+    );
     throw new Error(parsed?.ErrorMessage || 'Failed to send OTP SMS');
   }
 
