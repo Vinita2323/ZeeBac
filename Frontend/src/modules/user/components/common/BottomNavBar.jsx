@@ -78,8 +78,8 @@ export default function BottomNavBar() {
               to={item.path}
               className={`relative flex flex-col items-center justify-center gap-0.5 transition-all duration-200 active:scale-90 cursor-pointer py-1.5 px-2.5 sm:px-3.5 rounded-2xl flex-1 max-w-[80px] ${
                 isActive
-                  ? 'btn-primary-gradient text-white shadow-md shadow-primary/25 font-semibold'
-                  : 'text-[#7c3aed]/55 hover:text-[#7c3aed] hover:bg-[#7c3aed]/5'
+                  ? 'bg-gradient-to-br from-[#7c3aed] to-[#a855f7] text-white shadow-md shadow-black/30 font-semibold'
+                  : 'text-white/60 hover:text-white hover:bg-white/10'
               }`}
             >
               <div className="relative flex items-center justify-center">
