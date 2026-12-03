@@ -2,6 +2,9 @@
 // Nothing here accepts totals from the client.
 //
 // Rate sources, in order:
+//   • Per-line GST stored on an app order (item.gstPercentage / item.taxAmount),
+//     written at checkout from each product's own rate. This is exact, handles a
+//     cart that mixes rates, and does not change when a product's rate changes.
 //   • Tax recorded on the document (Order.taxAmount / B2BInvoice.gstAmount) —
 //     used only if it matches a valid rate; the item values are tax-exclusive.
 //   • Otherwise each line's product GST rate (Product.gst), with the line
@@ -144,6 +147,40 @@ const byRate = (lines) => {
     m.set(l.rate, cur);
   }
   return [...m.values()].sort((a, b) => a.rate - b.rate);
+};
+
+/**
+ * Prices an app order from the GST stored on its own lines at checkout.
+ * Tax-exclusive: the line value is the taxable value and the tax sits on top.
+ * Returns null when the order predates per-line GST, so the caller falls back.
+ */
+const pricedFromOrderLines = (order) => {
+  const items = order?.items || [];
+  const hasLineGst = items.some((it) => Number(it?.taxAmount) > 0 || Number(it?.gstPercentage) > 0);
+  if (!hasLineGst) return null;
+
+  const lines = [];
+  const problems = [];
+  for (const it of items) {
+    const taxable = r2(Number(it.price || 0) * Number(it.quantity || 0));
+    const rate = Number(it.gstPercentage);
+    if (!isValidGstRate(rate)) {
+      problems.push(`"${it.name || 'Item'}" was billed at GST ${it.gstPercentage}%, which is not a supported rate (${GST_RATES.join('/')}%)`);
+      continue;
+    }
+    lines.push({ name: it.name, quantity: it.quantity, gross: r2(taxable + Number(it.taxAmount || 0)), rate, taxable, tax: r2(Number(it.taxAmount || 0)) });
+  }
+  if (problems.length) return { gross: r2(Number(order.itemTotal || 0) + Number(order.taxAmount || 0)), problem: problems[0] };
+
+  const res = { gross: r2(lines.reduce((sum, l) => sum + l.gross, 0)), rows: byRate(lines) };
+  const lineTax = r2(lines.reduce((sum, l) => sum + l.tax, 0));
+  // The order's own total is the figure the customer paid; flag a drift rather
+  // than silently reporting a different number to the GST portal.
+  if (Math.abs(lineTax - Number(order.taxAmount || 0)) > 1) {
+    res.problem = `Line GST totals ₹${lineTax} but the order recorded ₹${r2(Number(order.taxAmount || 0))}`;
+    delete res.rows;
+  }
+  return res;
 };
 
 const loadProductRates = async (productIds) => {
@@ -329,7 +366,11 @@ export const buildGstReport = async (vendor, period) => {
   };
 
   for (const ord of appOrders) {
-    let priced;
+    let priced = pricedFromOrderLines(ord);
+    if (priced) {
+      pushSale({ doc: ord, number: ord.orderId, source: 'App Order', customerName: ord.customerName || 'Customer', recipient: null, priced, problemPrefix: 'Order' });
+      continue;
+    }
     if (Number(ord.taxAmount) > 0) {
       const taxable = Number(ord.itemTotal) || 0;
       const declared = Number(ord.taxPercentage);

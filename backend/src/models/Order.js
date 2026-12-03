@@ -33,6 +33,19 @@ const orderItemSchema = new mongoose.Schema(
       type: Number,
       default: 0,
     },
+    // GST rate charged on this line, copied from the product at checkout, and the
+    // tax it produced. Stored per line so invoices and GST returns reproduce the
+    // bill exactly even after the product's rate is later changed.
+    gstPercentage: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    taxAmount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
     image: {
       type: String,
       get: sanitizeMediaUrl,

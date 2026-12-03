@@ -175,7 +175,7 @@ export default function ProductsPage() {
       discountPrice: p.discountPrice || '',
       stock: p.stock ?? '',
       unit: p.unit || 'Pcs',
-      gst: p.gst || 5,
+      gst: p.gst ?? 5,
       cashbackPercentage: p.cashbackPercentage || currentVendor?.cashbackRate || 5,
       description: p.description || '',
       image: p.image || null,
@@ -272,7 +272,7 @@ export default function ProductsPage() {
         formData.append('discountPrice', productForm.discountPrice || '');
         formData.append('stock', productForm.stock !== '' ? Number(productForm.stock) : 50);
         formData.append('unit', productForm.unit || 'Pcs');
-        formData.append('gst', productForm.gst ?? 5);
+        formData.append('gst', Number(productForm.gst ?? 5));
         formData.append('cashbackPercentage', Number(productForm.cashbackPercentage || 5));
         formData.append('description', productForm.description || '');
         if (productForm.productId) formData.append('productId', productForm.productId);
@@ -878,6 +878,27 @@ export default function ProductsPage() {
                         <option value="Bottle">Bottle</option>
                       </select>
                     </div>
+                  </div>
+
+                  <div>
+                    <label className="text-[11px] font-bold text-slate-700 uppercase tracking-wider block mb-1">
+                      GST Rate (%)
+                    </label>
+                    <select
+                      value={productForm.gst}
+                      onChange={(e) => updateProductForm('gst', Number(e.target.value))}
+                      className="w-full h-11 px-3 bg-white border border-slate-200 rounded-xl text-[13px] font-bold text-slate-900 focus:outline-none focus:border-purple-600"
+                    >
+                      <option value={0}>0% — exempt / nil rated</option>
+                      <option value={5}>5%</option>
+                      <option value={12}>12%</option>
+                      <option value={18}>18%</option>
+                      <option value={28}>28%</option>
+                      <option value={40}>40%</option>
+                    </select>
+                    <p className="text-[10.5px] text-slate-400 mt-1">
+                      Charged to the customer on this product and used in your GST returns.
+                    </p>
                   </div>
 
                   {/* Batch & Expiry Fields */}

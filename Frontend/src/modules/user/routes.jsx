@@ -4,6 +4,7 @@ import LocationPermissionScreen from './pages/LocationPermissionScreen';
 import HomeScreen from './pages/HomeScreen';
 import ExploreScreen from './pages/ExploreScreen';
 import VendorDetailScreen from './pages/VendorDetailScreen';
+import ProductDetailScreen from './pages/ProductDetailScreen';
 import CreateTransactionScreen from './pages/CreateTransactionScreen';
 import TransactionSuccessScreen from './pages/TransactionSuccessScreen';
 import WalletScreen from './pages/WalletScreen';
@@ -35,6 +36,7 @@ export default function UserRoutes() {
         <Route path="/home" element={<HomeScreen />} />
         <Route path="/explore" element={<ExploreScreen />} />
         <Route path="/vendor-detail" element={<VendorDetailScreen />} />
+        <Route path="/product/:productId" element={<ProductDetailScreen />} />
         <Route path="/chat" element={<ChatScreen />} />
         <Route path="/create-transaction" element={<CreateTransactionScreen />} />
         <Route path="/transaction-success" element={<TransactionSuccessScreen />} />

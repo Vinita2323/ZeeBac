@@ -182,6 +182,54 @@ describe('GST rates', () => {
     expect(d.salesInvoices[0]).toMatchObject({ gstRate: 18, taxableAmount: 500, gstAmount: 90, totalAmount: 590 });
   });
 
+  it('an app order that mixes GST rates is reported slab by slab', async () => {
+    const v = await makeVendor();
+    await Order.collection.insertOne({
+      vendorId: v._id,
+      orderId: 'O-MIX',
+      itemTotal: 550,
+      taxAmount: 46,
+      taxPercentage: 8.36, // blended headline; the lines carry the real rates
+      orderStatus: 'DELIVERED',
+      createdAt: NOV,
+      items: [
+        { name: 'Rice 1kg', price: 100, quantity: 2, gstPercentage: 5, taxAmount: 10 },
+        { name: 'Shampoo', price: 200, quantity: 1, gstPercentage: 18, taxAmount: 36 },
+        { name: 'Fresh Milk', price: 50, quantity: 3, gstPercentage: 0, taxAmount: 0 },
+      ],
+    });
+
+    const d = await report(v);
+    const row = d.salesInvoices.find((r) => r.invoiceNumber === 'O-MIX');
+    // One invoice, several slabs: no single headline rate, each slab listed.
+    expect(row.gstRate).toBeNull();
+    // Nil-rated supplies are reported too — they belong in the return, at ₹0 tax.
+    expect(row.rates.map((r) => r.rate)).toEqual([0, 5, 18]);
+    expect(row.rates.find((r) => r.rate === 0)).toMatchObject({ taxable: 150, tax: 0 });
+    expect(row.rates.find((r) => r.rate === 5)).toMatchObject({ taxable: 200, tax: 10 });
+    expect(row.rates.find((r) => r.rate === 18)).toMatchObject({ taxable: 200, tax: 36 });
+    expect(row.gstAmount).toBe(46);
+    expect(row.taxComplete).toBe(true);
+    expect(d.summary.totalOutputGst).toBe(46);
+    expect(d.issues.some((i) => /O-MIX/.test(i.message))).toBe(false);
+  });
+
+  it('an order whose line GST disagrees with its recorded total is flagged, not guessed', async () => {
+    const v = await makeVendor();
+    await Order.collection.insertOne({
+      vendorId: v._id,
+      orderId: 'O-DRIFT',
+      itemTotal: 200,
+      taxAmount: 50, // the order says 50, the lines say 10
+      orderStatus: 'DELIVERED',
+      createdAt: NOV,
+      items: [{ name: 'Rice', price: 200, quantity: 1, gstPercentage: 5, taxAmount: 10 }],
+    });
+
+    const d = await report(v);
+    expect(d.issues.some((i) => /O-DRIFT/.test(i.message))).toBe(true);
+  });
+
   it('an order whose recorded tax matches no valid rate is flagged', async () => {
     const v = await makeVendor();
     await Order.collection.insertOne({ vendorId: v._id, orderId: 'O-BAD', itemTotal: 500, taxAmount: 37, orderStatus: 'DELIVERED', createdAt: NOV });

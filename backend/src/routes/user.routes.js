@@ -23,6 +23,7 @@ import {
   getCashbackRequestById,
   verifyCashbackRequestCode,
   getVendorProducts,
+  getProductDetail,
   getNearbyVendors,
   getRecentVendors,
   requestWithdrawal,
@@ -87,6 +88,7 @@ router.get('/vendors/category/:name', getVendorsByCategory);
 router.post('/favorites/:vendorId', toggleFavoriteVendor);
 router.get('/favorites', getFavoriteVendors);
 router.get('/vendors/:vendorId/products', getVendorProducts);
+router.get('/products/:productId', getProductDetail);
 
 // Reviews (Phase 7)
 router.get('/vendors/:vendorId/reviews', getVendorReviews);

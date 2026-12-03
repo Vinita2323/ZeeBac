@@ -284,6 +284,14 @@ export default function VendorDetailScreen() {
 
   // Cart store hooks
   const addItem = useCartStore((state) => state.addItem);
+
+  // Full product page. The product we already have is passed along so the page
+  // paints immediately and then refreshes itself from the server.
+  const openProductDetail = (product) => {
+    const id = product?._id || product?.id || product?.productId;
+    if (!id) return;
+    navigate(`/product/${id}`, { state: { product, vendor } });
+  };
   const updateQuantity = useCartStore((state) => state.updateQuantity);
   const getItemQuantity = useCartStore((state) => state.getItemQuantity);
   const cartItemsCount = useCartStore((state) => state.getTotalItemsCount());
@@ -994,7 +1002,11 @@ export default function VendorDetailScreen() {
 
                     {/* Product Details */}
                     <div className="space-y-1 min-w-0">
-                      <h3 className="font-bold text-[13px] sm:text-[13.5px] text-slate-900 leading-snug line-clamp-2 h-[36px]">
+                      <h3
+                        onClick={() => openProductDetail(product)}
+                        title={t('View full product details')}
+                        className="font-bold text-[13px] sm:text-[13.5px] text-slate-900 leading-snug line-clamp-2 h-[36px] cursor-pointer hover:text-primary transition-colors"
+                      >
                         {product.name}
                       </h3>
 
@@ -1188,6 +1200,14 @@ export default function VendorDetailScreen() {
                 <h4 className="font-bold text-[14px] sm:text-[15px] text-white truncate leading-snug">
                   {lightboxProduct.name}
                 </h4>
+                <button
+                  type="button"
+                  onClick={() => openProductDetail(lightboxProduct)}
+                  className="text-[11px] font-bold text-purple-300 hover:text-purple-200 flex items-center gap-0.5 cursor-pointer"
+                >
+                  <span>View full details</span>
+                  <span className="material-symbols-outlined text-[13px]">arrow_forward</span>
+                </button>
                 <div className="flex items-baseline gap-2 pt-0.5">
                   <span className="font-black text-[17px] text-white">
                     ₹{lightboxProduct.price}

@@ -291,7 +291,11 @@ export const lookupVendorById = async (req, res) => {
     // delivery fee / platform fee / GST are set by admin; packaging by the seller.
     const rewardConfig = await RewardConfig.findOne();
     const pricing = getPricingConfig(rewardConfig);
+    // GST is charged per product (Product.gst); this admin rate is only the
+    // fallback for a product that carries no rate of its own, and the flag is
+    // the platform-wide on/off switch.
     vendorObj.platformTaxPercent = pricing.taxPercent;
+    vendorObj.platformTaxEnabled = Boolean(rewardConfig?.enableOrderTax);
     vendorObj.platformFee = { fixed: pricing.platformFeeFixed, percent: pricing.platformFeePercent };
     vendorObj.deliverySettings = {
       ...(vendorObj.deliverySettings || {}),
@@ -1716,6 +1720,54 @@ export const getCashbackRequestById = async (req, res) => {
     res.status(200).json({ success: true, data: request });
   } catch (error) {
     logger.error(`getCashbackRequestById error: ${error.message}`);
+    res.status(500).json({ success: false, message: 'Server Error' });
+  }
+};
+
+/**
+ * One product, for the customer's product detail screen. Returns the store it
+ * belongs to and the GST rate that will be charged on it, so the page can be
+ * opened from a deep link or a refresh without the store page's data.
+ */
+export const getProductDetail = async (req, res) => {
+  try {
+    const { productId } = req.params;
+    const query = mongoose.Types.ObjectId.isValid(productId)
+      ? { $or: [{ _id: productId }, { productId }] }
+      : { productId };
+
+    const product = await Product.findOne({ ...query, isActive: true }).lean();
+    if (!product) return res.status(404).json({ success: false, message: 'This product is no longer available.' });
+
+    const vendor = await Vendor.findById(product.vendorId)
+      .select('storeName zeebacId storeLogo category address city isStoreOpen cashbackRate status')
+      .lean();
+
+    const rewardConfig = await RewardConfig.findOne();
+    const pricing = getPricingConfig(rewardConfig);
+    // Same rule the cart and the order use: the product's own rate, with the
+    // admin rate as the fallback, and nothing at all when tax is switched off.
+    const taxEnabled = Boolean(rewardConfig?.enableOrderTax);
+    const ownRate = Number(product.gst);
+    const gstPercentage = !taxEnabled ? 0 : Number.isFinite(ownRate) && ownRate >= 0 ? ownRate : pricing.taxPercent;
+    const price = Number(product.price) || 0;
+    const gstAmount = Math.round(price * (gstPercentage / 100) * 100) / 100;
+
+    res.status(200).json({
+      success: true,
+      data: {
+        ...product,
+        vendor: vendor || null,
+        tax: {
+          gstPercentage,
+          gstAmountPerUnit: gstAmount,
+          priceWithGst: Math.round((price + gstAmount) * 100) / 100,
+          isExclusive: true,
+        },
+      },
+    });
+  } catch (error) {
+    logger.error(`getProductDetail error: ${error.message}`);
     res.status(500).json({ success: false, message: 'Server Error' });
   }
 };

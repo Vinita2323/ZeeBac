@@ -4,6 +4,16 @@ import { useNavigate } from 'react-router-dom';
 import { OrderAPI } from '../../../services/api';
 import useAuthStore from '../../../store/useAuthStore';
 import useCartStore from '../../../store/useCartStore';
+import { getOrderGstBreakdown, getOrderGstLabel } from '../../../utils/orderGst';
+
+const UNPAID_METHODS = ['ONLINE', 'RAZORPAY', 'UPI', 'UPI_INTENT'];
+
+// True while an order is still waiting for the payment that places it. Until
+// then the store has not received it, so it is not a real order.
+const isAwaitingPayment = (order) =>
+  UNPAID_METHODS.includes(order?.paymentMethod) &&
+  order?.paymentStatus !== 'PAID' &&
+  !['DELIVERED', 'CANCELLED'].includes(order?.orderStatus);
 import { getSocket } from '../../../services/socket';
 import {
   playNotificationChime,
@@ -346,6 +356,11 @@ export default function OnlineOrdersSubView({ onBack, t = (k, d) => d || k }) {
   // Filtered Orders
   const filteredOrders = useMemo(() => {
     return orders.filter((o) => {
+      // 0. An order whose payment never completed was never placed: the store
+      //    never received it. It is not shown here at all — the home screen
+      //    carries it as "Payment Pending" until it is paid or expires.
+      if (isAwaitingPayment(o)) return false;
+
       // 1. Tab filter
       const isDelivered = o.orderStatus === 'DELIVERED';
       const isCancelled = o.orderStatus === 'CANCELLED';
@@ -370,9 +385,10 @@ export default function OnlineOrdersSubView({ onBack, t = (k, d) => d || k }) {
     });
   }, [orders, activeTab, searchQuery]);
 
-  // Active Orders count badge
+  // Active Orders count badge — unpaid checkouts are not orders, so they are
+  // not counted here either.
   const activeCount = useMemo(() => {
-    return orders.filter((o) => !['DELIVERED', 'CANCELLED'].includes(o.orderStatus)).length;
+    return orders.filter((o) => !['DELIVERED', 'CANCELLED'].includes(o.orderStatus) && !isAwaitingPayment(o)).length;
   }, [orders]);
 
   // Format concise single-line items summary for compact order cards
@@ -568,28 +584,24 @@ export default function OnlineOrdersSubView({ onBack, t = (k, d) => d || k }) {
               const isActive = !isDelivered && !isCancelled;
               const isPickup = order.fulfillmentType === 'pickup';
               const isScheduled = order.deliverySchedule?.deliveryType === 'SCHEDULED';
-              const hasOtp = Boolean(order.riderDetails?.deliveryOtp) && isActive;
+              const riderHasOrder = ['RIDER_ASSIGNED', 'ARRIVED_AT_PICKUP', 'PICKED_UP', 'OUT_FOR_DELIVERY', 'ARRIVED_AT_CUSTOMER'].includes(
+                order.orderStatus
+              );
+              const readyAtCounter = ['READY_FOR_PICKUP', 'PICKED_UP'].includes(order.orderStatus);
+              // The handover code appears only when there is someone to hand it to.
+              const hasOtp =
+                Boolean(order.riderDetails?.deliveryOtp) && isActive && (isPickup ? readyAtCounter : riderHasOrder);
+              const rider = !isPickup && riderHasOrder && order.riderDetails?.name ? order.riderDetails : null;
               const canLiveTrack = ['RIDER_ASSIGNED', 'ARRIVED_AT_PICKUP', 'OUT_FOR_DELIVERY', 'ARRIVED_AT_CUSTOMER'].includes(order.orderStatus);
 
               const canRateVendor = order.orderStatus !== 'PLACED' && !isCancelled;
               const canRateRider = isDelivered && !isPickup;
 
-              // The order row is written before the payment completes. Until the money
-              // is in, the store has not received it and it is not a placed order.
-              const isAwaitingPayment =
-                ['ONLINE', 'RAZORPAY', 'UPI', 'UPI_INTENT'].includes(order.paymentMethod) &&
-                order.paymentStatus !== 'PAID' &&
-                isActive;
-
               let statusBadgeClass = 'bg-slate-100 text-slate-700 border-slate-200';
               let statusIcon = 'schedule';
               let statusText = order.orderStatus;
 
-              if (isAwaitingPayment) {
-                statusBadgeClass = 'bg-orange-50 text-orange-800 border-orange-300';
-                statusIcon = 'payments';
-                statusText = 'Payment Pending';
-              } else if (order.orderStatus === 'PLACED') {
+              if (order.orderStatus === 'PLACED') {
                 statusBadgeClass = 'bg-amber-50 text-amber-800 border-amber-200';
                 statusIcon = 'hourglass_top';
                 statusText = 'Waiting for Store';
@@ -703,9 +715,25 @@ export default function OnlineOrdersSubView({ onBack, t = (k, d) => d || k }) {
                         {isPickup ? 'Pickup' : 'Delivery'} • {order.paymentMethod}
                       </span>
 
+                      {rider && (
+                        <span className="text-[10px] font-bold bg-blue-50 text-blue-800 border border-blue-200 px-1.5 py-0.5 rounded-md inline-flex items-center gap-1">
+                          <span className="material-symbols-outlined text-[12px]">two_wheeler</span>
+                          <span>{rider.name}</span>
+                          {rider.phone && (
+                            <a
+                              href={`tel:${rider.phone}`}
+                              onClick={(e) => e.stopPropagation()}
+                              className="font-mono underline decoration-dotted"
+                            >
+                              {rider.phone}
+                            </a>
+                          )}
+                        </span>
+                      )}
+
                       {hasOtp && (
                         <span className="text-[10px] font-mono font-black bg-purple-700 text-white px-2 py-0.5 rounded-md tracking-wider">
-                          OTP {order.riderDetails.deliveryOtp}
+                          {isPickup ? 'Pickup Code' : 'Share OTP'} {order.riderDetails.deliveryOtp}
                         </span>
                       )}
 
@@ -777,16 +805,6 @@ export default function OnlineOrdersSubView({ onBack, t = (k, d) => d || k }) {
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
-                      {isAwaitingPayment && (
-                        <button
-                          type="button"
-                          onClick={() => navigate(`/orders/${order.orderId}`)}
-                          className="px-2.5 py-1 rounded-lg bg-orange-600 hover:bg-orange-700 text-white text-[10.5px] font-bold cursor-pointer transition-colors"
-                        >
-                          Complete Payment
-                        </button>
-                      )}
-
                       {order.orderStatus === 'PLACED' && (
                         <button
                           type="button"
@@ -915,10 +933,32 @@ export default function OnlineOrdersSubView({ onBack, t = (k, d) => d || k }) {
                     ₹{selectedOrderForInvoice.finalPayableAmount || selectedOrderForInvoice.totalAmount}
                   </span>
                 </div>
-                <div className="flex justify-between text-[10px] text-slate-400">
-                  <span>GST (Statutory Included):</span>
-                  <span>₹0 (Inc.)</span>
-                </div>
+                {(() => {
+                  const gst = getOrderGstBreakdown(selectedOrderForInvoice);
+                  if (!(gst.total > 0)) {
+                    return (
+                      <div className="flex justify-between text-[10px] text-slate-400">
+                        <span>GST:</span>
+                        <span>Not applicable</span>
+                      </div>
+                    );
+                  }
+                  return (
+                    <div className="space-y-0.5 pt-0.5 border-t border-dashed border-slate-200">
+                      <div className="flex justify-between text-[10.5px] text-slate-500">
+                        <span>{getOrderGstLabel(selectedOrderForInvoice, 'GST')}:</span>
+                        <span className="font-mono">₹{gst.total}</span>
+                      </div>
+                      {gst.isMixed &&
+                        gst.slabs.map((slab) => (
+                          <div key={slab.rate} className="flex justify-between text-[10px] text-slate-400 pl-2">
+                            <span>GST {slab.rate}% on ₹{slab.taxableValue}</span>
+                            <span className="font-mono">₹{slab.tax}</span>
+                          </div>
+                        ))}
+                    </div>
+                  );
+                })()}
 
                 <div className="bg-purple-100 text-purple-900 rounded-xl p-2.5 text-center mt-2 space-y-0.5">
                   <span className="font-black text-xs block">

@@ -601,11 +601,15 @@ describe('Order System & Product-Level Cashback Model', () => {
     expect(resPay.status).toHaveBeenCalledWith(200);
 
     // 5. Customer shows the pickup code from their app -> Merchant enters it and hands over (DELIVERED) -> Points settled
-    expect(order.riderDetails?.deliveryOtp).toMatch(/^\d{4}$/);
+    // The code is never handed out at checkout; the customer only sees it once
+    // the order is packed and waiting at the counter.
+    expect(order.riderDetails?.deliveryOtp).toBeUndefined();
+    const storedOrder = await Order.findOne({ orderId: order.orderId });
+    expect(storedOrder.riderDetails.deliveryOtp).toMatch(/^\d{4}$/);
     const req5 = {
       user: { id: vendor._id.toString(), role: 'vendor' },
       params: { orderId: order.orderId },
-      body: { status: 'DELIVERED', deliveryOtp: order.riderDetails.deliveryOtp },
+      body: { status: 'DELIVERED', deliveryOtp: storedOrder.riderDetails.deliveryOtp },
     };
     const res5 = makeRes();
     await updateOrderStatus(req5, res5);

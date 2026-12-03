@@ -1235,6 +1235,10 @@ export const UserAPI = {
     const res = await apiClient.get(`/user/vendors/${vendorId}/products`);
     return res.data;
   },
+  getProductDetail: async (productId) => {
+    const res = await apiClient.get(`/user/products/${productId}`);
+    return res.data;
+  },
   // Reviews
   getVendorReviews: async (vendorId) => {
     const res = await apiClient.get(`/user/vendors/${vendorId}/reviews`);

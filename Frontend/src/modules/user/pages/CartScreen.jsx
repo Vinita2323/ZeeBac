@@ -66,6 +66,7 @@ export default function CartScreen() {
     minOrderAmount: 0,
     isDeliveryAvailable: true,
     platformTaxPercent: 5,
+    platformTaxEnabled: true,
     platformFeeFixed: 0,
     platformFeePercent: 0,
   });
@@ -303,6 +304,7 @@ export default function CartScreen() {
             minOrderAmount: Number(v.deliverySettings?.minOrderAmount ?? 0),
             isDeliveryAvailable: v.deliverySettings?.isDeliveryAvailable !== false,
             platformTaxPercent: Number(v.platformTaxPercent ?? 5),
+            platformTaxEnabled: v.platformTaxEnabled !== false,
             platformFeeFixed: Number(v.platformFee?.fixed ?? 0),
             platformFeePercent: Number(v.platformFee?.percent ?? 0),
           });
@@ -386,8 +388,31 @@ export default function CartScreen() {
     isPickup || (storeDeliveryConfig.freeDeliveryAbove > 0 && itemTotal >= storeDeliveryConfig.freeDeliveryAbove);
   const deliveryFee = isPickup ? 0 : qualifiesForFreeDelivery ? 0 : storeDeliveryConfig.deliveryCharge;
   const packagingFee = isPickup ? 0 : storeDeliveryConfig.packagingCharge;
-  const taxRate = storeDeliveryConfig.platformTaxPercent;
-  const taxAmount = Math.round(itemTotal * (taxRate / 100) * 100) / 100;
+  // GST is charged per product (Product.gst). The admin rate is only the fallback
+  // for an item with no rate of its own, and platformTaxEnabled switches it all off.
+  // Mirrors backend utils/orderPricing.util.js — computeItemsTax.
+  const taxEnabled = storeDeliveryConfig.platformTaxEnabled !== false;
+  const fallbackTaxRate = Number(storeDeliveryConfig.platformTaxPercent) || 0;
+  const taxLines = items.map((item) => {
+    const lineTotal = Math.round((Number(item.price) || 0) * (Number(item.quantity) || 0) * 100) / 100;
+    // null / undefined mean the product has no rate of its own, so the admin
+    // rate applies. Number(null) is 0, hence the explicit check.
+    const given = item.gstPercentage !== null && item.gstPercentage !== undefined && item.gstPercentage !== '';
+    const own = Number(item.gstPercentage);
+    const rate = !taxEnabled ? 0 : given && Number.isFinite(own) && own >= 0 ? own : fallbackTaxRate;
+    return { name: item.name, lineTotal, rate, tax: Math.round(lineTotal * (rate / 100) * 100) / 100 };
+  });
+  const taxAmount = Math.round(taxLines.reduce((sum, l) => sum + l.tax, 0) * 100) / 100;
+  // Headline rate for the bill row: the one rate when the cart shares a rate,
+  // otherwise the blended rate across the cart.
+  const distinctTaxRates = [...new Set(taxLines.filter((l) => l.lineTotal > 0).map((l) => l.rate))];
+  const taxRate =
+    distinctTaxRates.length === 1
+      ? distinctTaxRates[0]
+      : itemTotal > 0
+      ? Math.round((taxAmount / itemTotal) * 100 * 100) / 100
+      : 0;
+  const hasMixedTaxRates = distinctTaxRates.length > 1;
   const platformFee =
     Math.round((storeDeliveryConfig.platformFeeFixed + (itemTotal * storeDeliveryConfig.platformFeePercent) / 100) * 100) / 100;
 
@@ -690,6 +715,9 @@ export default function CartScreen() {
           price: item.price,
           quantity: item.quantity,
           cashbackPercentage: item.cashbackPercentage,
+          // Sent for items the server cannot look up; for catalogue products the
+          // server always uses the product's own rate, never this one.
+          gstPercentage: item.gstPercentage,
           image: item.image,
           sku: item.sku || '',
           variant: item.variant || '',
@@ -1593,11 +1621,30 @@ export default function CartScreen() {
             </div>
           )}
 
-          {/* 4. Govt Taxes & Statutory GST (Decided by Admin) */}
+          {/* 4. Govt Taxes & GST — the rate on each product */}
           {taxAmount > 0 && (
-            <div className="flex justify-between items-center text-slate-600">
-              <span>Govt Taxes & GST ({taxRate}%)</span>
-              <span className="font-bold text-slate-900 font-mono">₹{formatCurrency(taxAmount)}</span>
+            <div className="space-y-1">
+              <div className="flex justify-between items-center text-slate-600">
+                <span>Govt Taxes & GST {hasMixedTaxRates ? '(as per item)' : `(${taxRate}%)`}</span>
+                <span className="font-bold text-slate-900 font-mono">₹{formatCurrency(taxAmount)}</span>
+              </div>
+              {hasMixedTaxRates && (
+                <div className="pl-3 space-y-0.5">
+                  {[...new Set(taxLines.filter((l) => l.tax > 0).map((l) => l.rate))]
+                    .sort((a, b) => a - b)
+                    .map((rate) => {
+                      const slab = taxLines.filter((l) => l.rate === rate);
+                      const slabTax = Math.round(slab.reduce((sum, l) => sum + l.tax, 0) * 100) / 100;
+                      const slabValue = Math.round(slab.reduce((sum, l) => sum + l.lineTotal, 0) * 100) / 100;
+                      return (
+                        <div key={rate} className="flex justify-between items-center text-[11px] text-slate-400">
+                          <span>GST {rate}% on ₹{formatCurrency(slabValue)}</span>
+                          <span className="font-mono">₹{formatCurrency(slabTax)}</span>
+                        </div>
+                      );
+                    })}
+                </div>
+              )}
             </div>
           )}
 

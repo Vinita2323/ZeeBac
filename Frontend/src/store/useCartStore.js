@@ -71,6 +71,10 @@ export const useCartStore = create((set, get) => ({
         price: Number(product.price) || 0,
         originalPrice: Number(product.discountPrice ? product.discountPrice : Math.round(Number(product.price) * 1.15)),
         cashbackPercentage: cashbackRate,
+        // The product's own GST rate, charged on this line at checkout. Null (not 0)
+        // when the product has none, so the admin's fallback rate applies instead.
+        gstPercentage: Number.isFinite(Number(product.gst)) ? Number(product.gst) : null,
+        unit: product.unit || '',
         image: product.image || (Array.isArray(product.images) ? product.images[0] : ''),
         sku: product.sku || '',
         variant: product.variant || (product.unit && product.unit !== 'Pcs' ? product.unit : ''),

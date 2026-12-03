@@ -3,6 +3,7 @@ import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { OrderAPI } from '../../../services/api';
 import useAuthStore from '../../../store/useAuthStore';
 import useCartStore from '../../../store/useCartStore';
+import { getOrderGstBreakdown, getOrderGstLabel } from '../../../utils/orderGst';
 import { getSocket } from '../../../services/socket';
 import { playNotificationChime } from '../../../utils/voiceUtils';
 import { openOrderRazorpayCheckout } from '../../../utils/razorpayOrderCheckout';
@@ -352,6 +353,16 @@ export default function OrderTrackingScreen() {
     'ARRIVED_AT_CUSTOMER',
     'DELIVERED',
   ].includes(order.orderStatus);
+  // The handover code is shown only when there is someone to give it to: a rider
+  // who is carrying the order, or a pickup order packed and waiting at the
+  // counter. The server withholds it until then; this keeps the UI in step.
+  const isReadyAtCounter = ['READY_FOR_PICKUP', 'PICKED_UP'].includes(order.orderStatus);
+  const canShowHandoverCode =
+    Boolean(order.riderDetails?.deliveryOtp) &&
+    !isDelivered &&
+    !isCancelled &&
+    (order.fulfillmentType === 'pickup' ? isReadyAtCounter : isRiderAssigned);
+
   const canTrackLiveMap = [
     'RIDER_ASSIGNED',
     'ARRIVED_AT_PICKUP',
@@ -670,37 +681,36 @@ export default function OrderTrackingScreen() {
               </button>
             )}
 
-            {order.riderDetails?.deliveryOtp && !isDelivered && (
+            {canShowHandoverCode && (
               <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-center space-y-0.5">
                 <p className="text-[10.5px] font-bold text-amber-800 uppercase tracking-wider">
                   {order.fulfillmentType === 'pickup'
                     ? 'Show this Pickup Code at the Store Counter'
-                    : 'Share OTP with Rider upon Delivery'}
+                    : `Share this OTP with ${order.riderDetails?.name || 'your rider'} on delivery`}
                 </p>
                 <p className="font-mono font-black text-[22px] text-amber-900 tracking-widest">
                   {order.riderDetails.deliveryOtp}
                 </p>
+                <p className="text-[10px] text-amber-700">Do not share it before you receive your order.</p>
               </div>
             )}
           </div>
         )}
 
-        {/* Pickup/Delivery OTP if generated before rider details are populated */}
-        {(!isRiderAssigned || !order.riderDetails?.name) &&
-          order.riderDetails?.deliveryOtp &&
-          !isDelivered &&
-          !isCancelled && (
-            <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-center space-y-0.5 shadow-2xs">
-              <p className="text-[10.5px] font-bold text-amber-800 uppercase tracking-wider">
-                {order.fulfillmentType === 'pickup'
-                  ? 'Show this Pickup Code at the Store Counter'
-                  : 'Share OTP with Rider upon Delivery'}
-              </p>
-              <p className="font-mono font-black text-[22px] text-amber-900 tracking-widest">
-                {order.riderDetails.deliveryOtp}
-              </p>
-            </div>
-          )}
+        {/* Handover code outside the rider card: a pickup order waiting at the
+            counter, or a delivery whose rider card has no name to show yet. */}
+        {canShowHandoverCode && (!isRiderAssigned || !order.riderDetails?.name) && (
+          <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-center space-y-0.5 shadow-2xs">
+            <p className="text-[10.5px] font-bold text-amber-800 uppercase tracking-wider">
+              {order.fulfillmentType === 'pickup'
+                ? 'Show this Pickup Code at the Store Counter'
+                : 'Share OTP with Rider upon Delivery'}
+            </p>
+            <p className="font-mono font-black text-[22px] text-amber-900 tracking-widest">
+              {order.riderDetails.deliveryOtp}
+            </p>
+          </div>
+        )}
 
         {/* Delivery Address & Store */}
         <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-2xs space-y-2 text-[12px]">
@@ -796,10 +806,19 @@ export default function OrderTrackingScreen() {
               </div>
             )}
             {order.taxAmount !== undefined && order.taxAmount > 0 && (
-              <div className="flex justify-between text-slate-600">
-                <span>Taxes &amp; GST ({order.taxPercentage || 5}%):</span>
-                <span className="font-mono text-slate-900 font-bold">₹{formatCurrency(order.taxAmount)}</span>
-              </div>
+              <>
+                <div className="flex justify-between text-slate-600">
+                  <span>{getOrderGstLabel(order)}:</span>
+                  <span className="font-mono text-slate-900 font-bold">₹{formatCurrency(order.taxAmount)}</span>
+                </div>
+                {getOrderGstBreakdown(order).isMixed &&
+                  getOrderGstBreakdown(order).slabs.map((slab) => (
+                    <div key={slab.rate} className="flex justify-between text-[11px] text-slate-400 pl-3">
+                      <span>GST {slab.rate}% on ₹{formatCurrency(slab.taxableValue)}</span>
+                      <span className="font-mono">₹{formatCurrency(slab.tax)}</span>
+                    </div>
+                  ))}
+              </>
             )}
             {order.tipAmount !== undefined && order.tipAmount > 0 && (
               <div className="flex justify-between text-slate-600">

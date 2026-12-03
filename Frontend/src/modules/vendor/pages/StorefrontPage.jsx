@@ -1419,6 +1419,7 @@ export default function StorefrontPage() {
                           <option value="12">12%</option>
                           <option value="18">18%</option>
                           <option value="28">28%</option>
+                          <option value="40">40%</option>
                         </select>
                       </div>
                       <div className="space-y-1">

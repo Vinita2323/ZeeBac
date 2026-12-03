@@ -58,6 +58,33 @@ const hidePickupCodeForVendor = (order) => {
   return obj;
 };
 
+// The handover code is a secret the customer gives up only at the handover, so
+// it is withheld until there is someone to give it to: a rider who has been
+// assigned, or a pickup order the store has packed and put on the counter.
+const RIDER_HOLDS_ORDER = ['RIDER_ASSIGNED', 'ARRIVED_AT_PICKUP', 'PICKED_UP', 'OUT_FOR_DELIVERY', 'ARRIVED_AT_CUSTOMER'];
+const READY_AT_COUNTER = ['READY_FOR_PICKUP', 'PICKED_UP'];
+
+export const isHandoverCodeVisibleToCustomer = (order) => {
+  if (!order) return false;
+  if (order.paymentStatus !== 'PAID' && ['ONLINE', 'RAZORPAY', 'UPI', 'UPI_INTENT'].includes(order.paymentMethod)) return false;
+  return order.fulfillmentType === 'pickup'
+    ? READY_AT_COUNTER.includes(order.orderStatus)
+    : RIDER_HOLDS_ORDER.includes(order.orderStatus) && Boolean(order.riderDetails?.riderId || order.riderDetails?.name);
+};
+
+/** Customer-facing copy of an order with the handover code hidden until it is due. */
+const hideHandoverCodeUntilDue = (order) => {
+  const obj = order?.toObject ? order.toObject() : { ...order };
+  if (isHandoverCodeVisibleToCustomer(obj)) return obj;
+  if (obj.riderDetails) {
+    obj.riderDetails = { ...obj.riderDetails };
+    delete obj.riderDetails.deliveryOtp;
+    delete obj.riderDetails.pickupOtp;
+  }
+  delete obj.pickupOtp;
+  return obj;
+};
+
 export const createOrder = async (req, res) => {
   const session = await mongoose.startSession();
   try {
@@ -158,6 +185,12 @@ export const createOrder = async (req, res) => {
       totalGrossAmount += lineTotal;
       totalCashbackPoints += lineCashbackPoints;
 
+      // GST rate for this line: the product's own rate. Falls back to the admin
+      // rate below (in computeOrderCharges) only when the product has none.
+      const lineGstRate = dbProd?.gst !== undefined && dbProd?.gst !== null
+        ? Number(dbProd.gst)
+        : (item.gstPercentage ?? item.gst ?? null);
+
       // Dark store shelf & bin location from product WMS mapping
       const rack = dbProd?.warehouseLocation?.rack || (dbProd?.category ? `${dbProd.category[0].toUpperCase()}01` : 'A01');
       const shelf = dbProd?.warehouseLocation?.shelf || 'S01';
@@ -171,6 +204,10 @@ export const createOrder = async (req, res) => {
         quantity,
         cashbackPercentage: boundedRate,
         cashbackPoints: lineCashbackPoints,
+        gstPercentage:
+          lineGstRate !== null && lineGstRate !== undefined && Number.isFinite(Number(lineGstRate))
+            ? Number(lineGstRate)
+            : null,
         image: dbProd?.image || dbProd?.images?.[0] || item.image || null,
         sku: dbProd?.sku || item.sku || '',
         variant: item.variant || dbProd?.variant || (dbProd?.unit && dbProd.unit !== 'Pcs' ? dbProd.unit : '') || '',
@@ -202,10 +239,19 @@ export const createOrder = async (req, res) => {
     const rewardConfig = await RewardConfig.findOne();
     const charges = computeOrderCharges({
       itemTotal,
+      items: processedItems,
       fulfillmentType,
       vendor,
       rewardConfig,
       tip: Number(req.body.tipAmount) || 0,
+    });
+
+    // Record the rate actually charged on each line, so an invoice or a GST
+    // return rebuilds this bill exactly even if the product's rate changes later.
+    charges.taxLines.forEach((line, i) => {
+      if (!processedItems[i]) return;
+      processedItems[i].gstPercentage = line.gstPercentage;
+      processedItems[i].taxAmount = line.taxAmount;
     });
     const safeDelivery = charges.deliveryCharge;
     const safePackaging = charges.packagingCharge;
@@ -607,7 +653,9 @@ export const createOrder = async (req, res) => {
       success: true,
       message: 'Order placed successfully',
       data: {
-        order: createdOrder,
+        // The customer gets the handover code only when it is due (rider assigned,
+        // or the pickup order packed and waiting at the counter).
+        order: hideHandoverCodeUntilDue(createdOrder),
         upiDetails:
           resolvedPaymentMethod === 'UPI_INTENT'
             ? { payeeVpa, payeeName, txnRef, upiUri, amount: finalPayableAmount }
@@ -1170,10 +1218,8 @@ export const getMyCustomerOrders = async (req, res) => {
       .skip((Number(page) - 1) * Number(limit));
 
     const orders = rawOrders.map((ord) => {
-      const obj = ord.toObject ? ord.toObject() : ord;
-      if (obj.riderDetails && !obj.riderDetails.deliveryOtp) {
-        obj.riderDetails.deliveryOtp = String(obj.orderId || '').replace(/\D/g, '').slice(-4) || '1234';
-      }
+      // Never invent a code here: an order with no code yet simply has none to show.
+      const obj = hideHandoverCodeUntilDue(ord);
       if (Array.isArray(obj.items)) {
         obj.items = enrichOrderItems(obj.items);
       }
@@ -1227,7 +1273,11 @@ export const getOrderById = async (req, res) => {
       return res.status(403).json({ success: false, message: 'Unauthorized' });
     }
 
-    const order = rawOrder.toObject ? rawOrder.toObject() : rawOrder;
+    // The customer sees the handover code only once it is due; the store, the
+    // assigned rider and admin always need it.
+    const order = isOwner && !isVendor && !isAdmin && !isRider
+      ? hideHandoverCodeUntilDue(rawOrder)
+      : (rawOrder.toObject ? rawOrder.toObject() : rawOrder);
     if (Array.isArray(order.items)) {
       order.items = enrichOrderItems(order.items);
     }
