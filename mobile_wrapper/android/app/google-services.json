@@ -1,0 +1,67 @@
+{
+  "project_info": {
+    "project_number": "230717734580",
+    "project_id": "zeebac-e96fb",
+    "storage_bucket": "zeebac-e96fb.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:230717734580:android:00fb2111ae5e871aa461e1",
+        "android_client_info": {
+          "package_name": "com.zeebac.rider"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBF9tL0HNZJkW-omGcIqw9gclryEdwsAm0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:230717734580:android:aa8f99ae45023233a461e1",
+        "android_client_info": {
+          "package_name": "com.zeebac.user"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBF9tL0HNZJkW-omGcIqw9gclryEdwsAm0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:230717734580:android:f30c03a026d99e40a461e1",
+        "android_client_info": {
+          "package_name": "com.zeebac.vendor"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBF9tL0HNZJkW-omGcIqw9gclryEdwsAm0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

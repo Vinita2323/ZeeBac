@@ -2,6 +2,9 @@ plugins {
     id "com.android.application"
     id "kotlin-android"
     id "dev.flutter.flutter-gradle-plugin"
+    // Reads android/app/google-services.json and injects the Firebase config
+    // matching each flavor's applicationId.
+    id "com.google.gms.google-services"
 }
 
 def localProperties = new Properties()
@@ -44,12 +47,43 @@ android {
     }
 
     defaultConfig {
-        applicationId "com.zeebac.app"
+        // applicationId is set per flavor below. Each one must exactly match a
+        // package_name registered in google-services.json, or the Google
+        // Services plugin fails the build with "No matching client found".
         minSdkVersion 23
         targetSdkVersion 34
         versionCode flutterVersionCode.toInteger()
         versionName flutterVersionName
         multiDexEnabled true
+    }
+
+    // One codebase, three store apps. Each opens the same web app; ZEEBAC_ROLE
+    // tells the Dart layer which entry URL to load.
+    flavorDimensions "app"
+
+    productFlavors {
+        user {
+            dimension "app"
+            applicationId "com.zeebac.user"
+            resValue "string", "app_name", "ZeeBac"
+            buildConfigField "String", "ZEEBAC_ROLE", "\"customer\""
+        }
+        vendor {
+            dimension "app"
+            applicationId "com.zeebac.vendor"
+            resValue "string", "app_name", "ZeeBac Vendor"
+            buildConfigField "String", "ZEEBAC_ROLE", "\"vendor\""
+        }
+        rider {
+            dimension "app"
+            applicationId "com.zeebac.rider"
+            resValue "string", "app_name", "ZeeBac Rider"
+            buildConfigField "String", "ZEEBAC_ROLE", "\"delivery\""
+        }
+    }
+
+    buildFeatures {
+        buildConfig true
     }
 
     buildTypes {
