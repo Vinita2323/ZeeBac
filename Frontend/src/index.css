@@ -404,13 +404,13 @@ button:focus {
   -webkit-backdrop-filter: blur(16px) saturate(160%);
 }
 
-/* Floating pill-shaped bottom nav frosted glass */
+/* Floating pill-shaped bottom nav.
+   Fully opaque on purpose: the page content used to show through the frosted
+   glass and made the labels hard to read while scrolling. */
 .glass-nav {
-  background: rgba(255, 255, 255, 0.8);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
-  border: 1px solid rgba(255, 255, 255, 0.8);
-  box-shadow: 0 12px 40px -8px rgba(22, 8, 47, 0.18), 0 2px 8px rgba(96, 0, 218, 0.06);
+  background: linear-gradient(135deg, #16082f 0%, #241049 55%, #2d0a5e 100%);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 12px 40px -8px rgba(22, 8, 47, 0.45), 0 2px 8px rgba(22, 8, 47, 0.3);
 }
 
 .cta-gradient {
