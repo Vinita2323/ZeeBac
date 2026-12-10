@@ -18,6 +18,7 @@ import Vendor from '../models/Vendor.js';
 import OrderUsage from '../models/OrderUsage.js';
 import SubscriptionCycle from '../models/SubscriptionCycle.js';
 import { debitWallet, creditWallet, InsufficientBalanceError } from './wallet.util.js';
+import { normalizeExtraChargeType, resolveExtraCharge, extraChargeLabel } from '../models/SubscriptionPlan.js';
 import { runInTransaction } from './sellerSettlement.util.js';
 import { r2 } from './orderPricing.util.js';
 import logger from './logger.js';
@@ -90,6 +91,7 @@ const planLimits = (sub) => {
     tierCode: sub?.tierCode || null,
     freeLimit: limit,
     extraRate: limit == null ? 0 : r2(sub?.extraChargePerOrder || 0),
+    extraChargeType: normalizeExtraChargeType(sub?.extraChargeType),
   };
 };
 
@@ -143,6 +145,7 @@ export const buildPlanSnapshot = (planInfo, prevSub, newStartDate) => ({
   tierCode: planInfo?.tierCode || null,
   freeOrdersPerMonth: planInfo?.tierCode ? planInfo.freeOrdersPerMonth : null,
   extraChargePerOrder: planInfo?.tierCode ? r2(planInfo.extraChargePerOrder || 0) : 0,
+  extraChargeType: normalizeExtraChargeType(planInfo?.extraChargeType),
   cycleAnchor: resolveCycleAnchor(prevSub, newStartDate),
 });
 
@@ -169,7 +172,7 @@ const maybeSendQuotaAlerts = async (cycle) => {
       notifyVendor(
         cycle.vendorId,
         'Free order limit almost used',
-        `You have used ${cycle.freeUsed} of ${cycle.freeLimit} free orders this cycle. After the limit, ₹${cycle.extraRate} will be deducted from your wallet for every completed order.`
+        `You have used ${cycle.freeUsed} of ${cycle.freeLimit} free orders this cycle. After the limit, ${extraChargeLabel(cycle.extraRate, cycle.extraChargeType)} will be deducted from your wallet for every completed order.`
       );
     }
   }
@@ -182,7 +185,7 @@ const maybeSendQuotaAlerts = async (cycle) => {
       notifyVendor(
         cycle.vendorId,
         'Free order limit reached',
-        `All ${cycle.freeLimit} free orders for this cycle are used. From now on ₹${cycle.extraRate} per completed order will be deducted from your wallet until ${getCycleWindow(cycle.cycleAnchor, cycle.cycleStart).displayEnd.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })}.`
+        `All ${cycle.freeLimit} free orders for this cycle are used. From now on ${extraChargeLabel(cycle.extraRate, cycle.extraChargeType)} per completed order will be deducted from your wallet until ${getCycleWindow(cycle.cycleAnchor, cycle.cycleStart).displayEnd.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })}.`
       );
     }
   }
@@ -236,7 +239,9 @@ const recordInSession = async (order, session) => {
     if (updatedCycle) {
       usage.classification = 'FREE';
     } else {
-      const rate = r2(cycle.extraRate || 0);
+      // FLAT resolves to the rupee amount exactly as before; PERCENT bills that
+      // share of this order's item subtotal (before delivery, packaging and tax).
+      const rate = resolveExtraCharge(cycle.extraRate, cycle.extraChargeType, order.itemTotal);
       updatedCycle = await SubscriptionCycle.findByIdAndUpdate(
         cycle._id,
         { $inc: { extraOrders: 1, extraChargeTotal: rate } },
@@ -513,6 +518,7 @@ const summarizeCycle = (cycle, window, sub) => {
     isUnlimited: freeLimit == null,
     freeLimit,
     extraRate: r2(limits.extraRate || 0),
+    extraChargeType: normalizeExtraChargeType(limits.extraChargeType),
     ordersUsed: freeUsed + extraOrders + unlimitedOrders,
     freeUsed,
     freeRemaining: freeLimit == null ? null : Math.max(0, freeLimit - freeUsed),
@@ -555,6 +561,7 @@ export const getVendorUsageSummary = async (vendorId, { sync = true } = {}) => {
       tierCode: sub.tierCode || null,
       freeOrdersPerMonth: sub.tierCode ? sub.freeOrdersPerMonth : null,
       extraChargePerOrder: sub.tierCode ? r2(sub.extraChargePerOrder || 0) : 0,
+      extraChargeType: normalizeExtraChargeType(sub.extraChargeType),
       expiresAt: sub.expiresAt,
       cycleAnchor: anchor,
     },

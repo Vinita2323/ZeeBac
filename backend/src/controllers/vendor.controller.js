@@ -12,7 +12,7 @@ import PosBill from '../models/PosBill.js';
 import CashbackRule from '../models/CashbackRule.js';
 import RewardConfig from '../models/RewardConfig.js';
 import Referral from '../models/Referral.js';
-import SubscriptionPlan, { toPlanView, buildPlanBenefits } from '../models/SubscriptionPlan.js';
+import SubscriptionPlan, { toPlanView, buildPlanBenefits, normalizeExtraChargeType } from '../models/SubscriptionPlan.js';
 import SubscriptionPayment from '../models/SubscriptionPayment.js';
 import OtpVerification from '../models/OtpVerification.js';
 import AdminUser from '../models/AdminUser.js';
@@ -3421,6 +3421,7 @@ export const getVendorSubscriptionStatus = async (req, res) => {
         tierCode: vendor.subscription?.tierCode || null,
         freeOrdersPerMonth: vendor.subscription?.tierCode ? vendor.subscription.freeOrdersPerMonth : null,
         extraChargePerOrder: vendor.subscription?.tierCode ? vendor.subscription.extraChargePerOrder : 0,
+        extraChargeType: normalizeExtraChargeType(vendor.subscription?.extraChargeType),
         // Live benefit lines for the vendor's current plan (follow admin edits)
         benefits: buildPlanBenefits(vendor.subscription || {}),
         startDate: vendor.subscription?.startDate || null,
@@ -3434,6 +3435,7 @@ export const getVendorSubscriptionStatus = async (req, res) => {
           bonusDaysApplied: q.bonusDaysApplied || 0,
           freeOrdersPerMonth: q.tierCode ? q.freeOrdersPerMonth : null,
           extraChargePerOrder: q.tierCode ? q.extraChargePerOrder : 0,
+          extraChargeType: normalizeExtraChargeType(q.extraChargeType),
           startsAt: q.startsAt,
           expiresAt: q.expiresAt,
           purchasedAt: q.purchasedAt,

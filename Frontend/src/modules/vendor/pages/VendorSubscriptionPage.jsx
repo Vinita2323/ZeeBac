@@ -8,6 +8,13 @@ import OrderUsageCard from '../components/OrderUsageCard';
 import OrderDuesBanner from '../components/OrderDuesBanner';
 import useScrollLock from '../../../hooks/useScrollLock';
 
+// Mirrors the backend's extraChargeLabel(): a flat charge is rupees, a
+// percentage one is a share of the order's item subtotal.
+const extraChargeLabel = (amount, type, t = (s) => s) =>
+  String(type || '').toUpperCase() === 'PERCENT'
+    ? `${Number(amount || 0)}% ${t('of order value')}`
+    : `₹${Number(amount || 0)}`;
+
 const loadRazorpayScript = () => {
   return new Promise((resolve) => {
     if (window.Razorpay) {
@@ -387,7 +394,7 @@ export default function VendorSubscriptionPage() {
                   <p className="font-bold text-gray-900">{sp.planName}</p>
                   {sp.freeOrdersPerMonth != null && (
                     <p className="text-[11px] text-gray-500">
-                      {sp.freeOrdersPerMonth} {t('free orders/month')} · ₹{sp.extraChargePerOrder} {t('per extra order')}
+                      {sp.freeOrdersPerMonth} {t('free orders/month')} · {extraChargeLabel(sp.extraChargePerOrder, sp.extraChargeType, t)} {t('per extra order')}
                     </p>
                   )}
                 </div>
@@ -487,7 +494,7 @@ export default function VendorSubscriptionPage() {
                     {plan.freeOrdersPerMonth != null && (
                       <div className="flex justify-between text-[12.5px]">
                         <span className="text-gray-600">{t('After limit, per order')}</span>
-                        <strong className="text-purple-700">₹{plan.extraChargePerOrder}</strong>
+                        <strong className="text-purple-700">{extraChargeLabel(plan.extraChargePerOrder, plan.extraChargeType, t)}</strong>
                       </div>
                     )}
                   </div>
@@ -611,7 +618,7 @@ export default function VendorSubscriptionPage() {
                   <p className="font-bold">{t('Before you pay')}</p>
                   <p>
                     {t('This plan includes')} <strong>{paymentModalPlan.freeOrdersPerMonth} {t('free completed orders')}</strong>{' '}
-                    {t('per monthly billing cycle. After that,')} <strong>₹{paymentModalPlan.extraChargePerOrder} {t('per completed order')}</strong>{' '}
+                    {t('per monthly billing cycle. After that,')} <strong>{extraChargeLabel(paymentModalPlan.extraChargePerOrder, paymentModalPlan.extraChargeType, t)} {t('per completed order')}</strong>{' '}
                     {t('is deducted from your wallet automatically. Refunded or returned orders are credited back.')}
                   </p>
                 </div>

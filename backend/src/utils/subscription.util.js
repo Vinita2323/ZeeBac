@@ -1,4 +1,5 @@
 import { isZeroCoinGateEnabled } from './vendorCoinSync.util.js';
+import { normalizeExtraChargeType } from '../models/SubscriptionPlan.js';
 /**
  * Subscription utility module enforcing business rules:
  * - ACTIVE: Visible on user map/search + Cashback allowed (if wallet balance > 0)
@@ -303,6 +304,7 @@ export const resolvePlanPrice = async (planTypeOrId, shopType) => {
     // null = unlimited orders
     freeOrdersPerMonth: plan?.tierCode && plan.freeOrdersPerMonth != null ? Number(plan.freeOrdersPerMonth) : null,
     extraChargePerOrder: plan?.tierCode ? Number(plan.extraChargePerOrder || 0) : 0,
+    extraChargeType: normalizeExtraChargeType(plan?.extraChargeType),
   };
 };
 

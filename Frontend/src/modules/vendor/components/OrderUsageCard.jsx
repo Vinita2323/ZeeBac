@@ -90,8 +90,11 @@ export default function OrderUsageCard({ compact = false }) {
           </div>
 
           <p className="text-[12px] text-gray-500">
-            ℹ️ {t('After your')} {c.freeLimit} {t('free orders, ₹')}
-            {c.extraRate} {t('is deducted from your wallet for every completed order until the cycle resets. Refunded or returned orders are credited back and do not count.')}
+            ℹ️ {t('After your')} {c.freeLimit} {t('free orders,')}{' '}
+            {String(c.extraChargeType || '').toUpperCase() === 'PERCENT'
+              ? `${c.extraRate}% ${t('of order value')}`
+              : `₹${c.extraRate}`}{' '}
+            {t('is deducted from your wallet for every completed order until the cycle resets. Refunded or returned orders are credited back and do not count.')}
           </p>
           {c.reversedOrders > 0 && (
             <p className="text-[12px] text-emerald-700">

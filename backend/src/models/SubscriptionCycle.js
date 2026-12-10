@@ -21,6 +21,9 @@ const subscriptionCycleSchema = new mongoose.Schema(
     tierCode: String,
     freeLimit: { type: Number, default: null }, // null = unlimited
     extraRate: { type: Number, default: 0 },
+    // How extraRate reads: FLAT = rupees per extra order, PERCENT = share of the
+    // order's item subtotal. Snapshotted with the rest of the quota.
+    extraChargeType: { type: String, default: 'FLAT' },
 
     // Live counters (only COUNTED usages)
     freeUsed: { type: Number, default: 0 },

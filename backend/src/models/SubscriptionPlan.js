@@ -26,11 +26,20 @@ const subscriptionPlanSchema = new mongoose.Schema(
       min: 0,
       default: null,
     },
-    // Charge (INR) deducted from the vendor wallet for every completed order beyond the free limit
+    // Charge deducted from the vendor wallet for every completed order beyond the free limit.
+    // Read together with extraChargeType: a FLAT value is rupees, a PERCENT value is a
+    // percentage of the order item subtotal.
     extraChargePerOrder: {
       type: Number,
       min: 0,
       default: 0,
+    },
+    // How extraChargePerOrder is interpreted. FLAT (rupees) is the original behaviour and
+    // stays the default, so existing plans are untouched.
+    extraChargeType: {
+      type: String,
+      enum: ['FLAT', 'PERCENT'],
+      default: 'FLAT',
     },
     sortOrder: {
       type: Number,
@@ -180,15 +189,43 @@ export const stripAutoFeatures = (features = []) =>
   (features || []).filter((f) => f && !AUTO_FEATURE_PATTERNS.some((re) => re.test(String(f))));
 
 const money = (n) => `₹${Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
+// ─── Extra-order charge: flat rupees or a percentage of the order subtotal ────
+// Only extraChargePerOrder is mode-aware. Plan prices stay plain rupees.
+
+export const EXTRA_CHARGE_TYPES = ['FLAT', 'PERCENT'];
+
+/** Anything that isn't an explicit PERCENT is FLAT, so old records keep working. */
+export const normalizeExtraChargeType = (value) =>
+  String(value || '').trim().toUpperCase() === 'PERCENT' ? 'PERCENT' : 'FLAT';
+
+/** How the charge reads to a human: "₹6" or "2% of order value". */
+export const extraChargeLabel = (amount, type) =>
+  normalizeExtraChargeType(type) === 'PERCENT'
+    ? `${r2(amount)}% of order value`
+    : money(amount);
+
+/**
+ * Rupees to deduct for one extra order.
+ * FLAT returns the amount as-is — byte-for-byte the old behaviour.
+ * PERCENT takes the share of the order's item subtotal (before delivery, packaging and tax).
+ */
+export const resolveExtraCharge = (amount, type, orderSubtotal) => {
+  const rate = Number(amount) || 0;
+  if (rate <= 0) return 0;
+  if (normalizeExtraChargeType(type) !== 'PERCENT') return r2(rate);
+  return r2(((Number(orderSubtotal) || 0) * rate) / 100);
+};
 
 /** Order-limit benefit lines for a plan (or a vendor's subscription snapshot). */
-export const buildPlanBenefits = ({ tierCode, freeOrdersPerMonth, extraChargePerOrder }) => {
+export const buildPlanBenefits = ({ tierCode, freeOrdersPerMonth, extraChargePerOrder, extraChargeType }) => {
   if (!tierCode) return [];
   if (freeOrdersPerMonth == null) return ['Unlimited completed online orders every billing cycle'];
   const lines = [`${Number(freeOrdersPerMonth).toLocaleString('en-IN')} free completed online orders every billing cycle`];
   lines.push(
     Number(extraChargePerOrder) > 0
-      ? `${money(extraChargePerOrder)} per completed order after the free limit (deducted from wallet)`
+      ? `${extraChargeLabel(extraChargePerOrder, extraChargeType)} per completed order after the free limit (deducted from wallet)`
       : 'No charge for orders after the free limit'
   );
   return lines;
@@ -203,11 +240,15 @@ export const toPlanView = (plan) => {
     ? [
         `${money(obj.pricing?.independentStore)}${obj.pricing?.chainBrand !== obj.pricing?.independentStore ? ` / ${money(obj.pricing?.chainBrand)}` : ''} for ${obj.durationDays} days`,
         obj.freeOrdersPerMonth == null ? 'unlimited orders' : `${obj.freeOrdersPerMonth} free orders`,
-        obj.freeOrdersPerMonth != null && Number(obj.extraChargePerOrder) > 0 ? `${money(obj.extraChargePerOrder)}/extra order` : null,
+        obj.freeOrdersPerMonth != null && Number(obj.extraChargePerOrder) > 0
+          ? `${extraChargeLabel(obj.extraChargePerOrder, obj.extraChargeType)}/extra order`
+          : null,
       ].filter(Boolean).join(' · ')
     : null;
   return {
     ...obj,
+    // Always present so the admin/vendor UI never has to guess the mode.
+    extraChargeType: normalizeExtraChargeType(obj.extraChargeType),
     customFeatures,
     displayFeatures: [...benefits, ...customFeatures],
     summary,

@@ -183,6 +183,13 @@ function FeaturePicker({ catalog, selected, onChange }) {
   );
 }
 
+// Mirrors the backend's normalizeExtraChargeType() / extraChargeLabel().
+const isPercentCharge = (type) => String(type || '').toUpperCase() === 'PERCENT';
+const extraChargeLabel = (amount, type) =>
+  isPercentCharge(type)
+    ? `${Number(amount || 0).toLocaleString('en-IN')}% of order value`
+    : `₹${Number(amount || 0).toLocaleString('en-IN')}`;
+
 // Mirrors the backend's buildPlanBenefits(): order-limit lines come from the plan's settings.
 const benefitPreview = (p) => {
   const free = p.freeOrdersPerMonth === '' || p.freeOrdersPerMonth == null ? null : Number(p.freeOrdersPerMonth);
@@ -190,7 +197,7 @@ const benefitPreview = (p) => {
   const rate = Number(p.extraChargePerOrder || 0);
   return [
     `${free.toLocaleString('en-IN')} free completed online orders every billing cycle`,
-    rate > 0 ? `₹${rate.toLocaleString('en-IN')} per completed order after the free limit (deducted from wallet)` : 'No charge for orders after the free limit',
+    rate > 0 ? `${extraChargeLabel(rate, p.extraChargeType)} per completed order after the free limit (deducted from wallet)` : 'No charge for orders after the free limit',
   ];
 };
 
@@ -201,6 +208,7 @@ const BLANK_PLAN = {
   pricing: { independentStore: '', chainBrand: '' },
   freeOrdersPerMonth: '',
   extraChargePerOrder: 0,
+  extraChargeType: 'FLAT',
   sortOrder: '',
   description: '',
   features: [],
@@ -377,6 +385,7 @@ export default function SubscriptionPlansPage() {
               // Empty = unlimited free orders
               freeOrdersPerMonth: editingPlan.freeOrdersPerMonth === '' || editingPlan.freeOrdersPerMonth === null ? null : Number(editingPlan.freeOrdersPerMonth),
               extraChargePerOrder: Number(editingPlan.extraChargePerOrder || 0),
+              extraChargeType: isPercentCharge(editingPlan.extraChargeType) ? 'PERCENT' : 'FLAT',
             }
           : {}),
       };
@@ -647,7 +656,12 @@ export default function SubscriptionPlansPage() {
                   </div>
                   <div className="border-l border-emerald-200 pl-3">
                     <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wide">Extra per order</span>
-                    <div className="text-[20px] font-black text-emerald-900">₹{plan.extraChargePerOrder}</div>
+                    <div className="text-[20px] font-black text-emerald-900">
+                      {isPercentCharge(plan.extraChargeType) ? `${plan.extraChargePerOrder}%` : `₹${plan.extraChargePerOrder}`}
+                    </div>
+                    {isPercentCharge(plan.extraChargeType) && (
+                      <div className="text-[10px] font-semibold text-emerald-700">of order value</div>
+                    )}
                   </div>
                 </div>
               )}
@@ -920,20 +934,52 @@ export default function SubscriptionPlansPage() {
                   </div>
                   <div>
                     <label className="block text-[11px] font-bold text-gray-500 uppercase tracking-wider mb-1">
-                      Extra charge per order (₹)
+                      Extra charge per order {isPercentCharge(editingPlan.extraChargeType) ? '(%)' : '(₹)'}
                     </label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      value={editingPlan.extraChargePerOrder ?? ''}
-                      onChange={(e) => setEditingPlan({ ...editingPlan, extraChargePerOrder: e.target.value })}
-                      required
-                      className="w-full h-11 px-3.5 rounded-xl border border-gray-200 text-[13.5px] focus:outline-none focus:border-purple-500"
-                    />
+                    {/* Flat rupees or a percentage of the order value. Flat is the default. */}
+                    <div className="flex p-0.5 mb-2 bg-gray-100 rounded-xl" role="group" aria-label="Extra charge type">
+                      {[
+                        { value: 'FLAT', label: '₹ Flat' },
+                        { value: 'PERCENT', label: '% of order' },
+                      ].map((opt) => {
+                        const active = opt.value === 'PERCENT' ? isPercentCharge(editingPlan.extraChargeType) : !isPercentCharge(editingPlan.extraChargeType);
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => setEditingPlan({ ...editingPlan, extraChargeType: opt.value })}
+                            className={`flex-1 h-8 rounded-lg text-[12px] font-bold transition ${
+                              active ? 'bg-white text-purple-700 shadow-sm' : 'text-gray-500 hover:text-gray-700'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="relative">
+                      <input
+                        type="number"
+                        min="0"
+                        max={isPercentCharge(editingPlan.extraChargeType) ? '100' : undefined}
+                        step="0.01"
+                        value={editingPlan.extraChargePerOrder ?? ''}
+                        onChange={(e) => setEditingPlan({ ...editingPlan, extraChargePerOrder: e.target.value })}
+                        required
+                        className="w-full h-11 pl-3.5 pr-10 rounded-xl border border-gray-200 text-[13.5px] focus:outline-none focus:border-purple-500"
+                      />
+                      <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[13px] font-bold text-gray-400 pointer-events-none">
+                        {isPercentCharge(editingPlan.extraChargeType) ? '%' : '₹'}
+                      </span>
+                    </div>
                   </div>
                   <p className="col-span-2 text-[11.5px] text-gray-500">
-                    Free orders reset every 30-day billing cycle; leave empty for unlimited. Changes apply to new purchases and renewals — merchants already subscribed keep what they bought.
+                    Free orders reset every 30-day billing cycle; leave empty for unlimited.{' '}
+                    {isPercentCharge(editingPlan.extraChargeType)
+                      ? 'The percentage is taken from each order’s item subtotal, before delivery, packaging and tax.'
+                      : 'A flat amount is deducted per extra order, whatever the order is worth.'}{' '}
+                    Changes apply to new purchases and renewals — merchants already subscribed keep what they bought.
                   </p>
                 </div>
               )}

@@ -13,6 +13,7 @@
  */
 import Vendor from '../models/Vendor.js';
 import { syncOpenCycleWithPlan } from './orderUsage.util.js';
+import { normalizeExtraChargeType } from '../models/SubscriptionPlan.js';
 import logger from './logger.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -28,6 +29,7 @@ const planFields = (src) => ({
   tierCode: src.tierCode || null,
   freeOrdersPerMonth: src.tierCode ? src.freeOrdersPerMonth ?? null : null,
   extraChargePerOrder: src.tierCode ? Math.round((src.extraChargePerOrder || 0) * 100) / 100 : 0,
+  extraChargeType: normalizeExtraChargeType(src.extraChargeType),
 });
 
 /** Builds a `vendor.subscription` value for a plan that starts at `startDate`. */
@@ -73,6 +75,7 @@ export const applyPurchasedPlan = (vendor, { planInfo, bonusDays = 0, paymentId,
     tierCode: planInfo.tierCode,
     freeOrdersPerMonth: planInfo.freeOrdersPerMonth,
     extraChargePerOrder: planInfo.extraChargePerOrder,
+    extraChargeType: planInfo.extraChargeType,
   };
   vendor.scheduledSubscriptions = vendor.scheduledSubscriptions || [];
   const queue = vendor.scheduledSubscriptions;

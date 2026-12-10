@@ -7,7 +7,7 @@ import Wallet from '../models/Wallet.js';
 import WalletTransaction from '../models/WalletTransaction.js';
 import RewardConfig from '../models/RewardConfig.js';
 import PartnerOffer from '../models/PartnerOffer.js';
-import SubscriptionPlan, { durationLabel, toPlanView, stripAutoFeatures, buildPlanBenefits } from '../models/SubscriptionPlan.js';
+import SubscriptionPlan, { durationLabel, toPlanView, stripAutoFeatures, buildPlanBenefits, EXTRA_CHARGE_TYPES, normalizeExtraChargeType } from '../models/SubscriptionPlan.js';
 import { getMaxUnpaidDues, refreshVendorDuesState } from '../utils/orderDues.util.js';
 import SubscriptionPayment from '../models/SubscriptionPayment.js';
 import SupportTicket from '../models/SupportTicket.js';
@@ -1996,9 +1996,18 @@ const validatePlanInput = (body, { partial = false } = {}) => {
     const n = Number(body.freeOrdersPerMonth);
     if (!Number.isInteger(n) || n < 0) return 'Free orders per cycle must be a whole number ≥ 0 (leave empty for unlimited)';
   }
+  if (has('extraChargeType') && body.extraChargeType !== null && body.extraChargeType !== '') {
+    if (!EXTRA_CHARGE_TYPES.includes(String(body.extraChargeType).toUpperCase())) {
+      return 'Extra charge type must be either FLAT or PERCENT';
+    }
+  }
   if (has('extraChargePerOrder') && body.extraChargePerOrder !== null && body.extraChargePerOrder !== '') {
     const n = Number(body.extraChargePerOrder);
     if (!Number.isFinite(n) || n < 0 || Math.round(n * 100) !== n * 100) return 'Extra charge per order must be ≥ 0 with at most 2 decimals';
+    // A percentage over 100 would bill more than the order is worth.
+    if (normalizeExtraChargeType(body.extraChargeType) === 'PERCENT' && n > 100) {
+      return 'A percentage extra charge cannot be more than 100%';
+    }
   }
   if (has('sortOrder') && body.sortOrder !== '' && !Number.isFinite(Number(body.sortOrder))) return 'Display order must be a number';
   return null;
@@ -2043,6 +2052,7 @@ export const createAdminSubscriptionPlan = async (req, res) => {
       tierCode: await generateTierCode(name),
       freeOrdersPerMonth: toFreeOrders(body.freeOrdersPerMonth),
       extraChargePerOrder: Number(body.extraChargePerOrder || 0),
+      extraChargeType: normalizeExtraChargeType(body.extraChargeType),
       sortOrder: body.sortOrder !== undefined && body.sortOrder !== '' ? Number(body.sortOrder) : (lastSort?.sortOrder || 0) + 1,
     });
 
@@ -2058,7 +2068,7 @@ export const updateAdminSubscriptionPlan = async (req, res) => {
   try {
     const { id } = req.params;
     const body = req.body || {};
-    const { name, durationDays, pricing, features, description, isActive, freeOrdersPerMonth, extraChargePerOrder, sortOrder } = body;
+    const { name, durationDays, pricing, features, description, isActive, freeOrdersPerMonth, extraChargePerOrder, extraChargeType, sortOrder } = body;
 
     const plan = await SubscriptionPlan.findById(id);
     if (!plan) return res.status(404).json({ success: false, message: 'Plan not found' });
@@ -2069,6 +2079,7 @@ export const updateAdminSubscriptionPlan = async (req, res) => {
     // Changes apply to new purchases/renewals only — active vendors keep the limits they bought.
     if (freeOrdersPerMonth !== undefined) plan.freeOrdersPerMonth = toFreeOrders(freeOrdersPerMonth);
     if (extraChargePerOrder !== undefined) plan.extraChargePerOrder = Number(extraChargePerOrder || 0);
+    if (extraChargeType !== undefined) plan.extraChargeType = normalizeExtraChargeType(extraChargeType);
     if (sortOrder !== undefined && sortOrder !== '') plan.sortOrder = Number(sortOrder);
 
     if (name !== undefined) plan.name = String(name).trim();
@@ -2102,6 +2113,13 @@ export const updateAdminSubscriptionPlan = async (req, res) => {
     if (description !== undefined) plan.description = String(description || '').trim();
     if (isActive !== undefined) plan.isActive = Boolean(isActive);
 
+    // Re-check the amount against the mode that will actually be stored. A partial
+    // update can change one without the other (e.g. only the amount is sent for a
+    // plan that is already PERCENT), which the body-only validation cannot see.
+    if (normalizeExtraChargeType(plan.extraChargeType) === 'PERCENT' && Number(plan.extraChargePerOrder || 0) > 100) {
+      return res.status(400).json({ success: false, message: 'A percentage extra charge cannot be more than 100%' });
+    }
+
     await plan.save();
 
     // Benefits changed -> apply them to every vendor currently on this plan, from now on.
@@ -2109,6 +2127,7 @@ export const updateAdminSubscriptionPlan = async (req, res) => {
     const benefitsChanged =
       before.freeOrdersPerMonth !== plan.freeOrdersPerMonth ||
       Number(before.extraChargePerOrder || 0) !== Number(plan.extraChargePerOrder || 0) ||
+      normalizeExtraChargeType(before.extraChargeType) !== normalizeExtraChargeType(plan.extraChargeType) ||
       before.name !== plan.name;
     const subscribersUpdated = benefitsChanged ? await applyPlanToSubscribers(plan) : 0;
 
@@ -2144,6 +2163,7 @@ const applyPlanToSubscribers = async (plan) => {
       v.subscription.planName = plan.name;
       v.subscription.freeOrdersPerMonth = plan.freeOrdersPerMonth;
       v.subscription.extraChargePerOrder = Number(plan.extraChargePerOrder || 0);
+      v.subscription.extraChargeType = normalizeExtraChargeType(plan.extraChargeType);
       v.markModified('subscription');
       await v.save();
       await syncOpenCycleWithPlan(v);
@@ -2299,7 +2319,7 @@ export const adminActivateVendorSubscription = async (req, res) => {
 
     const planSnapshot = planInfo
       ? buildPlanSnapshot(planInfo, vendor.subscription, now)
-      : { tierCode: null, freeOrdersPerMonth: null, extraChargePerOrder: 0, planName: planType, cycleAnchor: now };
+      : { tierCode: null, freeOrdersPerMonth: null, extraChargePerOrder: 0, extraChargeType: 'FLAT', planName: planType, cycleAnchor: now };
     // Manual activation always restarts the subscription today, so the cycle restarts too.
     planSnapshot.cycleAnchor = now;
     vendor.subscription = {

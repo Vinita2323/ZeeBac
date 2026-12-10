@@ -300,6 +300,8 @@ const vendorSchema = new mongoose.Schema(
       tierCode: { type: String, default: null },
       freeOrdersPerMonth: { type: Number, default: null }, // null = unlimited (legacy plan)
       extraChargePerOrder: { type: Number, default: 0 },
+      // FLAT = rupees, PERCENT = share of each order's item subtotal. Snapshot like the rest.
+      extraChargeType: { type: String, default: 'FLAT' },
       // Billing cycles run monthly from this date (IST), e.g. 15 Nov → 14 Dec.
       cycleAnchor: Date,
       // Payment that bought this plan (Razorpay payment id / wallet transaction id)
@@ -317,6 +319,7 @@ const vendorSchema = new mongoose.Schema(
         tierCode: { type: String, default: null },
         freeOrdersPerMonth: { type: Number, default: null },
         extraChargePerOrder: { type: Number, default: 0 },
+        extraChargeType: { type: String, default: 'FLAT' },
         durationDays: { type: Number, required: true }, // includes bonusDaysApplied
         bonusDaysApplied: { type: Number, default: 0 },
         paymentId: String,
