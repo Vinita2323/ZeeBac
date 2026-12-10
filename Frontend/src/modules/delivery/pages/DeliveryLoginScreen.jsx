@@ -245,16 +245,6 @@ export default function DeliveryLoginScreen() {
         </p>
       </div>
 
-      {/* Footer Switcher */}
-      <div className="text-center py-4 space-y-2">
-        <p className="text-[12px] text-slate-500">Are you a merchant or store owner?</p>
-        <button
-          onClick={() => navigate('/vendor/dashboard')}
-          className="text-[12.5px] font-bold text-primary hover:underline cursor-pointer"
-        >
-          Switch to Merchant Panel
-        </button>
-      </div>
     </div>
   );
 }

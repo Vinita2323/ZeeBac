@@ -76,6 +76,7 @@ export default function VendorSidebar({ onClose, isCollapsed, onToggleCollapse }
     { label: 'Profile', icon: 'person', path: '/vendor/profile', keywords: 'settings bank account kyc documents opening hours' },
     { label: 'Ratings', icon: 'star_rate', path: '/vendor/ratings', keywords: 'reviews feedback' },
     { label: 'Notifications', icon: 'notifications', path: '/vendor/notifications' },
+    { label: 'Support', icon: 'support_agent', path: '/vendor/support', keywords: 'help ticket contact complaint' },
     { label: 'User App', icon: 'account_circle', path: '/home', badge: 'Switch' },
   ];
 
@@ -129,6 +130,18 @@ export default function VendorSidebar({ onClose, isCollapsed, onToggleCollapse }
             </div>
           )}
         </div>
+
+        {/* Close Button (drawer mode only — desktop gets the collapse toggle) */}
+        {onClose && !onToggleCollapse && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={t('Close menu')}
+            className="absolute right-3 top-1/2 -translate-y-1/2 w-9 h-9 flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 active:scale-95 transition-all cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-[22px]">close</span>
+          </button>
+        )}
 
         {/* Collapse Toggle Button (Desktop only) */}
         {onToggleCollapse && (

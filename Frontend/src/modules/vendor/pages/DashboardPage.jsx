@@ -140,6 +140,43 @@ export default function DashboardPage() {
     fetchStats();
   }, [currentUser.cashbackRate]);
 
+  // A subscription can also be activated by the Razorpay webhook — for example
+  // when the vendor paid but closed the checkout before the in-app callback
+  // ran. Re-read the status when the tab comes back to the foreground, and on
+  // the subscription notification the webhook sends, so the store shows Live
+  // without the vendor reloading the app.
+  useEffect(() => {
+    let inFlight = false;
+    const refreshSubscription = async () => {
+      if (inFlight || document.hidden) return;
+      inFlight = true;
+      try {
+        const res = await VendorAPI.getSubscriptionStatus();
+        if (res?.success) setSubscriptionInfo(res.data);
+      } catch {
+        // Keep the last known status rather than falsely claiming Live.
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    const onVisible = () => { if (!document.hidden) refreshSubscription(); };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', refreshSubscription);
+
+    const socket = getSocket();
+    const onNotification = (n) => {
+      if (n?.type === 'subscription') refreshSubscription();
+    };
+    socket?.on('new_notification', onNotification);
+
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', refreshSubscription);
+      socket?.off('new_notification', onNotification);
+    };
+  }, []);
+
   // Real-time socket sync for incoming orders and cash requests
   useEffect(() => {
     const socket = getSocket();
@@ -401,6 +438,14 @@ export default function DashboardPage() {
             ? dashboardData.data.todayCashback
             : (displaySales > 0 ? Math.round(displaySales * (cashbackRate / 100)) : 0)));
 
+  // `subscriptionInfo` is null both before the fetch resolves and if it fails,
+  // so an explicit flag is what distinguishes "unknown" from "not subscribed".
+  const isStatusKnown = subscriptionInfo !== null;
+  const subStatus = subscriptionInfo?.effectiveStatus;
+  const isStoreLive =
+    (subStatus === 'ACTIVE' || (subStatus === 'EXPIRED' && subscriptionInfo?.inGracePeriod)) &&
+    !subscriptionInfo?.hiddenForNoCoins;
+
   return (
     <div className="space-y-4 sm:space-y-5 pt-0 pb-12 text-left">
       {/* ── UNPAID EXTRA-ORDER CHARGES (hidden when nothing is owed) ── */}
@@ -420,24 +465,21 @@ export default function DashboardPage() {
               <h2 className="font-display font-black text-[15px] sm:text-[16px] text-slate-900 truncate group-hover:text-purple-700 transition-colors">
                 {currentUser?.storeName || dashboardData?.data?.storeName || currentUser?.ownerName || currentUser?.name || 'My Store'}
               </h2>
-              {(() => {
-                const st = subscriptionInfo?.effectiveStatus;
-                const live = (st === 'ACTIVE' || (st === 'EXPIRED' && subscriptionInfo?.inGracePeriod)) && !subscriptionInfo?.hiddenForNoCoins;
-                if (!subscriptionInfo || live) {
-                  return (
-                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                      <span>{t('Live')}</span>
-                    </span>
-                  );
-                }
-                return (
-                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-600 bg-rose-50 px-2 py-0.5 rounded-full border border-rose-200">
-                    <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
-                    <span>{t('Hidden from customers')}</span>
-                  </span>
-                );
-              })()}
+              {/* Status pill. Two rules keep this honest:
+                  1. Nothing is shown until the subscription status has actually
+                     loaded — treating "not loaded yet" as Live made a green
+                     Live badge flash every time the vendor came back from the
+                     subscription page without buying.
+                  2. When a status banner is rendered below (subscription
+                     required, expired, out of coins) the pill is omitted, so
+                     the same message isn't stated twice. The banner says it
+                     once, with the action attached. */}
+              {isStatusKnown && isStoreLive && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                  <span>{t('Live')}</span>
+                </span>
+              )}
               {isB2B && (
                 <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wider text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-full border border-indigo-200">
                   {businessType === 'Manufacturer' ? '🏭 Manufacturer' : '📦 Wholesaler'}

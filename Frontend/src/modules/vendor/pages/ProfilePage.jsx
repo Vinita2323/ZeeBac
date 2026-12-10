@@ -7,7 +7,11 @@ import { VendorAPI, getMediaUrl } from '../../../services/api';
 import { toast } from 'react-hot-toast';
 import TimePicker12h from '../../../components/common/TimePicker12h';
 import { formatTime12h } from '../../../utils/formatTime12h';
-import { validateAccountNumber, validateIfsc, validateUpi, collectDocumentErrors, normalizeAccountNumber } from '../../../utils/documentValidators';
+import {
+  validateAccountNumber, validateIfsc, validateUpi, collectDocumentErrors, normalizeAccountNumber,
+  validateAccountHolderName, validateBankName, validateBusinessName, validateCity, validateState,
+  validatePincode, validateLandmark, validateAddressLine, validateEmailAddress,
+} from '../../../utils/documentValidators';
 import { safeNavigateBack } from '../../../utils/navigationUtils';
 import { isFoodSector, isManufacturerOrWholesaler } from '../../../utils/vendorSectorUtils';
 import StoreStoriesModal from '../components/StoreStoriesModal';
@@ -107,6 +111,8 @@ export default function ProfilePage({ openDocs = false }) {
   const [upiOtpSent, setUpiOtpSent] = useState(false);
   const [upiOtp, setUpiOtp] = useState('');
   const [upiBusy, setUpiBusy] = useState(false);
+  // Live UPI-network name lookup: { status, customerName, message, upiId }
+  const [upiLookup, setUpiLookup] = useState(null);
   const [showNotificationsModal, setShowNotificationsModal] = useState(false);
   const [showSecurityModal, setShowSecurityModal] = useState(false);
   const [showSupportModal, setShowSupportModal] = useState(false);
@@ -311,6 +317,20 @@ export default function ProfilePage({ openDocs = false }) {
   // Save Business Details
   const handleSaveBusinessDetails = async (e) => {
     e.preventDefault();
+    {
+      // Same rules the onboarding wizard applies, so editing later can't
+      // reintroduce a store name, city, state or pincode the server rejects.
+      const errs = collectDocumentErrors([
+        ['storeName', validateBusinessName, businessForm.storeName, { required: true, label: 'Business name' }],
+        ['email', validateEmailAddress, businessForm.email, { label: 'Email address' }],
+        ['fullAddress', validateAddressLine, businessForm.fullAddress, { required: true, label: 'Business address' }],
+        ['landmark', validateLandmark, businessForm.landmark, {}],
+        ['city', validateCity, businessForm.city, { required: true }],
+        ['state', validateState, businessForm.state, { required: true }],
+        ['pincode', validatePincode, businessForm.pincode, { required: true }],
+      ]);
+      if (Object.keys(errs).length) { toast.error(Object.values(errs)[0]); return; }
+    }
     try {
       const res = await VendorAPI.updateProfile({
         storeName: businessForm.storeName,
@@ -405,9 +425,33 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
     if (showBankModal) {
       setUpiOtpSent(false);
       setUpiOtp('');
+      setUpiLookup(null);
       loadUpiStatus();
     }
   }, [showBankModal]);
+
+  // Asks the UPI network who this ID belongs to. Separate from the OTP step:
+  // this shows the seller the linked account name, the OTP proves it's theirs.
+  const handleCheckUpiName = async () => {
+    const err = validateUpi(bankForm.upiId, { required: true });
+    if (err) { toast.error(err); return; }
+    setUpiBusy(true);
+    setUpiLookup(null);
+    try {
+      const res = await VendorAPI.lookupUpiId(bankForm.upiId.trim());
+      const data = res?.data || null;
+      setUpiLookup(data);
+      if (data?.message) {
+        if (data.status === 'FOUND') toast.success(data.message);
+        else if (data.status === 'NOT_FOUND') toast.error(data.message);
+        else toast(data.message);
+      }
+    } catch (e) {
+      toast.error(e.response?.data?.message || 'Could not check this UPI ID right now.');
+    } finally {
+      setUpiBusy(false);
+    }
+  };
 
   const handleSendUpiOtp = async () => {
     const err = validateUpi(bankForm.upiId, { required: true });
@@ -450,6 +494,9 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
         ['upiId', validateUpi, bankForm.upiId, {}],
         ['accountNumber', validateAccountNumber, bankForm.accountNumber, {}],
         ['ifscCode', validateIfsc, bankForm.ifscCode, { required: Boolean(normalizeAccountNumber(bankForm.accountNumber)) }],
+        // Names must read like names — no digits, no symbols.
+        ['accountHolderName', validateAccountHolderName, bankForm.accountHolderName, {}],
+        ['bankName', validateBankName, bankForm.bankName, {}],
       ]);
       if (Object.keys(errs).length) { toast.error(Object.values(errs)[0]); return; }
     }
@@ -1095,7 +1142,7 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
                   <input
                     type="text"
                     value={businessForm.city}
-                    onChange={(e) => setBusinessForm({ ...businessForm, city: e.target.value })}
+                    onChange={(e) => setBusinessForm({ ...businessForm, city: e.target.value.replace(/[^A-Za-z\s.'&()-]/g, '').replace(/^\s+/, '') })}
                     className="w-full h-10 px-2.5 bg-slate-50 border border-slate-200 rounded-xl text-[12px] outline-none focus:bg-white focus:border-primary"
                   />
                 </div>
@@ -1104,7 +1151,7 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
                   <input
                     type="text"
                     value={businessForm.state}
-                    onChange={(e) => setBusinessForm({ ...businessForm, state: e.target.value })}
+                    onChange={(e) => setBusinessForm({ ...businessForm, state: e.target.value.replace(/[^A-Za-z\s.'&()-]/g, '').replace(/^\s+/, '') })}
                     className="w-full h-10 px-2.5 bg-slate-50 border border-slate-200 rounded-xl text-[12px] outline-none focus:bg-white focus:border-primary"
                   />
                 </div>
@@ -1113,7 +1160,7 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
                   <input
                     type="text"
                     value={businessForm.pincode}
-                    onChange={(e) => setBusinessForm({ ...businessForm, pincode: e.target.value })}
+                    onChange={(e) => setBusinessForm({ ...businessForm, pincode: e.target.value.replace(/\D/g, '').slice(0, 6) })}
                     className="w-full h-10 px-2.5 bg-slate-50 border border-slate-200 rounded-xl text-[12px] outline-none focus:bg-white focus:border-primary font-mono"
                   />
                 </div>
@@ -1254,8 +1301,9 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
                   type="text"
                   value={bankForm.upiId}
                   onChange={(e) => {
-                    setBankForm({ ...bankForm, upiId: e.target.value });
+                    setBankForm({ ...bankForm, upiId: e.target.value.replace(/\s/g, '') });
                     setUpiOtpSent(false);
+                    setUpiLookup(null);
                   }}
                   placeholder="e.g. yourstore@upi"
                   className="w-full h-10 px-3 bg-slate-50 border border-slate-200 rounded-xl text-[12.5px] outline-none focus:bg-white font-mono"
@@ -1273,15 +1321,42 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
                           ? 'Not verified — verify it to generate your Counter QR'
                           : 'Add a UPI ID and verify it to generate your Counter QR'}
                       </p>
-                      {!verified && typed && !upiOtpSent && (
-                        <button
-                          type="button"
-                          onClick={handleSendUpiOtp}
-                          disabled={upiBusy}
-                          className="h-8 px-3 rounded-lg bg-slate-900 text-white text-[11.5px] font-bold cursor-pointer disabled:opacity-50"
-                        >
-                          {upiBusy ? 'Sending…' : 'Verify with OTP'}
-                        </button>
+                      {typed && (
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={handleCheckUpiName}
+                            disabled={upiBusy}
+                            className="h-8 px-3 rounded-lg bg-[#7c3aed] text-white text-[11.5px] font-bold cursor-pointer disabled:opacity-50 inline-flex items-center gap-1"
+                          >
+                            <span className="material-symbols-outlined text-[14px]">verified_user</span>
+                            {upiBusy ? 'Checking…' : 'Check linked account'}
+                          </button>
+                          {!verified && !upiOtpSent && (
+                            <button
+                              type="button"
+                              onClick={handleSendUpiOtp}
+                              disabled={upiBusy}
+                              className="h-8 px-3 rounded-lg bg-slate-900 text-white text-[11.5px] font-bold cursor-pointer disabled:opacity-50"
+                            >
+                              {upiBusy ? 'Sending…' : 'Verify with OTP'}
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      {upiLookup && upiLookup.upiId === typed && (
+                        <p className={`text-[11px] font-semibold rounded-lg px-2.5 py-1.5 border ${
+                          upiLookup.status === 'FOUND'
+                            ? 'text-emerald-800 bg-emerald-50 border-emerald-200'
+                            : upiLookup.status === 'NOT_FOUND'
+                            ? 'text-rose-700 bg-rose-50 border-rose-200'
+                            : 'text-amber-700 bg-amber-50 border-amber-200'
+                        }`}>
+                          {upiLookup.status === 'FOUND' && upiLookup.customerName
+                            ? `Linked to ${upiLookup.customerName}`
+                            : upiLookup.message}
+                        </p>
                       )}
                       {!verified && upiOtpSent && (
                         <div className="flex gap-2">
@@ -1314,7 +1389,7 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
                 <input
                   type="text"
                   value={bankForm.accountHolderName}
-                  onChange={(e) => setBankForm({ ...bankForm, accountHolderName: e.target.value })}
+                  onChange={(e) => setBankForm({ ...bankForm, accountHolderName: e.target.value.replace(/[^A-Za-z\s.'-]/g, '').replace(/^\s+/, '') })}
                   placeholder="Name as per Bank Passbook"
                   className="w-full h-10 px-3 bg-slate-50 border border-slate-200 rounded-xl text-[12.5px] outline-none focus:bg-white"
                 />
@@ -1325,7 +1400,7 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
                 <input
                   type="text"
                   value={bankForm.bankName}
-                  onChange={(e) => setBankForm({ ...bankForm, bankName: e.target.value })}
+                  onChange={(e) => setBankForm({ ...bankForm, bankName: e.target.value.replace(/[^A-Za-z\s.'&()-]/g, '').replace(/^\s+/, '') })}
                   placeholder="e.g. HDFC Bank, SBI, ICICI"
                   className="w-full h-10 px-3 bg-slate-50 border border-slate-200 rounded-xl text-[12.5px] outline-none focus:bg-white"
                 />
@@ -1337,7 +1412,7 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
                   <input
                     type="password"
                     value={bankForm.accountNumber}
-                    onChange={(e) => setBankForm({ ...bankForm, accountNumber: e.target.value })}
+                    onChange={(e) => setBankForm({ ...bankForm, accountNumber: e.target.value.replace(/\D/g, '').slice(0, 18) })}
                     placeholder="Acc Number"
                     className="w-full h-10 px-3 bg-slate-50 border border-slate-200 rounded-xl text-[12px] outline-none focus:bg-white font-mono"
                   />
@@ -1347,7 +1422,7 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
                   <input
                     type="text"
                     value={bankForm.ifscCode}
-                    onChange={(e) => setBankForm({ ...bankForm, ifscCode: e.target.value.toUpperCase() })}
+                    onChange={(e) => setBankForm({ ...bankForm, ifscCode: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 11) })}
                     placeholder="HDFC0001234"
                     className="w-full h-10 px-3 bg-slate-50 border border-slate-200 rounded-xl text-[12px] outline-none focus:bg-white font-mono"
                   />

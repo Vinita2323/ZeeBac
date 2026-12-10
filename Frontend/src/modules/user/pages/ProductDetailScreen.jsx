@@ -3,7 +3,6 @@ import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { UserAPI, API_BASE_URL } from '../../../services/api';
 import useCartStore from '../../../store/useCartStore';
 import useLanguageStore from '../../../store/useLanguageStore';
-import BottomNavBar from '../components/common/BottomNavBar';
 
 const fmt = (val) => {
   const num = Math.round((Number(val) || 0) * 100) / 100;
@@ -146,9 +145,52 @@ export default function ProductDetailScreen() {
     navigate('/vendor-detail', { state: { vendor }, ...(vendor._id ? {} : {}) });
   };
 
+  const buyControls = (
+    <>
+      {!inStock ? (
+        <button
+          disabled
+          className="flex-1 max-w-[220px] lg:max-w-none py-3.5 rounded-2xl bg-slate-200 text-slate-500 font-bold text-[13.5px] lg:text-[15px] cursor-not-allowed"
+        >
+          Out of Stock
+        </button>
+      ) : qty === 0 ? (
+        <button
+          onClick={() => addItem(product, vendor)}
+          className="flex-1 max-w-[220px] lg:max-w-none py-3.5 rounded-2xl btn-primary-gradient text-white font-bold text-[13.5px] lg:text-[15px] flex items-center justify-center gap-2 shadow-md shadow-primary/25 cursor-pointer active:scale-95 transition-all"
+        >
+          <span className="material-symbols-outlined text-[18px]">shopping_cart</span>
+          <span>{t('Add to Cart')}</span>
+        </button>
+      ) : (
+        <div className="flex-1 max-w-[220px] lg:max-w-none h-12 lg:h-14 rounded-2xl btn-primary-gradient text-white flex items-center justify-between px-3 lg:px-5 shadow-md shadow-primary/25 font-black">
+          <button
+            onClick={() => updateQuantity(product._id || product.id, -1)}
+            className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-white/20 active:scale-90 transition-transform cursor-pointer"
+            aria-label="Decrease quantity"
+          >
+            <span className="material-symbols-outlined text-[18px]">remove</span>
+          </button>
+          <span className="font-mono text-[15px] lg:text-[17px]">{qty}</span>
+          <button
+            onClick={() => addItem(product, vendor)}
+            disabled={qty >= stock}
+            className={`w-8 h-8 flex items-center justify-center rounded-lg transition-transform ${
+              qty >= stock ? 'opacity-40 cursor-not-allowed' : 'hover:bg-white/20 active:scale-90 cursor-pointer'
+            }`}
+            aria-label="Increase quantity"
+          >
+            <span className="material-symbols-outlined text-[18px]">add</span>
+          </button>
+        </div>
+      )}
+    </>
+  );
+
   return (
-    <div className="mesh-gradient text-on-surface min-h-screen flex flex-col font-body-lg pb-32">
-      <header className="sticky top-0 z-40 bg-white/90 backdrop-blur-md px-4 py-3 border-b border-slate-100 shadow-xs flex items-center gap-2">
+    <div className="mesh-gradient text-on-surface min-h-screen flex flex-col font-body-lg pb-28 lg:pb-12">
+      <header className="sticky top-0 z-40 bg-white/90 backdrop-blur-md border-b border-slate-100 shadow-xs">
+        <div className="max-w-md md:max-w-[720px] lg:max-w-[1120px] mx-auto w-full px-4 py-3 lg:py-4 flex items-center gap-2 lg:gap-3">
         <button
           onClick={() => navigate(-1)}
           className="w-9 h-9 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-800 cursor-pointer"
@@ -156,7 +198,7 @@ export default function ProductDetailScreen() {
         >
           <span className="material-symbols-outlined text-[24px]">arrow_back</span>
         </button>
-        <h1 className="font-display font-black text-[15px] text-slate-900 truncate flex-1">{product.name}</h1>
+        <h1 className="font-display font-black text-[15px] lg:text-[20px] text-slate-900 truncate flex-1">{product.name}</h1>
         <button
           onClick={() => navigate('/cart')}
           className="w-9 h-9 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-800 cursor-pointer relative"
@@ -169,11 +211,12 @@ export default function ProductDetailScreen() {
             </span>
           )}
         </button>
+        </div>
       </header>
 
-      <main className="flex-1 px-4 py-4 space-y-4 max-w-md md:max-w-[720px] mx-auto w-full">
-        {/* Images */}
-        <div className="bg-white rounded-2xl border border-slate-100 shadow-2xs overflow-hidden">
+      <main className="flex-1 px-4 py-4 lg:py-8 space-y-4 lg:space-y-0 max-w-md md:max-w-[720px] lg:max-w-[1120px] mx-auto w-full lg:grid lg:grid-cols-[minmax(0,480px)_minmax(0,1fr)] lg:gap-8 lg:items-start">
+        {/* Images — sticky column on desktop */}
+        <div className="bg-white rounded-2xl border border-slate-100 shadow-2xs overflow-hidden lg:sticky lg:top-24">
           <div className="aspect-square w-full bg-slate-100 flex items-center justify-center">
             {images[activeImage] ? (
               <img src={mediaUrl(images[activeImage])} alt={product.name} className="w-full h-full object-cover" />
@@ -198,8 +241,10 @@ export default function ProductDetailScreen() {
           )}
         </div>
 
+        {/* Right column */}
+        <div className="space-y-4 lg:space-y-5">
         {/* Headline */}
-        <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-2xs space-y-2.5">
+        <div className="bg-white rounded-2xl p-4 lg:p-6 border border-slate-100 shadow-2xs space-y-2.5">
           {product.branding?.isBranded && (
             <span className="inline-flex items-center gap-1.5 bg-purple-50 text-primary border border-purple-100 px-2 py-0.5 rounded-md font-black text-[10px] uppercase tracking-wider">
               <span className="material-symbols-outlined text-[12px]">verified</span>
@@ -207,10 +252,10 @@ export default function ProductDetailScreen() {
             </span>
           )}
           <p className="text-[11px] uppercase tracking-wider text-slate-400 font-bold">{product.category || 'General'}</p>
-          <h2 className="font-display font-black text-[19px] text-slate-900 leading-snug">{product.name}</h2>
+          <h2 className="font-display font-black text-[19px] lg:text-[26px] text-slate-900 leading-snug">{product.name}</h2>
 
           <div className="flex items-baseline gap-2 flex-wrap">
-            <span className="font-black text-[24px] text-slate-900 font-mono">₹{fmt(price)}</span>
+            <span className="font-black text-[24px] lg:text-[32px] text-slate-900 font-mono">₹{fmt(price)}</span>
             {showMrp && <span className="text-[13px] text-slate-400 line-through font-mono">₹{fmt(mrp)}</span>}
             {saving > 0 && (
               <span className="text-[10.5px] font-black bg-emerald-50 text-emerald-700 border border-emerald-200 px-1.5 py-0.5 rounded">
@@ -259,17 +304,29 @@ export default function ProductDetailScreen() {
           </div>
         </div>
 
+        {/* Desktop inline buy box (replaces the mobile sticky bar) */}
+        <div className="hidden lg:flex items-center gap-4 bg-white rounded-2xl p-5 border border-slate-100 shadow-2xs">
+          <div className="shrink-0">
+            <p className="text-[11px] text-slate-500 font-bold uppercase tracking-wider">Price</p>
+            <div className="flex items-baseline gap-1.5">
+              <span className="font-display font-black text-[22px] text-slate-900 font-mono">₹{fmt(price)}</span>
+              {gstRate > 0 && <span className="text-[12px] text-slate-500">+ {gstRate}% GST</span>}
+            </div>
+          </div>
+          <div className="flex-1 flex justify-end max-w-[260px] ml-auto">{buyControls}</div>
+        </div>
+
         {/* Description */}
         {product.description && (
-          <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-2xs space-y-1.5">
-            <h3 className="font-display font-black text-[13.5px] text-slate-900">Product Description</h3>
-            <p className="text-[12.5px] text-slate-600 leading-relaxed whitespace-pre-line">{product.description}</p>
+          <div className="bg-white rounded-2xl p-4 lg:p-6 border border-slate-100 shadow-2xs space-y-1.5">
+            <h3 className="font-display font-black text-[13.5px] lg:text-[15.5px] text-slate-900">Product Description</h3>
+            <p className="text-[12.5px] lg:text-[14px] text-slate-600 leading-relaxed whitespace-pre-line">{product.description}</p>
           </div>
         )}
 
         {/* Specifications */}
-        <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-2xs">
-          <h3 className="font-display font-black text-[13.5px] text-slate-900 mb-1">Product Details</h3>
+        <div className="bg-white rounded-2xl p-4 lg:p-6 border border-slate-100 shadow-2xs">
+          <h3 className="font-display font-black text-[13.5px] lg:text-[15.5px] text-slate-900 mb-1">Product Details</h3>
           <Spec label="Unit / Weight" value={product.unit} />
           <Spec label="Brand" value={product.branding?.brandName || product.brand} />
           <Spec label="Category" value={product.subCategory ? `${product.category} · ${product.subCategory}` : product.category} />
@@ -281,8 +338,8 @@ export default function ProductDetailScreen() {
         </div>
 
         {/* Tax details */}
-        <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-2xs">
-          <h3 className="font-display font-black text-[13.5px] text-slate-900 mb-1">Price & GST</h3>
+        <div className="bg-white rounded-2xl p-4 lg:p-6 border border-slate-100 shadow-2xs">
+          <h3 className="font-display font-black text-[13.5px] lg:text-[15.5px] text-slate-900 mb-1">Price & GST</h3>
           <Spec label="Price (before GST)" value={`₹${fmt(price)}`} mono />
           <Spec label="GST Rate" value={`${gstRate}%`} mono />
           <Spec label="GST per unit" value={`₹${fmt(gstPerUnit)}`} mono />
@@ -318,10 +375,11 @@ export default function ProductDetailScreen() {
             <span className="material-symbols-outlined text-slate-400 text-[20px]">chevron_right</span>
           </button>
         )}
+        </div>
       </main>
 
-      {/* Sticky add to cart */}
-      <div className="fixed bottom-16 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-100 px-4 py-3">
+      {/* Sticky add to cart (mobile/tablet only) */}
+      <div className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-100 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
         <div className="max-w-md md:max-w-[720px] mx-auto flex items-center justify-between gap-3">
           <div>
             <p className="text-[10.5px] text-slate-500 font-bold uppercase tracking-wider">Price</p>
@@ -331,47 +389,9 @@ export default function ProductDetailScreen() {
             </div>
           </div>
 
-          {!inStock ? (
-            <button
-              disabled
-              className="flex-1 max-w-[220px] py-3.5 rounded-2xl bg-slate-200 text-slate-500 font-bold text-[13.5px] cursor-not-allowed"
-            >
-              Out of Stock
-            </button>
-          ) : qty === 0 ? (
-            <button
-              onClick={() => addItem(product, vendor)}
-              className="flex-1 max-w-[220px] py-3.5 rounded-2xl btn-primary-gradient text-white font-bold text-[13.5px] flex items-center justify-center gap-2 shadow-md shadow-primary/25 cursor-pointer active:scale-95 transition-all"
-            >
-              <span className="material-symbols-outlined text-[18px]">shopping_cart</span>
-              <span>{t('Add to Cart')}</span>
-            </button>
-          ) : (
-            <div className="flex-1 max-w-[220px] h-12 rounded-2xl btn-primary-gradient text-white flex items-center justify-between px-3 shadow-md shadow-primary/25 font-black">
-              <button
-                onClick={() => updateQuantity(product._id || product.id, -1)}
-                className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-white/20 active:scale-90 transition-transform cursor-pointer"
-                aria-label="Decrease quantity"
-              >
-                <span className="material-symbols-outlined text-[18px]">remove</span>
-              </button>
-              <span className="font-mono text-[15px]">{qty}</span>
-              <button
-                onClick={() => addItem(product, vendor)}
-                disabled={qty >= stock}
-                className={`w-8 h-8 flex items-center justify-center rounded-lg transition-transform ${
-                  qty >= stock ? 'opacity-40 cursor-not-allowed' : 'hover:bg-white/20 active:scale-90 cursor-pointer'
-                }`}
-                aria-label="Increase quantity"
-              >
-                <span className="material-symbols-outlined text-[18px]">add</span>
-              </button>
-            </div>
-          )}
+          {buyControls}
         </div>
       </div>
-
-      <BottomNavBar />
     </div>
   );
 }

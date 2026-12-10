@@ -1,9 +1,12 @@
 import { useState, useRef } from 'react';
-import { validateAadhaar, validatePan, validateDrivingLicence, validateVehicleNo, validateAccountNumber, validateIfsc, validateUpi } from '../../../utils/documentValidators';
+import { validateAadhaar, validatePan, validateDrivingLicence, validateVehicleNo, validateAccountNumber, validateIfsc, validateUpi, validateDateOfBirth, maxDateOfBirthFor } from '../../../utils/documentValidators';
 import { useNavigate, Link } from 'react-router-dom';
 import { DeliveryAPI } from '../../../services/api';
 import useDeliveryStore from '../../../store/useDeliveryStore';
 import { toast } from 'react-hot-toast';
+
+// Computed once per page load; the rider cannot pick a date after this.
+const MAX_DOB = maxDateOfBirthFor(18);
 
 export default function DeliveryOnboardingWizard() {
   const navigate = useNavigate();
@@ -226,6 +229,10 @@ export default function DeliveryOnboardingWizard() {
       if (!data.gender) {
         stepErrors.gender = 'Please select your gender';
       }
+
+      // Riders are issued paid delivery work, so they must be adults.
+      const dobErr = validateDateOfBirth(data.dateOfBirth, { required: true, minAge: 18 });
+      if (dobErr) stepErrors.dateOfBirth = dobErr;
     }
 
     if (step === 2) {
@@ -750,14 +757,26 @@ export default function DeliveryOnboardingWizard() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-[11px] font-bold text-slate-700 uppercase tracking-wider block mb-1">
-                    Date of Birth
+                    Date of Birth *
                   </label>
                   <input
                     type="date"
                     value={formData.dateOfBirth}
                     onChange={(e) => handleChange('dateOfBirth', e.target.value)}
-                    className="w-full py-3 px-3 rounded-2xl bg-slate-50 border border-slate-200 text-[13px] font-semibold text-slate-800 focus:outline-none focus:border-primary"
+                    /* Stops the picker offering an under-18 date at all. */
+                    max={MAX_DOB}
+                    className={`w-full py-3 px-3 rounded-2xl bg-slate-50 border text-[13px] font-semibold text-slate-800 focus:outline-none transition-all ${
+                      errors.dateOfBirth ? 'border-red-500 bg-red-50/20 focus:border-red-500' : 'border-slate-200 focus:border-primary'
+                    }`}
                   />
+                  {errors.dateOfBirth ? (
+                    <p className="text-[11px] font-bold text-red-600 flex items-center gap-1 mt-1">
+                      <span className="material-symbols-outlined text-[13px]">error</span>
+                      {errors.dateOfBirth}
+                    </p>
+                  ) : (
+                    <p className="text-[10.5px] text-slate-400 mt-1">You must be 18 or older</p>
+                  )}
                 </div>
 
                 <div>

@@ -117,6 +117,7 @@ describe('Production Delivery Partner (Rider) & Admin Suite', () => {
         name: 'Raju Sharma',
         phone: '9888877777',
         email: 'raju@example.com',
+        dateOfBirth: '1995-06-15',
         vehicleType: 'Bike',
         vehicleNo: 'UP32 AB 1234',
         vehicleModel: 'Hero Splendor',
@@ -158,6 +159,80 @@ describe('Production Delivery Partner (Rider) & Admin Suite', () => {
     expect(dupBody.success).toBe(false);
     expect(dupBody.existingStatus).toBe('PENDING_REVIEW');
     expect(dupBody.message).toContain('already exists');
+  });
+
+  it('refuses to register a rider under 18', async () => {
+    // Riders are issued paid delivery work, so the age floor is enforced on
+    // the server and not only in the app.
+    const now = new Date();
+    const underage = new Date(Date.UTC(now.getUTCFullYear() - 17, now.getUTCMonth(), now.getUTCDate()))
+      .toISOString()
+      .slice(0, 10);
+
+    const res = makeRes();
+    await deliveryRegister(
+      {
+        body: {
+          name: 'Chhotu Kumar',
+          phone: '9888866666',
+          dateOfBirth: underage,
+          vehicleType: 'Bike',
+          vehicleNo: 'UP32 AB 4321',
+          documents: { aadhaarNo: '234123412346', drivingLicenceNo: 'UP3220200001234' },
+          bankDetails: { upiId: 'chhotu@okaxis' },
+        },
+      },
+      res
+    );
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    const body = res.json.mock.calls[0][0];
+    expect(body.field).toBe('dateOfBirth');
+    expect(body.message).toMatch(/at least 18 years old/);
+    expect(await DeliveryPartner.findOne({ phone: '9888866666' })).toBeNull();
+  });
+
+  it('requires a date of birth at registration, so the age rule cannot be skipped', async () => {
+    const res = makeRes();
+    await deliveryRegister(
+      {
+        body: {
+          name: 'No Dob Rider',
+          phone: '9888855555',
+          vehicleType: 'Cycle',
+          documents: { aadhaarNo: '234123412346' },
+          bankDetails: { upiId: 'nodob@okaxis' },
+        },
+      },
+      res
+    );
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json.mock.calls[0][0].field).toBe('dateOfBirth');
+  });
+
+  it('accepts a rider who turns 18 today', async () => {
+    const now = new Date();
+    const exactly18 = new Date(Date.UTC(now.getUTCFullYear() - 18, now.getUTCMonth(), now.getUTCDate()))
+      .toISOString()
+      .slice(0, 10);
+
+    const res = makeRes();
+    await deliveryRegister(
+      {
+        body: {
+          name: 'Just Eighteen',
+          phone: '9888844444',
+          dateOfBirth: exactly18,
+          vehicleType: 'Cycle',
+          documents: { aadhaarNo: '234123412346' },
+          bankDetails: { upiId: 'eighteen@okaxis' },
+        },
+      },
+      res
+    );
+
+    expect(res.status).toHaveBeenCalledWith(201);
   });
 
   it('checks phone availability in real-time for step 1 validation', async () => {

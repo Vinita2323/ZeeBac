@@ -416,9 +416,9 @@ export default function ExploreScreen() {
                     onClick={() => handleVendorClick(vendor)}
                     className="bg-white rounded-2xl p-3 sm:p-3.5 border border-slate-100 shadow-xs hover:shadow-md transition-all cursor-pointer flex items-center justify-between gap-3 text-left"
                   >
-                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <div className="flex items-stretch gap-3 min-w-0 flex-1">
                       {/* Storefront Image */}
-                      <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-xl overflow-hidden bg-purple-50 border border-purple-100 shrink-0 flex items-center justify-center">
+                      <div className="w-[62px] sm:w-[68px] self-stretch rounded-xl overflow-hidden bg-purple-50 border border-purple-100 shrink-0 flex items-center justify-center">
                         {getVendorImage(vendor) ? (
                           <img
                             alt={vendor.storeName}
@@ -427,7 +427,7 @@ export default function ExploreScreen() {
                           />
                         ) : (
                           <div className="w-full h-full bg-purple-50 flex items-center justify-center text-primary font-black text-xl">
-                            <span className="material-symbols-outlined text-[26px]">storefront</span>
+                            <span className="material-symbols-outlined text-[30px]">storefront</span>
                           </div>
                         )}
                       </div>
@@ -456,7 +456,7 @@ export default function ExploreScreen() {
                       </div>
                     </div>
 
-                    {/* Visit Button matching Brand Theme */}
+                    {/* Shop Button matching Brand Theme */}
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
@@ -464,7 +464,7 @@ export default function ExploreScreen() {
                       }}
                       className="btn-primary-gradient text-white font-bold text-[12.5px] sm:text-[13px] px-5 py-2 rounded-full shadow-md shadow-primary/25 active:scale-95 transition-all cursor-pointer shrink-0"
                     >
-                      {t('Visit')}
+                      {t('Shop')}
                     </button>
                   </div>
                 ))}

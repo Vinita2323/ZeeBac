@@ -119,15 +119,41 @@ function App() {
 
   // One-time mandatory data-usage consent, shown before any permission is
   // requested. Highest priority — always wins the shared primer gate.
+  //
+  // Acceptance lives on the ACCOUNT (`currentUser.consent.acceptedAt`), with
+  // device localStorage only as a same-device fast path. Keying it on the
+  // device alone made sellers re-accept on every login whenever storage was
+  // not carried over (fresh install, cleared data, a different device, or the
+  // native wrapper starting with an empty web store).
+  const hasAcceptedConsentOnAccount = !!currentUser?.consent?.acceptedAt;
+
+  // Mirror a server-side acceptance into local storage so the card can't flash
+  // during the brief window before /auth/me resolves on the next launch.
+  useEffect(() => {
+    if (hasAcceptedConsentOnAccount && !hasSeenPrimer('data_consent')) {
+      markPrimerSeen('data_consent');
+      usePrimerGate.getState().release('data_consent');
+    }
+  }, [hasAcceptedConsentOnAccount]);
+
   const showDataConsent = usePrimerSlot(
     'data_consent',
     PRIMER_PRIORITY.data_consent,
-    !!accessToken && !isAdmin && !hasSeenPrimer('data_consent')
+    !!accessToken && !isAdmin && !hasAcceptedConsentOnAccount && !hasSeenPrimer('data_consent')
   );
 
   const handleAgreeDataConsent = () => {
     markPrimerSeen('data_consent');
     usePrimerGate.getState().release('data_consent');
+    // Persist on the account. If this call fails the local flag still holds for
+    // this device, and the next successful login will record it.
+    AuthAPI.acceptConsent()
+      .then((res) => {
+        if (res?.data?.acceptedAt) {
+          useAuthStore.getState().updateProfile({ consent: res.data });
+        }
+      })
+      .catch(() => {});
   };
 
   // Explain notifications before the native prompt, but only while the OS

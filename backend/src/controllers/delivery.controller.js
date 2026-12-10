@@ -17,7 +17,7 @@ import {
   validateAadhaar, validatePan, validateDrivingLicence, validateVehicleNo,
   validateIfsc, validateAccountNumber, validateUpi, collectDocumentErrors,
   normalizeAadhaar, normalizePan,
-  normalizeIfsc, normalizeAccountNumber, normalizeUpi,
+  normalizeIfsc, normalizeAccountNumber, normalizeUpi, validateDateOfBirth,
 } from '../utils/documentValidators.js';
 import { sendNotification } from '../services/notification.service.js';
 import { notifyRider } from '../utils/riderNotify.util.js';
@@ -179,6 +179,15 @@ export const deliveryRegister = async (req, res) => {
 
     if (!phone || !/^\d{10}$/.test(String(phone).replace(/\D/g, ''))) {
       return res.status(400).json({ success: false, message: 'Please provide a valid 10-digit mobile number' });
+    }
+
+    // Riders are issued paid delivery work, so the minimum age is enforced
+    // here as well as in the app — a direct API call cannot skip it.
+    {
+      const dobErr = validateDateOfBirth(dateOfBirth, { required: true, minAge: 18 });
+      if (dobErr) {
+        return res.status(400).json({ success: false, code: 'INVALID_FIELD', field: 'dateOfBirth', message: dobErr });
+      }
     }
 
     const cleanPhone = String(phone).replace(/\D/g, '').slice(-10);
@@ -485,6 +494,13 @@ export const resubmitApplication = async (req, res) => {
     normalizeRiderPayload(req.body);
     const docErrors = validateRiderDocumentNumbers(req.body, rider);
     if (Object.keys(docErrors).length) return sendDocumentErrors(res, docErrors);
+
+    if (dateOfBirth !== undefined) {
+      const dobErr = validateDateOfBirth(dateOfBirth, { required: true, minAge: 18 });
+      if (dobErr) {
+        return res.status(400).json({ success: false, code: 'INVALID_FIELD', field: 'dateOfBirth', message: dobErr });
+      }
+    }
 
     const previousRejectionReason = rider.rejectionReason || rider.lastRejectionReason || '';
     const changes = computeDeliveryPartnerDiff(rider, req.body);

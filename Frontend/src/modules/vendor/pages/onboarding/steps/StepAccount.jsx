@@ -2,9 +2,9 @@ import { useState, useEffect } from 'react';
 import { AuthAPI } from '../../../../../services/api';
 import useAuthStore from '../../../../../store/useAuthStore';
 import useLanguageStore from '../../../../../store/useLanguageStore';
+import useUIStore from '../../../../../store/useUIStore';
 import FloatingInput from '../components/FloatingInput';
-
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+import { validatePersonName, validateIndianMobile, validateEmailAddress } from '../../../../../utils/documentValidators';
 
 export default function StepAccount({
   onComplete,
@@ -33,11 +33,20 @@ export default function StepAccount({
 
   const validateForm = () => {
     const next = {};
-    if (!name.trim() || name.trim().length < 2) next.name = 'Enter your full name';
-    if (phone.length !== 10) next.phone = 'Enter a valid 10-digit mobile number';
-    if (email && !EMAIL_RE.test(email)) next.email = 'Enter a valid email address';
+    const nameErr = validatePersonName(name, { required: true, label: 'Full name' });
+    if (nameErr) next.name = nameErr;
+    const phoneErr = validateIndianMobile(phone, { required: true });
+    if (phoneErr) next.phone = phoneErr;
+    const emailErr = validateEmailAddress(email, { label: 'Email address' });
+    if (emailErr) next.email = emailErr;
     setErrors(next);
-    return Object.keys(next).length === 0;
+
+    const messages = Object.values(next);
+    if (messages.length) {
+      const extra = messages.length > 1 ? ` (+${messages.length - 1} more)` : '';
+      useUIStore.getState().showSnackbar(`${messages[0]}${extra}`, 'error');
+    }
+    return messages.length === 0;
   };
 
   const handleSendOtp = async () => {
@@ -48,7 +57,9 @@ export default function StepAccount({
       await AuthAPI.sendOtp({ phone, purpose: 'signup', role: 'vendor' });
       setPhase('otp');
     } catch (err) {
-      setApiError(err.response?.data?.message || 'Failed to send OTP. Please try again.');
+      const message = err.response?.data?.message || 'Failed to send OTP. Please try again.';
+      setApiError(message);
+      useUIStore.getState().showSnackbar(message, 'error');
     } finally {
       setIsLoading(false);
     }
@@ -72,7 +83,13 @@ export default function StepAccount({
       useAuthStore.getState().login(res.vendor, res.accessToken, res.refreshToken, 'vendor');
       onComplete(res.vendor);
     } catch (err) {
-      setApiError(err.response?.data?.message || 'Failed to create account. Please try again.');
+      const message = err.response?.data?.message || 'Failed to create account. Please try again.';
+      setApiError(message);
+      // A field the server rejected (e.g. name format) belongs on that field.
+      const field = err.response?.data?.field;
+      if (field) setErrors((prev) => ({ ...prev, [field]: message }));
+      if (field) setPhase('form');
+      useUIStore.getState().showSnackbar(message, 'error');
     } finally {
       setIsLoading(false);
     }
@@ -135,7 +152,8 @@ export default function StepAccount({
           <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
             <FloatingInput
               label="Full Name" icon="person" required
-              value={name} onChange={(e) => setName(e.target.value)}
+              value={name}
+              onChange={(e) => setName(e.target.value.replace(/[^A-Za-z\s.'-]/g, '').replace(/^\s+/, ''))}
               error={errors.name}
             />
             <FloatingInput
@@ -146,7 +164,7 @@ export default function StepAccount({
             />
             <FloatingInput
               label="Email Address (Optional)" icon="mail" type="email"
-              value={email} onChange={(e) => setEmail(e.target.value)}
+              value={email} onChange={(e) => setEmail(e.target.value.replace(/\s/g, ''))}
               error={errors.email}
             />
           </div>

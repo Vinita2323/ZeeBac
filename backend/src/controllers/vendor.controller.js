@@ -25,6 +25,9 @@ import bcrypt from 'bcryptjs';
 import {
   validateGst, validateFssai, validatePan, validateAadhaar, normalizeAadhaar, normalizePan, validateAccountNumber, validateIfsc, validateUpi,
   collectDocumentErrors, normalizeGst, normalizeFssai, normalizeAccountNumber, normalizeIfsc, normalizeUpi,
+  validateBusinessName, validateCategoryName, validateCity, validateState, validatePincode,
+  validateLandmark, validateAddressLine, validateBankName, validateAccountHolderName,
+  validateIndianMobile, validateEmailAddress, validatePersonName,
 } from '../utils/documentValidators.js';
 import { ensureVendorWelcomeCoins } from '../utils/vendorWelcomeCoins.util.js';
 import { isZeroCoinGateEnabled, syncVendorCoinBalance } from '../utils/vendorCoinSync.util.js';
@@ -36,6 +39,7 @@ import { getMinRedeemablePoints, redemptionBlockedReason } from '../utils/points
 import { refreshVendorDuesState, collectVendorDues } from '../utils/orderDues.util.js';
 import { buildPlanSnapshot, syncOpenCycleWithPlan, getVendorUsageSummary, getVendorCycleHistory, getCycleOrders } from '../utils/orderUsage.util.js';
 import { applyPurchasedPlan, activateDueSubscriptions } from '../utils/subscriptionQueue.util.js';
+import { activateSubscriptionFromPayment } from '../utils/subscriptionActivation.util.js';
 import { getVendorPayoutUpi, buildCounterQrUri, canonicalUpi } from '../utils/vendorUpi.util.js';
 import { sendNotification } from '../services/notification.service.js';
 import { notifyAdmins } from '../utils/adminNotification.js';
@@ -45,7 +49,7 @@ import { debitWallet, creditWallet, debitVendorCashbackCoins, getVendorCoinSumma
 import { creditStoreForRedemption } from '../utils/coinFlows.util.js';
 import PointsTopupRequest from '../models/PointsTopupRequest.js';
 import { claimFirstPurchaseReferralBonus } from '../utils/referral.util.js';
-import { getRazorpayInstance, verifyRazorpaySignature, fetchVerifiedPaymentAmount } from '../utils/razorpay.util.js';
+import { getRazorpayInstance, verifyRazorpaySignature, fetchVerifiedPaymentAmount, validateUpiWithPsp } from '../utils/razorpay.util.js';
 import { signQrToken, verifyQrToken, looksLikeQrToken, VENDOR_QR_TTL_SECONDS } from '../utils/qr.util.js';
 import CashbackSettlement from '../models/CashbackSettlement.js';
 import {
@@ -79,7 +83,16 @@ export const getVendorDocNumberErrors = (body = {}) => {
   if (typeof bank === 'string') { try { bank = JSON.parse(bank); } catch { bank = null; } }
   bank = bank && typeof bank === 'object' ? bank : {};
   const acc = bank.accountNumber;
-  return collectDocumentErrors([
+
+  let addr = body.address;
+  if (typeof addr === 'string') { try { addr = JSON.parse(addr); } catch { addr = null; } }
+  addr = addr && typeof addr === 'object' ? addr : {};
+
+  // Only fields actually present in the request are checked, so a partial
+  // draft save isn't rejected for fields the vendor hasn't reached yet.
+  const ifPresent = (value) => (value === undefined || value === null || String(value).trim() === '');
+
+  const checks = [
     ['gstNumber', validateGst, body.gstNumber, {}],
     ['fssaiNumber', validateFssai, body.fssaiNumber, {}],
     ['aadhaarNumber', validateAadhaar, body.aadhaarNumber, {}],
@@ -89,7 +102,26 @@ export const getVendorDocNumberErrors = (body = {}) => {
     // A UPI ID may arrive as bankDetails.upiId (profile / payout form) or as a
     // top-level upiId (onboarding) — check whichever one was sent.
     ['upiId', validateUpi, bank.upiId !== undefined ? bank.upiId : body.upiId, {}],
-  ]);
+
+    // ── Text fields: names must not carry digits, places must not carry
+    // digits or symbols, pincode must be a real Indian PIN. Mirrors
+    // Frontend/src/utils/documentValidators.js so a client that skips its
+    // own checks (or a direct API call) still cannot store junk.
+    ['storeName', validateBusinessName, body.storeName, { label: 'Business name' }],
+    ['subCategory', validateCategoryName, body.subCategory, { label: 'Sub-category' }],
+    ['ownerName', validatePersonName, body.ownerName, { label: 'Owner name' }],
+    ['businessContactNumber', validateIndianMobile, body.businessContactNumber, { label: 'Business contact number' }],
+    ['businessEmail', validateEmailAddress, body.businessEmail, { label: 'Business email' }],
+    ['address.fullAddress', validateAddressLine, addr.fullAddress, { label: 'Business address' }],
+    ['address.landmark', validateLandmark, addr.landmark, {}],
+    ['address.city', validateCity, addr.city, {}],
+    ['address.state', validateState, addr.state, {}],
+    ['address.pincode', validatePincode, addr.pincode, {}],
+    ['bankDetails.accountHolderName', validateAccountHolderName, bank.accountHolderName, {}],
+    ['bankDetails.bankName', validateBankName, bank.bankName, {}],
+  ].filter(([, , value, opts]) => opts?.required || !ifPresent(value));
+
+  return collectDocumentErrors(checks);
 };
 
 const sendVendorDocErrors = (res, errors) => res.status(400).json({
@@ -547,7 +579,19 @@ export const updateProfile = async (req, res) => {
     if (email !== undefined) vendor.email = email;
     if (storeName !== undefined && typeof storeName === 'string' && storeName.trim()) vendor.storeName = storeName.trim();
     {
-      const docNumErrors = getVendorDocNumberErrors({ gstNumber: req.body.gstNumber, fssaiNumber: req.body.fssaiNumber, bankDetails });
+      const docNumErrors = getVendorDocNumberErrors({
+        gstNumber: req.body.gstNumber,
+        fssaiNumber: req.body.fssaiNumber,
+        bankDetails,
+        // Profile edits can change these too, so they get the same text rules
+        // as the onboarding wizard instead of going in unchecked.
+        storeName: req.body.storeName,
+        subCategory: req.body.subCategory,
+        ownerName: req.body.ownerName,
+        businessContactNumber: req.body.businessContactNumber,
+        businessEmail: req.body.businessEmail,
+        address: req.body.address,
+      });
       if (Object.keys(docNumErrors).length) return sendVendorDocErrors(res, docNumErrors);
     }
     if (req.body.gstNumber !== undefined) vendor.gstNumber = normalizeGst(req.body.gstNumber);
@@ -3580,120 +3624,27 @@ export const verifySubscriptionRazorpayPayment = async (req, res) => {
     // Verify status & captured amount with Razorpay
     const verifiedAmount = await fetchVerifiedPaymentAmount(razorpay_payment_id);
 
-    // Check payment record
-    let payment = await SubscriptionPayment.findOne({ razorpayOrderId: razorpay_order_id });
-    if (payment && payment.paymentStatus === 'SUCCESS') {
-      // Idempotent return if already activated
-      const vendor = await Vendor.findById(req.user.id);
-      return res.status(200).json({
-        success: true,
-        message: 'Subscription payment already processed',
-        data: vendor?.subscription,
-      });
+    // Shared with the Razorpay webhook, so whichever arrives first activates
+    // the plan and the other is recognised as a repeat.
+    const outcome = await activateSubscriptionFromPayment({
+      vendorId: req.user.id,
+      razorpayOrderId: razorpay_order_id,
+      razorpayPaymentId: razorpay_payment_id,
+      razorpaySignature: razorpay_signature,
+      verifiedAmount,
+      planHint: planId || planType,
+      source: 'CALLBACK',
+    });
+
+    if (outcome.reason === 'VENDOR_NOT_FOUND' || outcome.reason === 'VENDOR_UNKNOWN') {
+      return res.status(404).json({ success: false, message: 'Vendor not found' });
     }
-
-    const vendor = await Vendor.findById(req.user.id);
-    if (!vendor) return res.status(404).json({ success: false, message: 'Vendor not found' });
-
-    // The plan stored on the pending payment wins: the client cannot swap plans between order and verify.
-    const targetPlan = (payment?.planId && String(payment.planId)) || planId || planType || payment?.planType || '1 Month';
-    const planInfo = await resolvePlanPrice(targetPlan, vendor.shopType);
-    if (payment?.planType) planInfo.planType = payment.planType; // label chosen when the order was created
-
-    if (Math.abs(verifiedAmount - planInfo.price) > 1) {
-      await SubscriptionPayment.findOneAndUpdate(
-        { razorpayOrderId: razorpay_order_id },
-        { paymentStatus: 'FAILED', errorMessage: `Amount mismatch: expected ${planInfo.price}, received ${verifiedAmount}` }
-      );
+    if (outcome.reason === 'AMOUNT_MISMATCH') {
       return res.status(400).json({ success: false, message: 'Payment amount mismatch' });
     }
 
-    // Check if new user bonus applies (admin-configured days)
-    const successfulPayments = await SubscriptionPayment.countDocuments({
-      vendorId: vendor._id,
-      paymentStatus: 'SUCCESS',
-    });
-    const isNewUserBonusEligible = !vendor.hasUsedNewUserBonus &&
-      successfulPayments === 0 &&
-      (!vendor.subscription?.startDate || vendor.subscription?.status === 'NONE');
-    const bonusDays = isNewUserBonusEligible ? await getNewVendorBonusDays() : 0;
-    const totalDurationDays = planInfo.durationDays + bonusDays;
-
-    const baseAmount = Math.round((planInfo.price / 1.18) * 100) / 100;
-    const gstAmount = Math.round((planInfo.price - baseAmount) * 100) / 100;
-
-    // Promote any plan whose turn has already come, so the new purchase queues after the right plan
-    await activateDueSubscriptions(vendor._id);
-
-    // Claim the payment and apply the plan in one transaction. The conditional
-    // claim means repeated callbacks for the same payment can apply it only once.
-    let applied = null;
-    let duplicate = false;
-    const session = await mongoose.startSession();
-    try {
-      await session.withTransaction(async () => {
-        applied = null;
-        duplicate = false;
-        const paidAt = new Date();
-        const successFields = {
-          paymentStatus: 'SUCCESS',
-          baseAmount,
-          gstAmount,
-          gstPercent: 18,
-          razorpayPaymentId: razorpay_payment_id,
-          razorpaySignature: razorpay_signature,
-          bonusDaysApplied: bonusDays,
-          paidAt,
-          errorMessage: null,
-        };
-        let paymentDoc;
-        if (payment) {
-          paymentDoc = await SubscriptionPayment.findOneAndUpdate(
-            { _id: payment._id, paymentStatus: { $ne: 'SUCCESS' } },
-            { $set: successFields },
-            { new: true, session }
-          );
-          if (!paymentDoc) { duplicate = true; return; }
-        } else {
-          const already = await SubscriptionPayment.findOne({ razorpayPaymentId: razorpay_payment_id, paymentStatus: 'SUCCESS' }).session(session);
-          if (already) { duplicate = true; return; }
-          [paymentDoc] = await SubscriptionPayment.create([{
-            vendorId: vendor._id,
-            planId: planInfo.planId,
-            planType: planInfo.planType,
-            shopType: vendor.shopType,
-            amount: planInfo.price,
-            paymentMethod: 'RAZORPAY',
-            razorpayOrderId: razorpay_order_id,
-            transactionId: `SUB-RZP-${razorpay_payment_id}`,
-            ...successFields,
-          }], { session });
-        }
-
-        const fresh = await Vendor.findById(vendor._id).session(session);
-        applied = applyPurchasedPlan(fresh, {
-          planInfo,
-          bonusDays,
-          paymentId: razorpay_payment_id,
-          paymentRecordId: paymentDoc._id,
-        });
-        if (applied.mode === 'DUPLICATE') { duplicate = true; return; }
-        fresh.hasUsedNewUserBonus = true;
-        await fresh.save({ session });
-        await SubscriptionPayment.updateOne(
-          { _id: paymentDoc._id },
-          { $set: { activationMode: applied.mode, planStartsAt: applied.startsAt, planExpiresAt: applied.expiresAt } },
-          { session }
-        );
-        vendor.subscription = fresh.subscription;
-        vendor.scheduledSubscriptions = fresh.scheduledSubscriptions;
-      });
-    } finally {
-      await session.endSession();
-    }
-
-    if (duplicate) {
-      const current = await Vendor.findById(vendor._id).lean();
+    if (outcome.duplicate) {
+      const current = await Vendor.findById(req.user.id).lean();
       return res.status(200).json({
         success: true,
         message: 'Subscription payment already processed',
@@ -3701,10 +3652,11 @@ export const verifySubscriptionRazorpayPayment = async (req, res) => {
         scheduledSubscriptions: current?.scheduledSubscriptions || [],
       });
     }
+
+    const { applied, planInfo, bonusDays, vendor } = outcome;
     if (applied.mode === 'ACTIVATED') {
       await syncOpenCycleWithPlan(vendor).catch((e) => logger.warn(`[subscription] cycle sync failed: ${e.message}`));
     }
-    logger.info(`[vendor.controller] Vendor ${vendor._id} subscription ${applied.mode.toLowerCase()} via Razorpay (${planInfo.planType}) with ${bonusDays} bonus days`);
     notifyPlanPurchase(vendor, planInfo, applied, bonusDays);
 
     res.status(200).json({
@@ -4951,5 +4903,70 @@ export const payVendorOrderDues = async (req, res) => {
   } catch (error) {
     logger.error(`payVendorOrderDues: ${error.message}`);
     res.status(500).json({ success: false, message: 'Server Error' });
+  }
+};
+
+// ─── Check a UPI ID against the UPI network ───
+// POST /api/vendor/bank-account/lookup-upi   Body: { upiId }
+//
+// Available to any logged-in vendor (onboarding included, so the ID can be
+// checked before the application is approved). Read-only: it never stores the
+// result and never marks the UPI ID verified — confirming ownership still
+// needs the OTP step (POST /bank-account/verify-upi).
+export const lookupVendorUpi = async (req, res) => {
+  try {
+    const raw = req.body?.upiId;
+    const cleanUpi = canonicalUpi(raw);
+
+    const formatErr = validateUpi(cleanUpi, { required: true });
+    if (formatErr) {
+      return res.status(400).json({ success: false, code: 'UPI_INVALID', message: formatErr });
+    }
+
+    const result = await validateUpiWithPsp(cleanUpi);
+
+    if (!result.available) {
+      logger.warn(`[lookupVendorUpi] Lookup unavailable for vendor ${req.user.id}: ${result.reason}`);
+      // 200, not an error: the UPI ID itself is fine, we just cannot confirm
+      // the name right now. The client says exactly that instead of implying
+      // the ID is bad or pretending a name came back.
+      return res.status(200).json({
+        success: true,
+        data: {
+          upiId: cleanUpi,
+          status: 'UNAVAILABLE',
+          customerName: null,
+          message: 'UPI ID format is valid, but the bank name check is unavailable right now. You can still save it and verify with OTP.',
+        },
+      });
+    }
+
+    if (!result.valid) {
+      return res.status(200).json({
+        success: true,
+        data: {
+          upiId: cleanUpi,
+          status: 'NOT_FOUND',
+          customerName: null,
+          message: 'No UPI account is registered against this ID. Please check it and try again.',
+        },
+      });
+    }
+
+    logger.info(`[lookupVendorUpi] Vendor ${req.user.id} resolved UPI ${cleanUpi}`);
+    return res.status(200).json({
+      success: true,
+      data: {
+        upiId: cleanUpi,
+        status: 'FOUND',
+        customerName: result.customerName,
+        message: result.customerName
+          ? `This UPI ID belongs to ${result.customerName}.`
+          : 'This UPI ID is active. The bank did not return a name for it.',
+      },
+    });
+  } catch (error) {
+    logger.error(`[lookupVendorUpi] Error: ${error.message}`);
+    res.status(500).json({ success: false, message: 'Could not check this UPI ID right now.' });
   }
 };

@@ -7,6 +7,7 @@ import { verifyOtpOnly } from './auth.controller.js';
 import { notifyAdmins } from '../utils/adminNotification.js';
 import { sendTokens } from '../utils/token.utils.js';
 import logger from '../utils/logger.js';
+import { validatePersonName, validateIndianMobile, validateEmailAddress } from '../utils/documentValidators.js';
 
 // Helper to generate unique Zeebac ID
 export const generateZeebacId = async (prefix, Model) => {
@@ -138,8 +139,19 @@ export const vendorRegister = async (req, res) => {
   try {
     const { phone, otp, name, email, businessType, retailerSubtype, shopType } = req.body;
 
-    if (!name || !name.trim()) {
-      return res.status(400).json({ success: false, message: 'Full name is required.' });
+    // Owner name must read like a name: no digits, no symbols. Mirrors the
+    // wizard's own checks so a direct API call can't bypass them.
+    const nameErr = validatePersonName(name, { required: true, label: 'Full name' });
+    if (nameErr) {
+      return res.status(400).json({ success: false, code: 'INVALID_FIELD', field: 'name', message: nameErr });
+    }
+    const phoneErr = validateIndianMobile(phone, { required: true });
+    if (phoneErr) {
+      return res.status(400).json({ success: false, code: 'INVALID_FIELD', field: 'phone', message: phoneErr });
+    }
+    const emailErr = validateEmailAddress(email, { label: 'Email address' });
+    if (emailErr) {
+      return res.status(400).json({ success: false, code: 'INVALID_FIELD', field: 'email', message: emailErr });
     }
 
     const ALLOWED_BUSINESS_TYPES = ['Manufacturer', 'Wholesaler', 'Retailer'];
@@ -199,6 +211,9 @@ export const vendorRegister = async (req, res) => {
       retailerSubtype: normalizedRetailerSubtype,
       shopType: normalizedShopType,
       applicationStatus: 'DRAFT',
+      // Terms & privacy are accepted on this signup screen. Recording it here
+      // is what stops the consent gate reappearing at every later login.
+      consent: { acceptedAt: new Date(), version: req.body?.consentVersion || null },
     });
 
     // 5. Issue tokens so the wizard can continue as an authenticated vendor
@@ -224,6 +239,10 @@ export const vendorRegister = async (req, res) => {
         businessType: vendor.businessType,
         retailerSubtype: vendor.retailerSubtype,
         shopType: vendor.shopType,
+        consent: {
+          acceptedAt: vendor.consent?.acceptedAt || null,
+          version: vendor.consent?.version || null,
+        },
       }
     });
   } catch (error) {

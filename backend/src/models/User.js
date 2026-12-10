@@ -136,6 +136,13 @@ const userSchema = new mongoose.Schema(
       trim: true,
     },
     statusUpdatedAt: Date,
+    // Terms & privacy / data-usage consent, accepted once at signup. Stored on
+    // the account rather than in device localStorage, so clearing site data or
+    // signing in on another device does NOT re-prompt.
+    consent: {
+      acceptedAt: Date,
+      version: { type: String, default: null },
+    },
     referralCode: {
       type: String,
       unique: true,

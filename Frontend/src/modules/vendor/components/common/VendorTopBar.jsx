@@ -6,7 +6,7 @@ import useAuthStore from '../../../../store/useAuthStore';
 import { VendorAPI } from '../../../../services/api';
 import toast from 'react-hot-toast';
 
-export default function VendorTopBar() {
+export default function VendorTopBar({ onOpenMenu }) {
   const navigate = useNavigate();
   const { unreadCount } = useNotifications();
   const [showQRModal, setShowQRModal] = useState(false);
@@ -52,6 +52,18 @@ export default function VendorTopBar() {
       <header className="sticky top-0 z-30 bg-white px-3.5 sm:px-5 py-2.5 flex items-center justify-between border-b border-slate-100 shadow-[0_1px_4px_rgba(0,0,0,0.03)]">
         {/* Left: Single Brand Logo on Mobile/Tablet (hidden on lg+ where Sidebar displays the logo) */}
         <div className="flex items-center gap-2.5 min-w-0">
+          {/* Opens the same navigation drawer as the bottom bar's Menu tab.
+              Only below lg, where the sidebar isn't rendered. */}
+          {onOpenMenu && (
+            <button
+              type="button"
+              onClick={onOpenMenu}
+              aria-label="Open menu"
+              className="flex lg:hidden items-center justify-center w-9 h-9 -ml-1 rounded-xl text-slate-600 hover:bg-slate-100 active:scale-95 transition-all cursor-pointer shrink-0"
+            >
+              <span className="material-symbols-outlined text-[24px]">menu</span>
+            </button>
+          )}
           <div
             onClick={() => navigate('/vendor')}
             className="flex lg:hidden items-center gap-2 cursor-pointer active:scale-95 transition-transform"

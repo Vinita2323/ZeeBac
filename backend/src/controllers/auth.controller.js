@@ -283,6 +283,13 @@ export const vendorLogin = async (req, res) => {
         businessType: vendor.businessType,
         retailerSubtype: vendor.retailerSubtype,
         shopType: vendor.shopType,
+        // Terms/privacy consent given at signup. Without this in the login
+        // payload the app had no way to know, and re-showed the consent
+        // gate on every single login.
+        consent: {
+          acceptedAt: vendor.consent?.acceptedAt || null,
+          version: vendor.consent?.version || null,
+        },
         // Same gap as customerLogin above — the app-open lock reads this
         // from the session cached at login.
         security: {
@@ -443,6 +450,37 @@ export const getMe = async (req, res) => {
     res.status(200).json({ success: true, data: userObj });
   } catch (error) {
     logger.error(`[getMe] Error: ${error.message}`);
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// ─── Terms & privacy / data-usage consent ───
+// Recorded once on the account. The onboarding consent card is gated on this
+// value (see Frontend/src/App.jsx), so a vendor who accepted at signup is
+// never asked again — not after a re-install, not on a second device, and
+// not on every login, which is what device-local storage alone caused.
+export const acceptConsent = async (req, res) => {
+  try {
+    const { id, role } = req.user;
+    const version = typeof req.body?.version === 'string' ? req.body.version.slice(0, 32) : null;
+    const Model = role === 'vendor' ? Vendor : role === 'customer' ? User : null;
+    if (!Model) {
+      return res.status(400).json({ success: false, message: 'Consent is not tracked for this account type.' });
+    }
+
+    const existing = await Model.findById(id).select('consent');
+    if (!existing) return res.status(404).json({ success: false, message: 'Account not found' });
+
+    // First acceptance wins — re-posting must not move the timestamp.
+    const acceptedAt = existing.consent?.acceptedAt || new Date();
+    await Model.updateOne(
+      { _id: id },
+      { $set: { 'consent.acceptedAt': acceptedAt, 'consent.version': existing.consent?.version || version } }
+    );
+
+    res.status(200).json({ success: true, data: { acceptedAt, version: existing.consent?.version || version } });
+  } catch (error) {
+    logger.error(`[acceptConsent] Error: ${error.message}`);
     res.status(500).json({ success: false, message: error.message });
   }
 };

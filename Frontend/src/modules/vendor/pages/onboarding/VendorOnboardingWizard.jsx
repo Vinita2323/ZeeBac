@@ -10,7 +10,13 @@ import StepBusiness from './steps/StepBusiness';
 import StepDocuments from './steps/StepDocuments';
 import StepReview from './steps/StepReview';
 import ReviewChangesScreen from './ReviewChangesScreen';
-import { validateGst, validateFssai, validateAadhaar, validatePan, validateUpi, validateIfsc, validateAccountNumber } from '../../../../utils/documentValidators';
+import {
+  validateGst, validateFssai, validateAadhaar, validatePan, validateUpi, validateIfsc, validateAccountNumber,
+  validateBusinessName, validateCategoryName, validateCity, validateState, validatePincode,
+  validateLandmark, validateAddressLine, validateBankName, validateAccountHolderName,
+  validateIndianMobile, validateEmailAddress,
+} from '../../../../utils/documentValidators';
+import useUIStore from '../../../../store/useUIStore';
 import { isFoodSector, isManufacturerOrWholesaler } from '../../../../utils/vendorSectorUtils';
 
 const STEP_LABELS = ['Account', 'Business', 'Documents', 'Review'];
@@ -238,12 +244,18 @@ export default function VendorOnboardingWizard({ mode = 'register' }) {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const validateBusiness = () => {
+  // Pure: builds the {field: message} map. Kept separate from state so the
+  // same result can be both rendered under the fields and shown in a toast.
+  const collectBusinessErrors = () => {
     const next = {};
     const isB2B = isManufacturerOrWholesaler(data.businessType);
     const isChain = data.retailerSubtype === 'chain_brand' || data.shopType === 'Chain & Brand';
 
-    if (!data.storeName.trim()) next.storeName = isB2B ? t('Enter Company / Enterprise Name') : t('Enter your business name');
+    const storeNameErr = validateBusinessName(data.storeName, {
+      required: true,
+      label: isB2B ? 'Company / Enterprise name' : 'Business name',
+    });
+    if (storeNameErr) next.storeName = t(storeNameErr);
     if (!data.businessType) next.businessType = t('Select your merchant trade type (Manufacturer, Wholesaler, or Retailer)');
     if (data.businessType === 'Retailer' && !data.shopType) next.shopType = t('Select a retailer scale');
     if (!data.category) next.category = t('Select a business category');
@@ -266,16 +278,35 @@ export default function VendorOnboardingWizard({ mode = 'register' }) {
       if (fssaiErr) next.fssaiNumber = t(fssaiErr);
     }
 
-    if (!data.address.fullAddress.trim()) next['address.fullAddress'] = t('Enter your business address');
-    if (!data.address.city.trim()) next['address.city'] = t('Enter city');
-    if (!data.address.state.trim()) next['address.state'] = t('Enter state');
-    if (!/^\d{6}$/.test(data.address.pincode)) next['address.pincode'] = t('Enter a valid 6-digit pincode');
+    const subCatErr = validateCategoryName(data.subCategory, { label: 'Sub-category' });
+    if (subCatErr) next.subCategory = t(subCatErr);
+
+    const contactErr = validateIndianMobile(data.businessContactNumber, { label: 'Business contact number' });
+    if (contactErr) next.businessContactNumber = t(contactErr);
+
+    const emailErr = validateEmailAddress(data.businessEmail, { label: 'Business email' });
+    if (emailErr) next.businessEmail = t(emailErr);
+
+    const addressErr = validateAddressLine(data.address.fullAddress, { required: true, label: 'Business address' });
+    if (addressErr) next['address.fullAddress'] = t(addressErr);
+
+    const landmarkErr = validateLandmark(data.address.landmark);
+    if (landmarkErr) next['address.landmark'] = t(landmarkErr);
+
+    const cityErr = validateCity(data.address.city, { required: true });
+    if (cityErr) next['address.city'] = t(cityErr);
+
+    const stateErr = validateState(data.address.state, { required: true });
+    if (stateErr) next['address.state'] = t(stateErr);
+
+    const pincodeErr = validatePincode(data.address.pincode, { required: true });
+    if (pincodeErr) next['address.pincode'] = t(pincodeErr);
+
     if (data.lat == null || data.lng == null) next.location = t('Select your business location on the map');
-    setErrors(next);
-    return Object.keys(next).length === 0;
+    return next;
   };
 
-  const validateDocuments = () => {
+  const collectDocumentsErrors = () => {
     const next = {};
     const isB2B = isManufacturerOrWholesaler(data.businessType);
 
@@ -315,6 +346,14 @@ export default function VendorOnboardingWizard({ mode = 'register' }) {
       const upiErr = validateUpi(upi);
       if (upiErr) next.upiId = t(upiErr);
     }
+    if (holder) {
+      const holderErr = validateAccountHolderName(holder);
+      if (holderErr) next['bankDetails.accountHolderName'] = t(holderErr);
+    }
+    if ((bank.bankName || '').trim()) {
+      const bankNameErr = validateBankName(bank.bankName);
+      if (bankNameErr) next['bankDetails.bankName'] = t(bankNameErr);
+    }
     if (accNo) {
       const accErr = validateAccountNumber(accNo);
       if (accErr) next['bankDetails.accountNumber'] = t(accErr);
@@ -336,8 +375,7 @@ export default function VendorOnboardingWizard({ mode = 'register' }) {
       }
     }
 
-    setErrors(next);
-    return Object.keys(next).length === 0;
+    return next;
   };
 
   const saveDraftSilently = async () => {
@@ -352,9 +390,26 @@ export default function VendorOnboardingWizard({ mode = 'register' }) {
     }
   };
 
+  // Errors already render under each field; the toast makes sure the seller
+  // notices when the first bad field is scrolled out of view.
+  const notifyFirstError = (fieldErrors) => {
+    const messages = Object.values(fieldErrors).filter(Boolean);
+    if (!messages.length) return;
+    const extra = messages.length > 1 ? ` (+${messages.length - 1} more)` : '';
+    useUIStore.getState().showSnackbar(`${messages[0]}${extra}`, 'error');
+  };
+
+  const runStepValidation = (collect) => {
+    const fieldErrors = collect();
+    setErrors(fieldErrors);
+    const ok = Object.keys(fieldErrors).length === 0;
+    if (!ok) notifyFirstError(fieldErrors);
+    return ok;
+  };
+
   const goNext = async () => {
-    if (step === 2 && !validateBusiness()) return;
-    if (step === 3 && !validateDocuments()) return;
+    if (step === 2 && !runStepValidation(collectBusinessErrors)) return;
+    if (step === 3 && !runStepValidation(collectDocumentsErrors)) return;
     await saveDraftSilently();
     setStep(s => Math.min(s + 1, 4));
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -387,8 +442,47 @@ export default function VendorOnboardingWizard({ mode = 'register' }) {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  // The server runs the same rules; when it rejects a field, show its message
+  // on that field and send the seller back to the step that owns it.
+  const applyServerFieldErrors = (err, fallback) => {
+    const payload = err.response?.data;
+    const serverErrors = payload?.errors;
+
+    if (serverErrors && typeof serverErrors === 'object' && Object.keys(serverErrors).length) {
+      setErrors(serverErrors);
+      const businessFields = [
+        'storeName', 'subCategory', 'gstNumber', 'fssaiNumber', 'businessContactNumber', 'businessEmail',
+        'address.fullAddress', 'address.landmark', 'address.city', 'address.state', 'address.pincode',
+      ];
+      const firstField = Object.keys(serverErrors)[0];
+      setStep(businessFields.includes(firstField) ? 2 : 3);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      notifyFirstError(serverErrors);
+      return;
+    }
+
+    const missing = payload?.missingFields;
+    if (Array.isArray(missing) && missing.length) {
+      useUIStore.getState().showSnackbar(`Still needed: ${missing.slice(0, 3).join(', ')}${missing.length > 3 ? '…' : ''}`, 'error');
+      return;
+    }
+
+    useUIStore.getState().showSnackbar(payload?.message || fallback, 'error');
+  };
+
   const handleSubmit = async () => {
     if (isSaving) return;
+    // Final gate — the seller can reach Review via Back/Continue, so re-check
+    // both steps rather than trusting that they were valid when passed.
+    const allErrors = { ...collectBusinessErrors(), ...collectDocumentsErrors() };
+    if (Object.keys(allErrors).length) {
+      setErrors(allErrors);
+      notifyFirstError(allErrors);
+      setStep(Object.keys(collectBusinessErrors()).length ? 2 : 3);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
     setIsSaving(true);
     try {
       const res = await VendorAPI.submitApplication(buildPayload(data));
@@ -397,7 +491,7 @@ export default function VendorOnboardingWizard({ mode = 'register' }) {
         navigate('/vendor/application', { replace: true });
       }
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to submit application.');
+      applyServerFieldErrors(err, 'Failed to submit application.');
     } finally {
       setIsSaving(false);
     }
@@ -405,6 +499,15 @@ export default function VendorOnboardingWizard({ mode = 'register' }) {
 
   const handleResubmit = async () => {
     if (isSaving) return;
+    const allErrors = { ...collectBusinessErrors(), ...collectDocumentsErrors() };
+    if (Object.keys(allErrors).length) {
+      setErrors(allErrors);
+      notifyFirstError(allErrors);
+      setStep(Object.keys(collectBusinessErrors()).length ? 2 : 3);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
     setIsSaving(true);
     try {
       const res = await VendorAPI.resubmitApplication(buildPayload(data));
@@ -413,7 +516,7 @@ export default function VendorOnboardingWizard({ mode = 'register' }) {
         navigate('/vendor/application', { replace: true });
       }
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to resubmit application.');
+      applyServerFieldErrors(err, 'Failed to resubmit application.');
     } finally {
       setIsSaving(false);
     }

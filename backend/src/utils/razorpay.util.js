@@ -42,3 +42,77 @@ export const fetchVerifiedPaymentAmount = async (paymentId) => {
   }
   return payment.amount / 100; // paise -> rupees
 };
+
+// ── UPI (VPA) name resolution ──
+// Checks a UPI ID against the UPI network through Razorpay's Validate VPA API
+// and returns the name registered against it, so a seller can confirm the ID
+// really points at their own account before customers start paying into it.
+//
+// This is a genuine network lookup — it is NEVER faked. When the feature is
+// not enabled on the Razorpay account, or keys are absent, it reports
+// `available: false` and the caller must say so plainly rather than inventing
+// a name.
+//
+// Returns:
+//   { available: true,  valid: true,  customerName: 'R KHANAM' | null }
+//   { available: true,  valid: false, customerName: null }   → no such VPA
+//   { available: false, reason: '...' }                      → cannot check
+export const validateUpiWithPsp = async (vpa, { timeoutMs = 8000 } = {}) => {
+  const keyId = process.env.RAZORPAY_KEY_ID;
+  const keySecret = process.env.RAZORPAY_KEY_SECRET;
+  if (!keyId || !keySecret) {
+    return { available: false, reason: 'UPI_LOOKUP_NOT_CONFIGURED' };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const res = await fetch('https://api.razorpay.com/v1/payments/validate/vpa', {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString('base64')}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ vpa }),
+      signal: controller.signal,
+    });
+
+    const body = await res.json().catch(() => null);
+
+    if (res.status === 400 && body?.error?.description) {
+      // Razorpay answers 400 both for "this VPA does not exist" and for
+      // "your account cannot use this API" — only the former is a verdict.
+      const desc = String(body.error.description);
+      if (/not\s+valid|invalid\s+vpa|does\s+not\s+exist/i.test(desc)) {
+        return { available: true, valid: false, customerName: null };
+      }
+      return { available: false, reason: desc };
+    }
+
+    if (res.status === 401 || res.status === 403) {
+      return { available: false, reason: 'UPI_LOOKUP_NOT_PERMITTED' };
+    }
+
+    if (!res.ok) {
+      return { available: false, reason: `UPI_LOOKUP_FAILED_${res.status}` };
+    }
+
+    if (body?.success === false) {
+      return { available: true, valid: false, customerName: null };
+    }
+
+    return {
+      available: true,
+      valid: true,
+      customerName: body?.customer_name || null,
+    };
+  } catch (err) {
+    return {
+      available: false,
+      reason: err?.name === 'AbortError' ? 'UPI_LOOKUP_TIMEOUT' : 'UPI_LOOKUP_UNREACHABLE',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+};

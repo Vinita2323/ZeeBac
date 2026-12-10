@@ -242,6 +242,12 @@ export const AuthAPI = {
     const res = await apiClient.get('/auth/me');
     return res.data;
   },
+  // Records terms/privacy acceptance on the account (not just this device),
+  // so logging in again never re-shows the consent gate.
+  acceptConsent: async (version) => {
+    const res = await apiClient.post('/auth/consent', version ? { version } : {});
+    return res.data;
+  },
   // audience: 'customer' | 'vendor' | 'delivery'
   getLegalContent: async (audience = 'customer') => {
     const res = await apiClient.get('/auth/content/legal', { params: { audience } });
@@ -977,6 +983,12 @@ export const VendorAPI = {
   },
   verifyAndSaveBankAccount: async (bankData) => {
     const res = await apiClient.post('/vendor/bank-account/verify', bankData);
+    return res.data;
+  },
+  // Checks a UPI ID against the UPI network and returns the name registered
+  // against it. Read-only — does not save it or mark it verified.
+  lookupUpiId: async (upiId) => {
+    const res = await apiClient.post('/vendor/bank-account/lookup-upi', { upiId });
     return res.data;
   },
   // Confirms the vendor's UPI ID with the OTP from sendBankOtp. Body: { otp, upiId }

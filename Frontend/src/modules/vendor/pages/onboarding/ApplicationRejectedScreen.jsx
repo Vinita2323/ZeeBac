@@ -20,7 +20,13 @@ export default function ApplicationRejectedScreen() {
 
   useEffect(() => {
     VendorAPI.getProfile().then((res) => {
-      if (res.success) setVendor(res.data);
+      if (!res.success) return;
+      setVendor(res.data);
+      // The route gate reads `vendorUser.status` from the auth store, so the
+      // fetched profile has to go back into it. Without this an admin who
+      // approves (or un-rejects) the application only takes effect after the
+      // vendor logs out and in again.
+      useAuthStore.getState().updateProfile({ ...res.data, role: 'vendor' });
     }).finally(() => setIsLoading(false));
   }, []);
 

@@ -5,6 +5,11 @@ import FloatingInput from '../components/FloatingInput';
 import MapPicker from '../components/MapPicker';
 import { isFoodSector, isManufacturerOrWholesaler } from '../../../../../utils/vendorSectorUtils';
 
+// Blocks characters at the keystroke rather than only on submit, so a seller
+// cannot even type a digit into City/State or a sub-category name.
+const stripToPlace = (v) => String(v).replace(/[^A-Za-z\s.'&()-]/g, '').replace(/^\s+/, '');
+const stripToCategory = (v) => String(v).replace(/[^A-Za-z\s&/-]/g, '').replace(/^\s+/, '');
+
 function CategorySelect({ value, onChange, error, label = 'Business Category' }) {
   const { t } = useLanguageStore();
   const [categories, setCategories] = useState([]);
@@ -78,6 +83,20 @@ function CategorySelect({ value, onChange, error, label = 'Business Category' })
 
 export default function StepBusiness({ data, update, errors, minRates = {} }) {
   const { t } = useLanguageStore();
+
+  // Fill the address block from the map's reverse-geocoded result. Only the
+  // fields the lookup actually returned are written — anything it couldn't
+  // determine keeps whatever the vendor already typed, so nothing is ever
+  // overwritten with a placeholder.
+  const handleAddressResolved = (resolved) => {
+    const nextAddress = { ...data.address };
+    if (resolved.fullAddress) nextAddress.fullAddress = resolved.fullAddress;
+    if (resolved.landmark) nextAddress.landmark = resolved.landmark;
+    if (resolved.city) nextAddress.city = resolved.city;
+    if (resolved.state) nextAddress.state = resolved.state;
+    if (resolved.pincode) nextAddress.pincode = resolved.pincode;
+    update('address', nextAddress);
+  };
 
   const isB2B = isManufacturerOrWholesaler(data.businessType);
   const isRetailer = !isB2B && (data.businessType === 'Retailer' || (!data.businessType && !!data.shopType));
@@ -332,7 +351,7 @@ export default function StepBusiness({ data, update, errors, minRates = {} }) {
         icon="storefront"
         required
         value={data.storeName}
-        onChange={(e) => update('storeName', e.target.value)}
+        onChange={(e) => update('storeName', e.target.value.replace(/[^A-Za-z0-9\s.,'&()/-]/g, ''))}
         error={errors.storeName}
       />
 
@@ -347,7 +366,8 @@ export default function StepBusiness({ data, update, errors, minRates = {} }) {
         label="Business Sub-category (Optional)"
         icon="category"
         value={data.subCategory}
-        onChange={(e) => update('subCategory', e.target.value)}
+        onChange={(e) => update('subCategory', stripToCategory(e.target.value))}
+        error={errors.subCategory}
       />
 
       <FloatingInput
@@ -386,13 +406,15 @@ export default function StepBusiness({ data, update, errors, minRates = {} }) {
           type="tel"
           value={data.businessContactNumber}
           onChange={(e) => update('businessContactNumber', e.target.value.replace(/[^0-9]/g, '').slice(0, 10))}
+          error={errors.businessContactNumber}
         />
         <FloatingInput
           label="Business Email (Optional)"
           icon="mail"
           type="email"
           value={data.businessEmail}
-          onChange={(e) => update('businessEmail', e.target.value)}
+          onChange={(e) => update('businessEmail', e.target.value.replace(/\s/g, ''))}
+          error={errors.businessEmail}
         />
       </div>
 
@@ -411,20 +433,23 @@ export default function StepBusiness({ data, update, errors, minRates = {} }) {
           icon="pin_drop"
           value={data.address.landmark}
           onChange={(e) => update('address', { ...data.address, landmark: e.target.value })}
+          error={errors['address.landmark']}
         />
         <div className="grid grid-cols-2 gap-3">
           <FloatingInput
             label="City"
+            icon="location_city"
             required
             value={data.address.city}
-            onChange={(e) => update('address', { ...data.address, city: e.target.value })}
+            onChange={(e) => update('address', { ...data.address, city: stripToPlace(e.target.value) })}
             error={errors['address.city']}
           />
           <FloatingInput
             label="State"
+            icon="map"
             required
             value={data.address.state}
-            onChange={(e) => update('address', { ...data.address, state: e.target.value })}
+            onChange={(e) => update('address', { ...data.address, state: stripToPlace(e.target.value) })}
             error={errors['address.state']}
           />
         </div>
@@ -443,6 +468,7 @@ export default function StepBusiness({ data, update, errors, minRates = {} }) {
         lat={data.lat}
         lng={data.lng}
         onChange={(lat, lng) => { update('lat', lat); update('lng', lng); }}
+        onAddressResolved={handleAddressResolved}
         error={errors.location}
       />
     </div>

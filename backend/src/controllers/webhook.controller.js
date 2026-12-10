@@ -16,6 +16,9 @@ import UnassignedPayment from '../models/UnassignedPayment.js';
 import { applyCapturedOrderPayment, applyRefundEvent } from '../utils/orderPayment.util.js';
 import { sendNotification } from '../services/notification.service.js';
 import { getIO } from '../socket/socket.js';
+import { activateSubscriptionFromPayment, isSubscriptionOrder } from '../utils/subscriptionActivation.util.js';
+import { fetchVerifiedPaymentAmount } from '../utils/razorpay.util.js';
+import { syncOpenCycleWithPlan } from '../utils/orderUsage.util.js';
 
 /**
  * Handle incoming Razorpay Webhooks.
@@ -50,6 +53,13 @@ export const handleRazorpayWebhook = async (req, res) => {
     // ── Centralized cart orders (admin Razorpay account) ──
     const orderEventResult = await handleCustomerOrderEvent(req, event, payload);
     if (orderEventResult) return res.status(orderEventResult.status).json(orderEventResult.body);
+
+    // ── Vendor subscription purchases ──
+    // Without this a vendor who paid and then closed the app before the
+    // in-app callback fired stayed on "Subscription Required" despite the
+    // money having left their account.
+    const subscriptionEventResult = await handleSubscriptionEvent(req, event, payload);
+    if (subscriptionEventResult) return res.status(subscriptionEventResult.status).json(subscriptionEventResult.body);
 
     // 2. Handle payment.captured
     if (event === 'payment.captured' || event === 'order.paid') {
@@ -447,6 +457,105 @@ export const handleRazorpayWebhook = async (req, res) => {
   } catch (error) {
     logger.error(`[Razorpay Webhook] Error: ${error.message}`);
     return res.status(500).json({ success: false, message: 'Server Error processing webhook', error: error.message });
+  }
+};
+
+// Returns null if the event isn't about a vendor subscription purchase,
+// otherwise { status, body }.
+//
+// Two layers of de-duplication, because Razorpay retries deliveries and the
+// in-app callback may also be running at the same moment:
+//   - PaymentWebhookEvent makes each delivered event id process once;
+//   - activateSubscriptionFromPayment is itself idempotent, so even a replay
+//     that gets past the first layer cannot grant a second plan.
+const handleSubscriptionEvent = async (req, event, payload) => {
+  if (!['payment.captured', 'order.paid'].includes(event)) return null;
+
+  const payment = payload?.payment?.entity || payload?.order?.entity;
+  const orderId = payment?.order_id || payment?.id;
+  const paymentId = payment?.id || payment?.payment_id;
+  if (!orderId || !paymentId) return null;
+
+  if (!(await isSubscriptionOrder(orderId))) return null;
+
+  const eventId = req.headers['x-razorpay-event-id'] || `${event}:${paymentId}`;
+  try {
+    await PaymentWebhookEvent.create({ eventId, event, entityId: paymentId });
+  } catch (err) {
+    if (err.code !== 11000) throw err;
+    const prev = await PaymentWebhookEvent.findOne({ eventId });
+    if (prev?.status === 'PROCESSED') {
+      return { status: 200, body: { success: true, status: 'already_processed' } };
+    }
+    // PROCESSING/FAILED: a previous attempt didn't finish → retry; the
+    // activation below is idempotent, so this is safe.
+  }
+
+  try {
+    // Never trust the webhook body's amount — read the captured amount back
+    // from Razorpay, the same as the in-app callback does.
+    let verifiedAmount;
+    try {
+      verifiedAmount = await fetchVerifiedPaymentAmount(paymentId);
+    } catch {
+      // Not captured (yet), or the fetch failed: fall back to the signed
+      // payload's amount only when the event itself says it was captured.
+      if (event !== 'payment.captured' && event !== 'order.paid') throw new Error('Payment not captured');
+      verifiedAmount = (payment.amount || 0) / 100;
+    }
+
+    const outcome = await activateSubscriptionFromPayment({
+      razorpayOrderId: orderId,
+      razorpayPaymentId: paymentId,
+      verifiedAmount,
+      source: 'WEBHOOK',
+    });
+
+    if (outcome.reason) {
+      logger.warn(`[Razorpay Webhook] Subscription ${paymentId} not applied: ${outcome.reason}`);
+      await PaymentWebhookEvent.updateOne(
+        { eventId },
+        { $set: { status: 'PROCESSED', processedAt: new Date(), error: outcome.reason } }
+      );
+      return { status: 200, body: { success: true, message: `Subscription event acknowledged (${outcome.reason})` } };
+    }
+
+    if (!outcome.duplicate && outcome.applied?.mode === 'ACTIVATED') {
+      await syncOpenCycleWithPlan(outcome.vendor).catch((e) =>
+        logger.warn(`[subscription] cycle sync failed: ${e.message}`)
+      );
+    }
+
+    if (!outcome.duplicate && outcome.vendor) {
+      // Tell the dashboard to re-read its status so the store flips to Live
+      // without the vendor reloading.
+      sendNotification({
+        recipientId: outcome.vendor._id,
+        recipientType: 'vendor',
+        type: 'subscription',
+        title: 'Subscription active',
+        message: `Your ${outcome.planInfo?.planType || ''} plan is active. Your store is now live.`.replace(/\s+/g, ' ').trim(),
+      }).catch(() => {});
+    }
+
+    await PaymentWebhookEvent.updateOne(
+      { eventId },
+      { $set: { status: 'PROCESSED', processedAt: new Date() } }
+    );
+
+    return {
+      status: 200,
+      body: {
+        success: true,
+        message: outcome.duplicate ? 'Subscription payment already processed' : 'Subscription activated',
+        data: { applied: !outcome.duplicate, mode: outcome.applied?.mode || null },
+      },
+    };
+  } catch (err) {
+    await PaymentWebhookEvent.updateOne({ eventId }, { $set: { status: 'FAILED', error: err.message } }).catch(() => {});
+    logger.error(`[Razorpay Webhook] Subscription event ${event} failed: ${err.message}`);
+    // 500 → Razorpay retries the delivery
+    return { status: 500, body: { success: false, message: 'Subscription event processing failed' } };
   }
 };
 

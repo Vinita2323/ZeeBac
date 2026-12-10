@@ -1,4 +1,7 @@
-import { getMediaUrl } from '../../../../../services/api';
+import { useState } from 'react';
+import { getMediaUrl, VendorAPI } from '../../../../../services/api';
+import useUIStore from '../../../../../store/useUIStore';
+import { validateUpi } from '../../../../../utils/documentValidators';
 import UploadCard from '../components/UploadCard';
 import WorkingHoursPicker from '../components/WorkingHoursPicker';
 import { isFoodSector, isManufacturerOrWholesaler } from '../../../../../utils/vendorSectorUtils';
@@ -53,6 +56,129 @@ function NumberField({ label, required, value, onChange, placeholder, maxLength,
       ) : hint ? (
         <p className="text-[11px] text-gray-400">{hint}</p>
       ) : null}
+    </div>
+  );
+}
+
+
+/**
+ * UPI ID field with a "Verify" button that asks the UPI network who the ID
+ * belongs to, so the seller can see the account is really theirs before any
+ * customer pays into it. The result always comes from the server's live
+ * lookup — when the lookup is unavailable it says so instead of showing a
+ * name that was never returned.
+ */
+function UpiField({ value, onChange, error }) {
+  const [checking, setChecking] = useState(false);
+  const [result, setResult] = useState(null); // { status, customerName, message, upiId }
+
+  const upi = (value || '').trim();
+  const formatError = upi ? validateUpi(upi) : null;
+  const staleResult = result && result.upiId !== upi.toLowerCase();
+
+  const handleChange = (v) => {
+    onChange(v);
+    if (result) setResult(null);
+  };
+
+  const handleVerify = async () => {
+    if (checking) return;
+    if (!upi) {
+      useUIStore.getState().showSnackbar('Enter your UPI ID first.', 'error');
+      return;
+    }
+    if (formatError) {
+      useUIStore.getState().showSnackbar(formatError, 'error');
+      return;
+    }
+
+    setChecking(true);
+    setResult(null);
+    try {
+      const res = await VendorAPI.lookupUpiId(upi);
+      const data = res?.data;
+      if (!data) throw new Error('Empty response');
+      setResult(data);
+      useUIStore.getState().showSnackbar(
+        data.message,
+        data.status === 'FOUND' ? 'success' : data.status === 'NOT_FOUND' ? 'error' : 'info'
+      );
+    } catch (err) {
+      const message = err.response?.data?.message || 'Could not check this UPI ID right now.';
+      useUIStore.getState().showSnackbar(message, 'error');
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const shown = staleResult ? null : result;
+
+  return (
+    <div className="space-y-1.5">
+      <label className="block text-[12px] font-bold text-gray-500 uppercase tracking-wider">UPI ID</label>
+      <div className="flex gap-2">
+        <input
+          type="text"
+          value={value || ''}
+          onChange={(e) => handleChange(e.target.value.replace(/\s/g, ''))}
+          placeholder="yourstore@okaxis"
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          className={`flex-1 min-w-0 px-3.5 py-3 rounded-xl bg-gray-50 border text-[14px] font-semibold tracking-wider text-gray-900 focus:outline-none transition-colors ${
+            error || formatError ? 'border-rose-400 bg-rose-50/40' : 'border-gray-200 focus:border-[#7c3aed]'
+          }`}
+        />
+        <button
+          type="button"
+          onClick={handleVerify}
+          disabled={checking || !upi}
+          className="shrink-0 px-4 rounded-xl bg-[#7c3aed] text-white text-[13px] font-bold disabled:opacity-40 disabled:cursor-not-allowed hover:bg-[#6d28d9] transition-colors cursor-pointer inline-flex items-center gap-1.5"
+        >
+          <span className={`material-symbols-outlined text-[16px] ${checking ? 'animate-spin' : ''}`}>
+            {checking ? 'progress_activity' : 'verified_user'}
+          </span>
+          {checking ? 'Checking' : 'Verify'}
+        </button>
+      </div>
+
+      {(error || formatError) ? (
+        <p className="text-[11.5px] font-semibold text-rose-600 flex items-center gap-1">
+          <span className="material-symbols-outlined text-[14px]">error</span>{error || formatError}
+        </p>
+      ) : null}
+
+      {shown?.status === 'FOUND' && (
+        <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2.5">
+          <p className="text-[12px] font-bold text-emerald-800 flex items-center gap-1.5">
+            <span className="material-symbols-outlined text-[15px]">check_circle</span>
+            {shown.customerName ? `Linked to ${shown.customerName}` : 'UPI ID is active'}
+          </p>
+          <p className="text-[11px] text-emerald-700 mt-0.5">
+            Check this is your own account. Customers will pay into it at your counter.
+          </p>
+        </div>
+      )}
+
+      {shown?.status === 'NOT_FOUND' && (
+        <p className="text-[11.5px] font-semibold text-rose-600 flex items-start gap-1.5 rounded-xl bg-rose-50 border border-rose-200 px-3 py-2">
+          <span className="material-symbols-outlined text-[14px] mt-px">error</span>
+          <span>{shown.message}</span>
+        </p>
+      )}
+
+      {shown?.status === 'UNAVAILABLE' && (
+        <p className="text-[11.5px] font-semibold text-amber-700 flex items-start gap-1.5 rounded-xl bg-amber-50 border border-amber-200 px-3 py-2">
+          <span className="material-symbols-outlined text-[14px] mt-px">info</span>
+          <span>{shown.message}</span>
+        </p>
+      )}
+
+      {!shown && !formatError && (
+        <p className="text-[11px] text-gray-400">
+          Used for the pay-at-store QR customers scan at your counter. Tap Verify to confirm whose account it is.
+        </p>
+      )}
     </div>
   );
 }
@@ -207,6 +333,7 @@ export default function StepDocuments({ data, update, errors }) {
                 maxLength={12}
                 inputMode="numeric"
                 error={errors.aadhaarNumber}
+                hint="12 digits, as printed on the card (checksum verified)."
               />
               <NumberField
                 label="PAN Number (Optional)"
@@ -259,13 +386,10 @@ export default function StepDocuments({ data, update, errors }) {
           </p>
         )}
 
-        <NumberField
-          label="UPI ID"
+        <UpiField
           value={data.upiId}
-          onChange={(v) => update('upiId', v.replace(/\s/g, ''))}
-          placeholder="yourstore@okaxis"
+          onChange={(v) => update('upiId', v)}
           error={errors.upiId}
-          hint="Used for the pay-at-store QR customers scan at your counter."
         />
 
         <div className="text-[11.5px] font-bold text-gray-400 uppercase tracking-wider text-center">or bank details</div>
@@ -274,20 +398,21 @@ export default function StepDocuments({ data, update, errors }) {
           <NumberField
             label="Account Holder Name"
             value={data.bankDetails?.accountHolderName}
-            onChange={(v) => update('bankDetails', { ...data.bankDetails, accountHolderName: v })}
+            onChange={(v) => update('bankDetails', { ...data.bankDetails, accountHolderName: v.replace(/[^A-Za-z\s.'-]/g, '').replace(/^\s+/, '') })}
             placeholder="As printed on the passbook"
             error={errors['bankDetails.accountHolderName']}
           />
           <NumberField
             label="Bank Name"
             value={data.bankDetails?.bankName}
-            onChange={(v) => update('bankDetails', { ...data.bankDetails, bankName: v })}
+            onChange={(v) => update('bankDetails', { ...data.bankDetails, bankName: v.replace(/[^A-Za-z\s.'&()-]/g, '').replace(/^\s+/, '') })}
             placeholder="State Bank of India"
+            error={errors['bankDetails.bankName']}
           />
           <NumberField
             label="Account Number"
             value={data.bankDetails?.accountNumber}
-            onChange={(v) => update('bankDetails', { ...data.bankDetails, accountNumber: v.replace(/\s/g, '') })}
+            onChange={(v) => update('bankDetails', { ...data.bankDetails, accountNumber: v.replace(/\D/g, '').slice(0, 18) })}
             placeholder="123456789012"
             inputMode="numeric"
             maxLength={18}

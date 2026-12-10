@@ -1,5 +1,5 @@
 import express from 'express';
-import { sendOtp, customerLogin, vendorLogin, adminLogin, refreshAccessToken, logout, getMe } from '../controllers/auth.controller.js';
+import { sendOtp, customerLogin, vendorLogin, adminLogin, refreshAccessToken, logout, getMe, acceptConsent } from '../controllers/auth.controller.js';
 import { customerSignup, vendorRegister, getVendorCategories, getPublicCashbackRules } from '../controllers/signup.controller.js';
 import { validateReferralCode } from '../controllers/referral.controller.js';
 import { getPublicLegalContent } from '../controllers/platformContent.controller.js';
@@ -36,5 +36,8 @@ router.post('/logout', protect, logout);
 
 // --- PROTECTED ROUTES ---
 router.get('/me', protect, getMe);
+
+// Accepted once at signup; persisted on the account so login never re-asks.
+router.post('/consent', protect, acceptConsent);
 
 export default router;

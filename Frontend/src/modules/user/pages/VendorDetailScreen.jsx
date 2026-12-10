@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { safeNavigateBack } from '../../../utils/navigationUtils';
+import { toast } from 'react-hot-toast';
 import { UserAPI, API_BASE_URL } from '../../../services/api';
 import { calculateDistance } from '../../../utils/distance';
 import { getStoreTimingStatus } from '../../../utils/storeTiming';
@@ -381,11 +382,13 @@ export default function VendorDetailScreen() {
       if (vendor?._id) {
         const res = await UserAPI.toggleFavorite(vendor._id);
         setIsFavorite(res.isFavorite);
+        toast.success(res.isFavorite ? t('Saved to your wishlist') : t('Removed from wishlist'));
       } else {
         setIsFavorite(!isFavorite);
       }
     } catch {
       setIsFavorite(!isFavorite);
+      toast.error(t('Could not update wishlist'));
     }
   };
 

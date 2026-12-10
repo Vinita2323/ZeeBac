@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { createPortal } from 'react-dom';
 import { safeNavigateBack } from '../../../utils/navigationUtils';
@@ -50,6 +50,7 @@ export default function WalletPassbookScreen({ initialTab }) {
 
   // Search & Filter State
   const [showSearch, setShowSearch] = useState(false);
+  const searchInputRef = useRef(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [showFilter, setShowFilter] = useState(false);
   const [filterType, setFilterType] = useState('All'); // 'All', 'Credited', 'Debited'
@@ -290,6 +291,13 @@ export default function WalletPassbookScreen({ initialTab }) {
         return matchesSearch && matchesFilter;
       });
 
+  useEffect(() => {
+    if (showSearch && searchInputRef.current) {
+      // focus without letting the browser scroll/jump the page to the input
+      searchInputRef.current.focus({ preventScroll: true });
+    }
+  }, [showSearch]);
+
   const handleExport = () => {
     if (activeTab === 'Bills') {
       if (storeBills.length === 0) return alert('No store bills to export');
@@ -325,70 +333,70 @@ export default function WalletPassbookScreen({ initialTab }) {
   };
 
   return (
-    <div className="bg-white text-on-surface min-h-screen flex flex-col font-body-lg pb-32">
+    <div className="bg-white text-on-surface min-h-screen flex flex-col font-body-lg pb-32 md:pb-12">
       {/* Top Gradient Area */}
-      <div className="bg-white pt-3 pb-3 px-container-margin border-b border-outline-variant/10">
+      <div className="bg-white pt-3 pb-3 md:pt-6 md:pb-5 px-container-margin border-b border-outline-variant/10 md:sticky md:top-0 md:z-30">
         <div className="app-container">
           {/* Header */}
-          <header className="flex items-center gap-2 mb-3">
+          <header className="flex items-center gap-2 md:gap-3 mb-3 md:mb-5">
             <button
               onClick={() => safeNavigateBack(navigate, '/wallet')}
-              className="w-8 h-8 rounded-full flex items-center justify-center text-on-surface hover:bg-surface-variant/20 active:scale-95 transition-all cursor-pointer"
+              className="w-8 h-8 md:w-10 md:h-10 rounded-full flex items-center justify-center text-on-surface hover:bg-surface-variant/20 active:scale-95 transition-all cursor-pointer shrink-0"
             >
-              <span className="material-symbols-outlined text-[20px]">arrow_back</span>
+              <span className="material-symbols-outlined text-[20px] md:text-[24px]">arrow_back</span>
             </button>
-            <h1 className="font-display text-title-lg font-black tracking-tight text-on-surface flex-1">
+            <h1 className="font-display text-title-lg md:text-2xl lg:text-3xl font-black tracking-tight text-on-surface flex-1 truncate">
               {t('Wallet Passbook', 'Passbook')}
             </h1>
 
             {/* Top Right Action Icons */}
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1 md:gap-2 shrink-0">
               <button
                 onClick={() => setShowSearch(!showSearch)}
-                className={`w-8 h-8 rounded-full flex items-center justify-center transition-all cursor-pointer ${
+                className={`w-8 h-8 md:w-10 md:h-10 rounded-full flex items-center justify-center transition-all cursor-pointer ${
                   showSearch ? 'bg-primary text-white' : 'text-on-surface-variant hover:bg-surface-variant/20'
                 }`}
                 title="Search"
               >
-                <span className="material-symbols-outlined text-[19px]">search</span>
+                <span className="material-symbols-outlined text-[19px] md:text-[22px]">search</span>
               </button>
               {activeTab !== 'Bills' && (
                 <button
                   onClick={() => setShowFilter(!showFilter)}
-                  className={`w-8 h-8 rounded-full flex items-center justify-center transition-all cursor-pointer ${
+                  className={`w-8 h-8 md:w-10 md:h-10 rounded-full flex items-center justify-center transition-all cursor-pointer ${
                     showFilter || filterType !== 'All' ? 'bg-primary text-white' : 'text-on-surface-variant hover:bg-surface-variant/20'
                   }`}
                   title="Filter"
                 >
-                  <span className="material-symbols-outlined text-[19px]">tune</span>
+                  <span className="material-symbols-outlined text-[19px] md:text-[22px]">tune</span>
                 </button>
               )}
               <button
                 onClick={handleExport}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-on-surface-variant hover:bg-surface-variant/20 active:scale-95 transition-all cursor-pointer"
+                className="w-8 h-8 md:w-10 md:h-10 rounded-full flex items-center justify-center text-on-surface-variant hover:bg-surface-variant/20 active:scale-95 transition-all cursor-pointer"
                 title="Export PDF Statement"
               >
-                <span className="material-symbols-outlined text-[19px]">download</span>
+                <span className="material-symbols-outlined text-[19px] md:text-[22px]">download</span>
               </button>
             </div>
           </header>
 
           {/* Quick Stats Banner */}
-          <div className="bg-gradient-to-r from-primary/10 via-purple-500/5 to-primary/5 rounded-2xl p-3 border border-primary/15 flex items-center justify-between">
+          <div className="bg-gradient-to-r from-primary/10 via-purple-500/5 to-primary/5 rounded-2xl p-3 md:p-5 lg:p-6 border border-primary/15 flex items-center justify-between gap-4">
             <div>
-              <p className="text-[10px] text-on-surface-variant uppercase font-black tracking-wider">
+              <p className="text-[10px] md:text-[11.5px] text-on-surface-variant uppercase font-black tracking-wider">
                 {t('Current Wallet Balance', 'Available Balance')}
               </p>
-              <p className="font-display font-black text-xl text-primary mt-0.5">
+              <p className="font-display font-black text-xl md:text-3xl lg:text-4xl text-primary mt-0.5">
                 ₹{Number(authBalance || 0).toFixed(2)}
               </p>
             </div>
             <div className="text-right">
-              <p className="text-[10px] text-emerald-800 uppercase font-black tracking-wider flex items-center justify-end gap-1">
-                <span className="material-symbols-outlined text-[12px] text-emerald-600">redeem</span>
+              <p className="text-[10px] md:text-[11.5px] text-emerald-800 uppercase font-black tracking-wider flex items-center justify-end gap-1">
+                <span className="material-symbols-outlined text-[12px] md:text-[15px] text-emerald-600">redeem</span>
                 {t('Lifetime Cashback', 'Total Cashback')}
               </p>
-              <p className="font-display font-black text-xl text-emerald-600 mt-0.5">
+              <p className="font-display font-black text-xl md:text-3xl lg:text-4xl text-emerald-600 mt-0.5">
                 ₹{Number(totalEarned || 0).toFixed(2)}
               </p>
             </div>
@@ -397,20 +405,20 @@ export default function WalletPassbookScreen({ initialTab }) {
       </div>
 
       {/* Main Content Area */}
-      <main className="app-container px-container-margin py-3 flex-1 flex flex-col space-y-3">
+      <main className="app-container px-container-margin py-3 md:py-6 flex-1 flex flex-col space-y-3 md:space-y-4">
         {/* Search Bar Input */}
         {showSearch && (
           <div className="relative animate-reveal">
-            <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant text-[18px]">
+            <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant text-[18px] md:text-[21px]">
               search
             </span>
             <input
               type="text"
               placeholder={activeTab === 'Bills' ? t('Search by store, bill no or items...') : t('Search transactions, stores, tags...')}
-              value={searchQuery}
+value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full bg-surface-container-low pl-9 pr-9 py-2 rounded-xl text-xs text-on-surface border border-outline-variant/20 focus:border-primary focus:bg-white transition-all outline-none"
-              autoFocus
+              ref={searchInputRef}
+              className="w-full bg-surface-container-low pl-9 md:pl-11 pr-9 py-2 md:py-3 rounded-xl text-xs md:text-base text-on-surface border border-outline-variant/20 focus:border-primary focus:bg-white transition-all outline-none"
             />
             {searchQuery && (
               <button
@@ -430,7 +438,7 @@ export default function WalletPassbookScreen({ initialTab }) {
               <button
                 key={type}
                 onClick={() => setFilterType(type)}
-                className={`px-3 py-1 rounded-full text-[11px] font-bold shrink-0 transition-all cursor-pointer ${
+                className={`px-3 md:px-4 py-1 md:py-1.5 rounded-full text-[11px] md:text-[12.5px] font-bold shrink-0 transition-all cursor-pointer ${
                   filterType === type
                     ? 'bg-primary text-white shadow-xs'
                     : 'bg-surface-container-low text-on-surface-variant hover:bg-surface-variant/20'
@@ -443,21 +451,21 @@ export default function WalletPassbookScreen({ initialTab }) {
         )}
 
         {/* 3-Way Tab Toggle: Transactions vs Cashback vs Store Bills */}
-        <div className="bg-surface-variant/30 p-1 rounded-xl flex mx-1 mt-1 gap-1 border border-outline-variant/15">
+        <div className="bg-surface-variant/30 p-1 md:p-1.5 rounded-xl md:rounded-2xl flex mx-1 md:mx-0 mt-1 gap-1 md:gap-2 border border-outline-variant/15 lg:max-w-[720px]">
           <button
             onClick={() => {
               setActiveTab('Transactions');
               setFilterType('All');
             }}
-            className={`flex-1 py-2 text-[11px] sm:text-[12px] font-bold rounded-lg transition-all cursor-pointer flex items-center justify-center gap-1 ${
+            className={`flex-1 py-2 md:py-3 text-[11px] sm:text-[12px] md:text-[14px] font-bold rounded-lg md:rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1 md:gap-1.5 ${
               activeTab === 'Transactions'
                 ? 'bg-white text-on-surface shadow-sm font-black'
                 : 'text-on-surface-variant hover:text-on-surface'
             }`}
           >
-            <span className="material-symbols-outlined text-[15px]">sync_alt</span>
+            <span className="material-symbols-outlined text-[15px] md:text-[19px]">sync_alt</span>
             <span>{t('All', 'All')}</span>
-            <span className={`text-[9.5px] px-1.5 py-0.2 rounded-full font-bold ${
+            <span className={`text-[9.5px] md:text-[11px] px-1.5 md:px-2 py-0.2 rounded-full font-bold ${
               activeTab === 'Transactions' ? 'bg-primary/10 text-primary' : 'bg-gray-100 text-gray-600'
             }`}>
               {allTransactions.length}
@@ -469,15 +477,15 @@ export default function WalletPassbookScreen({ initialTab }) {
               setActiveTab('Cashback');
               setFilterType('All');
             }}
-            className={`flex-1 py-2 text-[11px] sm:text-[12px] font-bold rounded-lg transition-all cursor-pointer flex items-center justify-center gap-1 ${
+            className={`flex-1 py-2 md:py-3 text-[11px] sm:text-[12px] md:text-[14px] font-bold rounded-lg md:rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1 md:gap-1.5 ${
               activeTab === 'Cashback'
                 ? 'bg-white text-emerald-700 shadow-sm font-black'
                 : 'text-on-surface-variant hover:text-on-surface'
             }`}
           >
-            <span className="material-symbols-outlined text-[15px] text-emerald-600">redeem</span>
+            <span className="material-symbols-outlined text-[15px] md:text-[19px] text-emerald-600">redeem</span>
             <span>{t('Cashback', 'Cashback')}</span>
-            <span className={`text-[9.5px] px-1.5 py-0.2 rounded-full font-bold ${
+            <span className={`text-[9.5px] md:text-[11px] px-1.5 md:px-2 py-0.2 rounded-full font-bold ${
               activeTab === 'Cashback' ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-100 text-gray-600'
             }`}>
               {cashbackTransactions.length}
@@ -489,15 +497,15 @@ export default function WalletPassbookScreen({ initialTab }) {
               setActiveTab('Bills');
               setFilterType('All');
             }}
-            className={`flex-1 py-2 text-[11px] sm:text-[12px] font-bold rounded-lg transition-all cursor-pointer flex items-center justify-center gap-1 ${
+            className={`flex-1 py-2 md:py-3 text-[11px] sm:text-[12px] md:text-[14px] font-bold rounded-lg md:rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1 md:gap-1.5 ${
               activeTab === 'Bills'
                 ? 'bg-white text-purple-700 shadow-sm font-black'
                 : 'text-on-surface-variant hover:text-on-surface'
             }`}
           >
-            <span className="material-symbols-outlined text-[15px] text-purple-600">receipt_long</span>
+            <span className="material-symbols-outlined text-[15px] md:text-[19px] text-purple-600">receipt_long</span>
             <span>{t('Store Bills', 'Store Bills')}</span>
-            <span className={`text-[9.5px] px-1.5 py-0.2 rounded-full font-bold ${
+            <span className={`text-[9.5px] md:text-[11px] px-1.5 md:px-2 py-0.2 rounded-full font-bold ${
               activeTab === 'Bills' ? 'bg-purple-100 text-purple-800' : 'bg-gray-100 text-gray-600'
             }`}>
               {storeBills.length}
@@ -513,52 +521,54 @@ export default function WalletPassbookScreen({ initialTab }) {
           <div className="mt-2">
             {/* Header Banner for Active Tab */}
             {activeTab === 'Transactions' ? (
-              <div className="bg-primary/5 flex justify-between items-center py-2 px-3 rounded-xl mx-1 mb-2 border border-primary/10">
+              <div className="bg-primary/5 flex justify-between items-center py-2 md:py-3 px-3 md:px-4 rounded-xl md:rounded-2xl mx-1 md:mx-0 mb-2 md:mb-4 border border-primary/10">
                 <div className="flex items-center gap-2">
-                  <span className="material-symbols-outlined text-primary text-[18px]">history</span>
-                  <span className="text-[11px] font-bold text-on-surface">
+                  <span className="material-symbols-outlined text-primary text-[18px] md:text-[22px]">history</span>
+                  <span className="text-[11px] md:text-[13.5px] font-bold text-on-surface">
                     {t('All Wallet Credits & Debits', 'All Wallet Activity')}
                   </span>
                 </div>
-                <span className="text-[10px] text-on-surface-variant font-medium">
+                <span className="text-[10px] md:text-[12px] text-on-surface-variant font-medium whitespace-nowrap">
                   {filteredItems.length} {t('records', 'items')}
                 </span>
               </div>
             ) : activeTab === 'Cashback' ? (
-              <div className="bg-emerald-50/70 flex justify-between items-center py-2 px-3 rounded-xl mx-1 mb-2 border border-emerald-100">
+              <div className="bg-emerald-50/70 flex justify-between items-center py-2 md:py-3 px-3 md:px-4 rounded-xl md:rounded-2xl mx-1 md:mx-0 mb-2 md:mb-4 border border-emerald-100">
                 <div className="flex items-center gap-2">
-                  <span className="material-symbols-outlined text-emerald-600 text-[18px]">savings</span>
-                  <span className="text-[11px] font-bold text-emerald-950">
+                  <span className="material-symbols-outlined text-emerald-600 text-[18px] md:text-[22px]">savings</span>
+                  <span className="text-[11px] md:text-[13.5px] font-bold text-emerald-950">
                     {t('Lifetime Cashback Points Credited', 'Cashback Points Gained')}
                   </span>
                 </div>
-                <span className="text-[10.5px] font-black text-emerald-700 font-mono">
+                <span className="text-[10.5px] md:text-[13px] font-black text-emerald-700 font-mono whitespace-nowrap">
                   ₹{Number(totalEarned || 0).toFixed(2)}
                 </span>
               </div>
             ) : (
-              <div className="bg-purple-50/70 flex justify-between items-center py-2 px-3 rounded-xl mx-1 mb-2 border border-purple-100">
+              <div className="bg-purple-50/70 flex justify-between items-center py-2 md:py-3 px-3 md:px-4 rounded-xl md:rounded-2xl mx-1 md:mx-0 mb-2 md:mb-4 border border-purple-100">
                 <div className="flex items-center gap-2">
-                  <span className="material-symbols-outlined text-purple-700 text-[18px]">receipt_long</span>
-                  <span className="text-[11px] font-bold text-purple-950">
+                  <span className="material-symbols-outlined text-purple-700 text-[18px] md:text-[22px]">receipt_long</span>
+                  <span className="text-[11px] md:text-[13.5px] font-bold text-purple-950">
                     {t('Store Shopping Bills & Tax Invoices', 'In-Store Purchase Bills')}
                   </span>
                 </div>
-                <span className="text-[10px] text-purple-700 font-bold">
+                <span className="text-[10px] md:text-[12px] text-purple-700 font-bold whitespace-nowrap">
                   {storeBills.length} {t('invoices', 'bills')}
                 </span>
               </div>
             )}
 
             {/* List View */}
-            <div className="space-y-2">
+            <div className={`space-y-2 ${
+              filteredItems.length > 0 ? 'lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-3 lg:items-start' : ''
+            }`}>
               {activeTab === 'Bills' ? (
                 /* Store Bills Dedicated List View */
                 filteredItems.length > 0 ? (
                   filteredItems.map((bill) => (
                     <div
                       key={bill.id || bill.billNumber}
-                      className="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-xs hover:border-purple-300 hover:shadow-md transition-all space-y-2.5 text-left"
+                      className="bg-white rounded-2xl p-3.5 md:p-4 border border-slate-200 shadow-xs hover:border-purple-300 hover:shadow-md transition-all space-y-2.5 text-left h-full"
                     >
                       <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-2">
                         <div className="flex items-center gap-2.5 min-w-0">
@@ -566,7 +576,7 @@ export default function WalletPassbookScreen({ initialTab }) {
                             <span className="material-symbols-outlined text-[22px]">receipt_long</span>
                           </div>
                           <div className="min-w-0">
-                            <h4 className="font-display font-black text-[14px] text-slate-900 truncate">
+                            <h4 className="font-display font-black text-[14px] md:text-[15.5px] text-slate-900 truncate">
                               {bill.vendorStoreName || 'Zeebac Store'}
                             </h4>
                             <p className="text-[11px] text-slate-500 font-medium flex items-center gap-1.5 flex-wrap">
@@ -579,7 +589,7 @@ export default function WalletPassbookScreen({ initialTab }) {
                           </div>
                         </div>
                         <div className="text-right shrink-0">
-                          <p className="font-mono font-black text-[15px] text-slate-900 leading-tight">
+                          <p className="font-mono font-black text-[15px] md:text-[17px] text-slate-900 leading-tight">
                             ₹{Number(bill.amount || 0).toLocaleString('en-IN')}
                           </p>
                           <span className="inline-flex items-center gap-0.5 text-[9.5px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200 mt-0.5">
@@ -638,7 +648,7 @@ export default function WalletPassbookScreen({ initialTab }) {
                     </div>
                   ))
                 ) : (
-                  <div className="py-12 text-center space-y-2 opacity-60">
+                  <div className="py-12 md:py-20 text-center space-y-2 opacity-60 lg:col-span-2">
                     <span className="material-symbols-outlined text-[38px] text-purple-600">receipt_long</span>
                     <p className="text-sm font-bold text-slate-800">{t('No store bills yet')}</p>
                     <p className="text-[11px] text-slate-500 max-w-xs mx-auto">
@@ -664,15 +674,15 @@ export default function WalletPassbookScreen({ initialTab }) {
                             setSelectedInvoice(tx.txData || tx);
                           }
                         }}
-                        className={`py-2.5 px-2 rounded-xl transition-colors flex items-center gap-3 ${
+                        className={`py-2.5 md:py-3 px-2 md:px-3 rounded-xl transition-colors flex items-center gap-3 md:gap-4 lg:border lg:border-slate-200 lg:rounded-2xl lg:shadow-xs lg:h-full ${
                           hasInvoice ? 'cursor-pointer hover:bg-primary/5 active:scale-[0.99]' : 'hover:bg-surface-container-low/40'
                         } ${
-                          idx !== filteredItems.length - 1 ? 'border-b border-gray-100' : ''
+                          idx !== filteredItems.length - 1 ? 'max-lg:border-b max-lg:border-gray-100' : ''
                         }`}
                       >
                         {/* Avatar */}
                         <div
-                          className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 shadow-xs ${
+                          className={`w-9 h-9 md:w-11 md:h-11 rounded-full flex items-center justify-center shrink-0 shadow-xs ${
                             isCashback
                               ? 'bg-emerald-100 text-emerald-700 border border-emerald-200'
                               : isWithdrawal
@@ -684,13 +694,13 @@ export default function WalletPassbookScreen({ initialTab }) {
                               : 'bg-primary/10 text-primary'
                           }`}
                         >
-                          <span className="material-symbols-outlined text-[18px]">{tx.icon}</span>
+                          <span className="material-symbols-outlined text-[18px] md:text-[22px]">{tx.icon}</span>
                         </div>
 
                         {/* Center Details */}
                         <div className="flex-grow min-w-0 space-y-0.5">
                           <div className="flex items-center gap-1.5">
-                            <h4 className="font-bold text-on-surface text-[13px] leading-tight truncate">{tx.name}</h4>
+                            <h4 className="font-bold text-on-surface text-[13px] md:text-[15px] leading-tight truncate">{tx.name}</h4>
                             {hasInvoice && (
                               <span className="material-symbols-outlined text-[13px] text-primary/60 shrink-0" title="Click to view digital bill invoice">
                                 receipt_long
@@ -698,7 +708,7 @@ export default function WalletPassbookScreen({ initialTab }) {
                             )}
                           </div>
                           <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
-                            <p className="text-on-surface-variant text-[10px]">{tx.time}</p>
+                            <p className="text-on-surface-variant text-[10px] md:text-[11.5px]">{tx.time}</p>
 
                             {/* Tag Pill */}
                             <div
@@ -730,7 +740,7 @@ export default function WalletPassbookScreen({ initialTab }) {
                         {/* Right Amount */}
                         <div className="text-right shrink-0">
                           <p
-                            className={`font-mono font-black text-[13.5px] ${
+                            className={`font-mono font-black text-[13.5px] md:text-[16px] ${
                               isCashback
                                 ? 'text-emerald-600'
                                 : isWithdrawal
@@ -742,7 +752,7 @@ export default function WalletPassbookScreen({ initialTab }) {
                           >
                             {tx.amount}
                           </p>
-                          <p className="text-[9px] text-on-surface-variant flex items-center justify-end gap-1 mt-0.5 font-medium">
+                          <p className="text-[9px] md:text-[11px] text-on-surface-variant flex items-center justify-end gap-1 mt-0.5 font-medium">
                             {tx.status === 'Completed' || tx.status === 'Approved' ? (
                               <span className="text-green-600 font-bold">Success</span>
                             ) : (
@@ -754,7 +764,7 @@ export default function WalletPassbookScreen({ initialTab }) {
                     );
                   })
                 ) : (
-                  <div className="py-12 text-center space-y-2 opacity-60">
+                  <div className="py-12 md:py-20 text-center space-y-2 opacity-60 lg:col-span-2">
                     <span className="material-symbols-outlined text-[36px]">
                       {activeTab === 'Cashback' ? 'savings' : 'history'}
                     </span>

@@ -243,6 +243,7 @@ describe('Real-User End-to-End Complete Flow (Customer, Vendor, Delivery, Admin)
       body: {
         name: 'Amit Kumar Rider',
         phone: riderPhone,
+        dateOfBirth: '1994-03-22',
         vehicleType: 'Bike',
         vehicleNo: 'UP32 EK 5555',
         documents: { aadhaarNo: '234123412346', drivingLicenceNo: 'UP3220180099887' },

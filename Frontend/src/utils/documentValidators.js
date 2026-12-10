@@ -58,7 +58,9 @@ export const validateAadhaar = (v, { required = false } = {}) => {
   if (!n) return required ? 'Aadhaar number is required' : null;
   if (n.length !== 12) return 'Aadhaar number must be exactly 12 digits';
   if (!/^[2-9]/.test(n)) return 'Aadhaar number cannot start with 0 or 1';
-  if (!verhoeffValid(n)) return 'Invalid Aadhaar number. Please check and re-enter';
+  // Every real Aadhaar carries a UIDAI checksum digit, so a mistyped digit --
+  // or a made-up number -- fails here even though it is 12 digits long.
+  if (!verhoeffValid(n)) return 'This Aadhaar number failed its checksum. Re-check the 12 digits on your card';
   return null;
 };
 
@@ -75,10 +77,31 @@ export const validatePan = (v, { required = false } = {}) => {
 export const validateDrivingLicence = (v, { required = false } = {}) => {
   const n = normalizeDrivingLicence(v);
   if (!n) return required ? 'Driving licence number is required' : null;
-  // SS RR YYYY NNNNNNN  → 2 letters (state) + 2 digits (RTO) + 4-digit year + 7 digits = 15 chars
-  if (!/^[A-Z]{2}[0-9]{2}(19|20)[0-9]{2}[0-9]{7}$/.test(n)) {
-    return 'Invalid driving licence number. Format: UP32 20190012345 (15 characters)';
+
+  // Indian DL numbers are NOT one single format. Every state issues
+  // 2 letters (state) + 2 digits (RTO) + a serial that embeds a 4-digit
+  // issue year, but the year's position differs:
+  //   UP3220190012345  → SS RR YYYY NNNNNNN   (most states, year 5th-8th)
+  //   AP0299999902020  → SS RR NNNNNNN YYYY   (Andhra Pradesh / Telangana, year last)
+  // Serial length also varies between states, so the total runs 13-16
+  // characters. The earlier rule only accepted year-in-the-middle at exactly
+  // 15 characters, which rejected genuine AP/TS licences outright.
+  if (!/^[A-Z]{2}[0-9]{11,14}$/.test(n)) {
+    return 'Invalid driving licence number. Format: UP32 2019 0012345 (state code, RTO code, then digits)';
   }
+
+  const rest = n.slice(4); // after state + 2-digit RTO
+  const maxYear = new Date().getFullYear();
+  const isPlausibleYear = (y) => {
+    const year = Number(y);
+    return year >= 1950 && year <= maxYear;
+  };
+
+  // The year must sit either immediately after the RTO code or at the very end.
+  if (!isPlausibleYear(rest.slice(0, 4)) && !isPlausibleYear(rest.slice(-4))) {
+    return 'Invalid driving licence number. It must contain the 4-digit year it was issued';
+  }
+
   return null;
 };
 
@@ -128,6 +151,181 @@ export const validateUpi = (v, { required = false } = {}) => {
   if (!n) return required ? 'UPI ID is required' : null;
   if (!/^[a-zA-Z0-9._-]{2,256}@[a-zA-Z][a-zA-Z0-9]{1,63}$/.test(n)) return 'Invalid UPI ID. Format: name@bank';
   return null;
+};
+
+// ─────────────────────────────────────────────────────────────
+// Generic field validators (names, addresses, pincode, bank fields).
+// Same contract as the document validators above: a message, or null.
+// ─────────────────────────────────────────────────────────────
+
+const collapseSpaces = (v) => str(v).replace(/\s+/g, ' ').trim();
+
+export const normalizeName = (v) => collapseSpaces(v);
+export const normalizeCity = (v) => collapseSpaces(v);
+export const normalizeState = (v) => collapseSpaces(v);
+export const normalizePincode = (v) => str(v).replace(/\D/g, '');
+
+// Letters, spaces, and the punctuation that genuinely occurs in Indian
+// personal names (O'Brien, Priya-Anne, A. K. Sharma). No digits, no symbols.
+const PERSON_NAME_RE = /^[A-Za-z][A-Za-z\s.'-]*$/;
+// Place names: letters plus spaces, hyphen, apostrophe, dot and parentheses
+// (e.g. Navi Mumbai, Thiruvananthapuram, Dadra & Nagar Haveli).
+const PLACE_NAME_RE = /^[A-Za-z][A-Za-z\s.'&()-]*$/;
+
+/** A person's name: owner, account holder. No digits or special characters. */
+export const validatePersonName = (v, { required = false, label = 'Name' } = {}) => {
+  const n = normalizeName(v);
+  if (!n) return required ? `${label} is required` : null;
+  if (n.length < 2) return `${label} must be at least 2 characters`;
+  if (n.length > 60) return `${label} cannot be longer than 60 characters`;
+  if (/\d/.test(n)) return `${label} cannot contain numbers`;
+  if (!PERSON_NAME_RE.test(n)) return `${label} cannot contain special characters`;
+  return null;
+};
+
+/**
+ * A business / store / brand name. Digits ARE legitimate here ("24x7 Mart",
+ * "Shop No 5 Traders"), so only truly invalid symbols are rejected.
+ */
+export const validateBusinessName = (v, { required = false, label = 'Business name' } = {}) => {
+  const n = collapseSpaces(v);
+  if (!n) return required ? `${label} is required` : null;
+  if (n.length < 2) return `${label} must be at least 2 characters`;
+  if (n.length > 100) return `${label} cannot be longer than 100 characters`;
+  if (!/[A-Za-z]/.test(n)) return `${label} must contain letters, not only numbers`;
+  if (!/^[A-Za-z0-9][A-Za-z0-9\s.,'&()/-]*$/.test(n)) {
+    return `${label} contains characters that are not allowed`;
+  }
+  return null;
+};
+
+/** Category / sub-category: a descriptive label, so no digits at all. */
+export const validateCategoryName = (v, { required = false, label = 'Sub-category' } = {}) => {
+  const n = collapseSpaces(v);
+  if (!n) return required ? `${label} is required` : null;
+  if (n.length < 2) return `${label} must be at least 2 characters`;
+  if (n.length > 50) return `${label} cannot be longer than 50 characters`;
+  if (/\d/.test(n)) return `${label} cannot contain numbers`;
+  if (!/^[A-Za-z][A-Za-z\s&/-]*$/.test(n)) return `${label} cannot contain special characters`;
+  return null;
+};
+
+export const validateCity = (v, { required = false } = {}) => {
+  const n = normalizeCity(v);
+  if (!n) return required ? 'City is required' : null;
+  if (n.length < 2) return 'City must be at least 2 characters';
+  if (n.length > 50) return 'City cannot be longer than 50 characters';
+  if (/\d/.test(n)) return 'City cannot contain numbers';
+  if (!PLACE_NAME_RE.test(n)) return 'City cannot contain special characters';
+  return null;
+};
+
+export const validateState = (v, { required = false } = {}) => {
+  const n = normalizeState(v);
+  if (!n) return required ? 'State is required' : null;
+  if (n.length < 2) return 'State must be at least 2 characters';
+  if (n.length > 50) return 'State cannot be longer than 50 characters';
+  if (/\d/.test(n)) return 'State cannot contain numbers';
+  if (!PLACE_NAME_RE.test(n)) return 'State cannot contain special characters';
+  return null;
+};
+
+/** Indian PIN: exactly 6 digits, first digit 1-8 (0 and 9 are unassigned). */
+export const validatePincode = (v, { required = false } = {}) => {
+  const n = normalizePincode(v);
+  if (!n) return required ? 'Pincode is required' : null;
+  if (n.length !== 6) return 'Pincode must be exactly 6 digits';
+  if (!/^[1-8]/.test(n)) return 'Invalid pincode. Indian pincodes do not start with 0 or 9';
+  return null;
+};
+
+export const validateLandmark = (v, { required = false } = {}) => {
+  const n = collapseSpaces(v);
+  if (!n) return required ? 'Landmark is required' : null;
+  if (n.length > 100) return 'Landmark cannot be longer than 100 characters';
+  if (!/^[A-Za-z0-9][A-Za-z0-9\s.,'&()/#-]*$/.test(n)) return 'Landmark contains characters that are not allowed';
+  return null;
+};
+
+export const validateAddressLine = (v, { required = false, label = 'Address' } = {}) => {
+  const n = collapseSpaces(v);
+  if (!n) return required ? `${label} is required` : null;
+  if (n.length < 5) return `${label} is too short — include the building or street`;
+  if (n.length > 250) return `${label} cannot be longer than 250 characters`;
+  if (!/[A-Za-z]/.test(n)) return `${label} must contain letters, not only numbers`;
+  if (!/^[A-Za-z0-9][A-Za-z0-9\s.,'&()/#:\n-]*$/.test(n)) return `${label} contains characters that are not allowed`;
+  return null;
+};
+
+/** Bank name: letters and the few symbols banks use ("HDFC Bank Ltd."). */
+export const validateBankName = (v, { required = false } = {}) => {
+  const n = collapseSpaces(v);
+  if (!n) return required ? 'Bank name is required' : null;
+  if (n.length < 3) return 'Bank name must be at least 3 characters';
+  if (n.length > 80) return 'Bank name cannot be longer than 80 characters';
+  if (/\d/.test(n)) return 'Bank name cannot contain numbers';
+  if (!/^[A-Za-z][A-Za-z\s.'&()-]*$/.test(n)) return 'Bank name cannot contain special characters';
+  return null;
+};
+
+/** Account holder name — a person's or firm's name, never digits. */
+export const validateAccountHolderName = (v, { required = false } = {}) =>
+  validatePersonName(v, { required, label: 'Account holder name' });
+
+export const validateIndianMobile = (v, { required = false, label = 'Mobile number' } = {}) => {
+  const n = str(v).replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '');
+  if (!n) return required ? `${label} is required` : null;
+  if (n.length !== 10) return `${label} must be exactly 10 digits`;
+  if (!/^[6-9]/.test(n)) return `${label} must start with 6, 7, 8 or 9`;
+  return null;
+};
+
+export const validateEmailAddress = (v, { required = false, label = 'Email address' } = {}) => {
+  const n = str(v).trim();
+  if (!n) return required ? `${label} is required` : null;
+  if (n.length > 254) return `${label} is too long`;
+  if (!/^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/.test(n)) {
+    return `Enter a valid ${label.toLowerCase()}`;
+  }
+  return null;
+};
+
+/**
+ * Date of birth, as an ISO `YYYY-MM-DD` string (what <input type="date"> gives).
+ * Enforces a minimum age — riders must be adults to be issued work.
+ * Age is counted in whole years on the calendar, so a birthday today counts.
+ */
+export const validateDateOfBirth = (v, { required = false, minAge = 18, maxAge = 70, label = 'Date of birth' } = {}) => {
+  const n = str(v).trim();
+  if (!n) return required ? `${label} is required` : null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(n)) return `Enter ${label.toLowerCase()} as a valid date`;
+
+  const [y, m, d] = n.split('-').map(Number);
+  const dob = new Date(Date.UTC(y, m - 1, d));
+  // Rejects impossible dates like 2000-02-31, which Date would roll over.
+  if (dob.getUTCFullYear() !== y || dob.getUTCMonth() !== m - 1 || dob.getUTCDate() !== d) {
+    return `Enter ${label.toLowerCase()} as a valid date`;
+  }
+
+  const now = new Date();
+  const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  if (dob > today) return `${label} cannot be in the future`;
+
+  let age = today.getUTCFullYear() - y;
+  const hadBirthday =
+    today.getUTCMonth() > m - 1 || (today.getUTCMonth() === m - 1 && today.getUTCDate() >= d);
+  if (!hadBirthday) age -= 1;
+
+  if (age < minAge) return `You must be at least ${minAge} years old to register`;
+  if (age > maxAge) return `Please check your date of birth — the age it gives is over ${maxAge}`;
+  return null;
+};
+
+/** The latest DOB that still satisfies `minAge`, for an input's `max` attribute. */
+export const maxDateOfBirthFor = (minAge = 18) => {
+  const now = new Date();
+  const d = new Date(Date.UTC(now.getUTCFullYear() - minAge, now.getUTCMonth(), now.getUTCDate()));
+  return d.toISOString().slice(0, 10);
 };
 
 /**

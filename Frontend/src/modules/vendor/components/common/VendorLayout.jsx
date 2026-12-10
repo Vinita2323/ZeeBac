@@ -17,12 +17,35 @@ export default function VendorLayout({ children }) {
   const [rejectReason, setRejectReason] = useState('Kitchen too busy');
   const [isRejectingOrder, setIsRejectingOrder] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
+  // Mobile/app navigation drawer. The bottom bar only has room for 5 tabs, so
+  // without this every other page (wallet, settlements, GST, POS, chat, …) was
+  // unreachable below the lg breakpoint.
+  const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
 
   const location = useLocation();
   const navigate = useNavigate();
 
   // Only show the logo top bar on the dashboard home page (like user app's HomeScreen)
   const isDashboard = location.pathname === '/vendor' || location.pathname === '/vendor/';
+
+  // Navigating away always closes the drawer, including a tap on the page the
+  // vendor is already on.
+  useEffect(() => {
+    setIsMobileNavOpen(false);
+  }, [location.pathname, location.search]);
+
+  useEffect(() => {
+    if (!isMobileNavOpen) return undefined;
+    const onKeyDown = (e) => { if (e.key === 'Escape') setIsMobileNavOpen(false); };
+    document.addEventListener('keydown', onKeyDown);
+    // Stop the page behind the drawer from scrolling with it.
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [isMobileNavOpen]);
 
   useEffect(() => {
     let socket;
@@ -339,6 +362,31 @@ export default function VendorLayout({ children }) {
         </div>
       )}
 
+      {/* Mobile / app navigation drawer (below lg, where there is no sidebar).
+          Reuses the same VendorSidebar as desktop, so the two never drift
+          apart as pages are added. */}
+      <div
+        className={`lg:hidden print:hidden fixed inset-0 z-[60] ${isMobileNavOpen ? '' : 'pointer-events-none'}`}
+        aria-hidden={!isMobileNavOpen}
+      >
+        <div
+          onClick={() => setIsMobileNavOpen(false)}
+          className={`absolute inset-0 bg-slate-900/40 backdrop-blur-[2px] transition-opacity duration-300 ${
+            isMobileNavOpen ? 'opacity-100' : 'opacity-0'
+          }`}
+        />
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Vendor menu"
+          className={`absolute inset-y-0 left-0 w-[82vw] max-w-[300px] bg-white shadow-2xl transition-transform duration-300 ease-out ${
+            isMobileNavOpen ? 'translate-x-0' : '-translate-x-full'
+          }`}
+        >
+          <VendorSidebar onClose={() => setIsMobileNavOpen(false)} />
+        </div>
+      </div>
+
       {/* Desktop Sidebar (from 1024px; phones & tablets use the bottom nav) */}
       <div className={`hidden lg:block print:!hidden flex-shrink-0 transition-all duration-300 relative z-20 ${isDesktopCollapsed ? 'w-[88px]' : 'w-[260px]'}`}>
         <VendorSidebar 
@@ -351,7 +399,7 @@ export default function VendorLayout({ children }) {
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden relative z-10 lg:mesh-gradient print:block print:overflow-visible">
         {/* Top Bar — only on dashboard for mobile, always for desktop */}
         <div className={`print:hidden ${isDashboard ? '' : 'hidden md:block'}`}>
-          <VendorTopBar />
+          <VendorTopBar onOpenMenu={() => setIsMobileNavOpen(true)} />
         </div>
 
         {/* Page Content */}
@@ -363,7 +411,7 @@ export default function VendorLayout({ children }) {
       </div>
 
       {/* Mobile Bottom Navigation */}
-      <VendorBottomNav />
+      <VendorBottomNav onOpenMenu={() => setIsMobileNavOpen(true)} isMenuOpen={isMobileNavOpen} />
     </div>
   );
 }

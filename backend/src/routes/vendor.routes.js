@@ -44,6 +44,7 @@ import {
   sendVendorBankOtp,
   verifyAndSaveVendorBankAccount,
   verifyVendorUpiId,
+  lookupVendorUpi,
   setupSecurityPin,
   toggleBiometricSecurity,
   verifySecurityPin,
@@ -179,6 +180,9 @@ router.get('/bank-account', requireApprovedVendor, getVendorBankAccount);
 router.post('/bank-account/send-otp', requireApprovedVendor, sendVendorBankOtp);
 router.post('/bank-account/verify', requireApprovedVendor, verifyAndSaveVendorBankAccount);
 router.post('/bank-account/verify-upi', requireApprovedVendor, verifyVendorUpiId);
+// Name lookup against the UPI network. Deliberately NOT requireApprovedVendor:
+// sellers check their UPI ID while still filling in the onboarding wizard.
+router.post('/bank-account/lookup-upi', searchLimiter, lookupVendorUpi);
 
 // Cashback Requests (Phase 4 Approvals)
 router.get('/requests/pending', requireApprovedVendor, getPendingRequests);

@@ -190,6 +190,13 @@ const vendorSchema = new mongoose.Schema(
       type: String,
       trim: true,
     },
+    // Terms & privacy / data-usage consent, accepted once at signup. Stored on
+    // the account rather than in device localStorage, so re-installing the app,
+    // clearing site data or signing in on another device does NOT re-prompt.
+    consent: {
+      acceptedAt: Date,
+      version: { type: String, default: null },
+    },
     // UPI ID the latest Counter QR standee was generated for — lets us warn the
     // vendor to reprint if their UPI ID changes after printing.
     counterQr: {

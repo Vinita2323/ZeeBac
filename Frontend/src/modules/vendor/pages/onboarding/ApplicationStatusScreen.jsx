@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { VendorAPI } from '../../../../services/api';
 import useAuthStore from '../../../../store/useAuthStore';
 import useLanguageStore from '../../../../store/useLanguageStore';
 import LogoutConfirmModal from '../../../../components/common/LogoutConfirmModal';
+import { getSocket } from '../../../../services/socket';
 
 const STATUS_META = {
   DRAFT: { icon: 'edit_note', color: 'text-gray-500', bg: 'bg-gray-100', label: 'Draft', message: 'Your application is not yet submitted. Continue where you left off.' },
@@ -20,10 +21,73 @@ export default function ApplicationStatusScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
+  const pollRef = useRef(null);
+
+  // The route gate in ../../routes.jsx decides what a vendor can reach from
+  // `vendorUser.status` in the auth store, which is only written at login.
+  // Fetching the profile here and keeping it in local state alone meant an
+  // admin approval was invisible to the gate: the vendor sat on this screen
+  // until they logged out and back in. Syncing the fetched profile into the
+  // store makes the gate re-evaluate immediately.
+  const syncVendor = (data) => {
+    setVendor(data);
+    useAuthStore.getState().updateProfile({
+      ...data,
+      // getProfile returns the vendor document; keep the session's role so
+      // updateProfile writes to the vendor slot and not the customer one.
+      role: 'vendor',
+    });
+  };
+
   useEffect(() => {
-    VendorAPI.getProfile().then((res) => {
-      if (res.success) setVendor(res.data);
-    }).finally(() => setIsLoading(false));
+    let cancelled = false;
+
+    const refresh = () =>
+      VendorAPI.getProfile()
+        .then((res) => {
+          if (cancelled || !res.success) return null;
+          syncVendor(res.data);
+          return res.data;
+        })
+        .catch(() => null);
+
+    refresh().finally(() => {
+      if (!cancelled) setIsLoading(false);
+    });
+
+    // While the application is still with the admin team, check every 20s so
+    // an approval lands without the vendor having to do anything.
+    pollRef.current = setInterval(async () => {
+      if (document.hidden) return;
+      const data = await refresh();
+      const approved = data?.applicationStatus === 'APPROVED' || data?.status === 'Verified';
+      if (approved && pollRef.current) {
+        clearInterval(pollRef.current);
+        pollRef.current = null;
+      }
+    }, 20000);
+
+    // A vendor who leaves the tab open overnight gets a check on return,
+    // rather than waiting out the next interval.
+    const onVisible = () => { if (!document.hidden) refresh(); };
+    document.addEventListener('visibilitychange', onVisible);
+
+    // The approval already pushes a notification over the socket, so refresh
+    // on that too — the vendor moves on within a second instead of waiting
+    // out the poll.
+    const socket = getSocket();
+    const onNotification = (n) => {
+      if (n?.recipientType && n.recipientType !== 'vendor') return;
+      refresh();
+    };
+    socket?.on('new_notification', onNotification);
+
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisible);
+      socket?.off('new_notification', onNotification);
+      if (pollRef.current) clearInterval(pollRef.current);
+    };
   }, []);
 
   const handleLogout = () => {
