@@ -5,6 +5,7 @@ import useAuthStore from '../../../store/useAuthStore';
 import useCartStore from '../../../store/useCartStore';
 import { getOrderGstBreakdown, getOrderGstLabel } from '../../../utils/orderGst';
 import { getSocket } from '../../../services/socket';
+import { computeDeliveryEta } from '../../../utils/deliveryEta';
 import { playNotificationChime } from '../../../utils/voiceUtils';
 import { openOrderRazorpayCheckout } from '../../../utils/razorpayOrderCheckout';
 import PayAtStoreCard from '../components/PayAtStoreCard';
@@ -45,6 +46,13 @@ export default function OrderTrackingScreen() {
   const [loadError, setLoadError] = useState('');
   const [pendingRazorpay, setPendingRazorpay] = useState(() => location.state?.pendingRazorpay || null);
   const [showLiveMap, setShowLiveMap] = useState(false);
+  // Ticks so the live ETA counts down between GPS pushes.
+  const [, setEtaTick] = useState(0);
+
+  useEffect(() => {
+    const id = setInterval(() => setEtaTick((n) => n + 1), 15000);
+    return () => clearInterval(id);
+  }, []);
 
   const autoLaunchedRazorpayRef = useRef(false);
 
@@ -363,6 +371,26 @@ export default function OrderTrackingScreen() {
     !isCancelled &&
     (order.fulfillmentType === 'pickup' ? isReadyAtCounter : isRiderAssigned);
 
+  // Live rider ETA for the summary card, from the same GPS feed the map uses.
+  const riderFix = order.riderDetails?.currentLocation;
+  const liveEta = computeDeliveryEta({
+    riderCoords:
+      riderFix?.latitude && riderFix?.longitude
+        ? [Number(riderFix.latitude), Number(riderFix.longitude)]
+        : null,
+    storeCoords: [
+      order.vendorId?.location?.coordinates?.[1] ?? order.pickupCoordinates?.latitude,
+      order.vendorId?.location?.coordinates?.[0] ?? order.pickupCoordinates?.longitude,
+    ],
+    customerCoords: [
+      order.deliveryCoordinates?.latitude ?? order.customerId?.location?.coordinates?.[1],
+      order.deliveryCoordinates?.longitude ?? order.customerId?.location?.coordinates?.[0],
+    ],
+    orderStatus: order.orderStatus,
+    speedMps: riderFix?.speed,
+    fixUpdatedAt: riderFix?.updatedAt,
+  });
+
   const canTrackLiveMap = [
     'RIDER_ASSIGNED',
     'ARRIVED_AT_PICKUP',
@@ -660,6 +688,32 @@ export default function OrderTrackingScreen() {
                   <span>View Proof</span>
                   <span className="material-symbols-outlined text-[12px]">open_in_new</span>
                 </a>
+              </div>
+            )}
+
+            {canTrackLiveMap && (
+              <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-[10px] font-black uppercase tracking-wider text-emerald-700/70">
+                    {liveEta.phase === 'to_store' ? 'Estimated delivery' : 'Arriving in'}
+                  </p>
+                  <p className="text-[17px] font-black text-emerald-900 leading-tight truncate">
+                    {liveEta.etaLabel && !liveEta.isStale ? `~${liveEta.etaLabel}` : liveEta.headline}
+                  </p>
+                  {liveEta.etaLabel && !liveEta.isStale && liveEta.arrivalClock && (
+                    <p className="text-[10.5px] font-semibold text-emerald-700">
+                      by {liveEta.arrivalClock} • approx.
+                    </p>
+                  )}
+                </div>
+                {liveEta.distanceLabel && !liveEta.isStale && (
+                  <div className="text-right shrink-0">
+                    <p className="text-[10px] font-black uppercase tracking-wider text-emerald-700/70">
+                      {liveEta.phase === 'to_store' ? 'Rider → store' : 'Distance'}
+                    </p>
+                    <p className="text-[14px] font-black text-emerald-800">{liveEta.distanceLabel}</p>
+                  </div>
+                )}
               </div>
             )}
 

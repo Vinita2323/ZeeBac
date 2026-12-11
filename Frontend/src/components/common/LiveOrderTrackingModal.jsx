@@ -5,6 +5,7 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { getSocket } from '../../services/socket';
 import { formatDisplayAddress } from '../../utils/addressUtils';
+import { computeDeliveryEta } from '../../utils/deliveryEta';
 
 // Fix Leaflet's default marker icons
 delete L.Icon.Default.prototype._getIconUrl;
@@ -91,7 +92,12 @@ export default function LiveOrderTrackingModal({ order, onClose }) {
   const [currentOrder, setCurrentOrder] = useState(order);
   const [riderCoords, setRiderCoords] = useState(null);
   const [riderHeading, setRiderHeading] = useState(0);
+  const [riderSpeed, setRiderSpeed] = useState(0);
+  const [fixUpdatedAt, setFixUpdatedAt] = useState(null);
   const [copyFeedback, setCopyFeedback] = useState(false);
+  // Re-renders on a timer so the ETA counts down and a dropped GPS feed is
+  // noticed even while no new fix arrives.
+  const [, setEtaTick] = useState(0);
 
   // Compute Base Coordinates for Store and Customer
   // Default fallback base is Lucknow Hazratganj / Indore Regal Square
@@ -118,23 +124,24 @@ export default function LiveOrderTrackingModal({ order, onClose }) {
     currentOrder.customerId?.location?.coordinates?.[0] ||
     storeLng + 0.022;
 
-  // Initialize or update rider coords
+  // Seed the rider marker from the last fix the server persisted on the order.
+  // If there is no fix we show nothing rather than an invented position — a
+  // made-up pin on a live tracking map is worse than an honest "locating".
   useEffect(() => {
-    if (currentOrder.riderDetails?.currentLocation?.latitude && currentOrder.riderDetails?.currentLocation?.longitude) {
-      setRiderCoords([
-        currentOrder.riderDetails.currentLocation.latitude,
-        currentOrder.riderDetails.currentLocation.longitude,
-      ]);
-      setRiderHeading(currentOrder.riderDetails.currentLocation.heading || 0);
-    } else {
-      // Default initial rider position interpolated along the route (e.g. 40% towards customer)
-      const ratio = currentOrder.orderStatus === 'OUT_FOR_DELIVERY' ? 0.65 : 0.2;
-      setRiderCoords([
-        storeLat + (customerLat - storeLat) * ratio,
-        storeLng + (customerLng - storeLng) * ratio,
-      ]);
+    const fix = currentOrder.riderDetails?.currentLocation;
+    if (fix?.latitude && fix?.longitude) {
+      setRiderCoords([Number(fix.latitude), Number(fix.longitude)]);
+      setRiderHeading(Number(fix.heading) || 0);
+      setRiderSpeed(Number(fix.speed) || 0);
+      setFixUpdatedAt(fix.updatedAt || null);
     }
-  }, [currentOrder, storeLat, storeLng, customerLat, customerLng]);
+  }, [currentOrder.riderDetails?.currentLocation]);
+
+  // Keep the ETA honest between GPS pushes.
+  useEffect(() => {
+    const id = setInterval(() => setEtaTick((n) => n + 1), 15000);
+    return () => clearInterval(id);
+  }, []);
 
   // Real-time Socket Listener for Live GPS Telemetry and Status Transitions
   useEffect(() => {
@@ -153,6 +160,8 @@ export default function LiveOrderTrackingModal({ order, onClose }) {
         if (data.latitude && data.longitude) {
           setRiderCoords([Number(data.latitude), Number(data.longitude)]);
           if (data.heading !== undefined) setRiderHeading(Number(data.heading));
+          if (data.speed !== undefined) setRiderSpeed(Number(data.speed) || 0);
+          setFixUpdatedAt(data.updatedAt || new Date().toISOString());
         }
       }
     };
@@ -218,18 +227,34 @@ export default function LiveOrderTrackingModal({ order, onClose }) {
   const isCod = currentOrder.paymentMethod === 'CASH';
   const amountToPay = currentOrder.finalPayableAmount || currentOrder.totalAmount || 0;
 
+  // Live ETA derived from the latest GPS fix, recomputed on every render
+  // (new fix, status change, or the 15s tick above).
+  const eta = computeDeliveryEta({
+    riderCoords,
+    storeCoords: [storeLat, storeLng],
+    customerCoords: [customerLat, customerLng],
+    orderStatus: currentOrder.orderStatus,
+    speedMps: riderSpeed,
+    fixUpdatedAt,
+  });
+  const showEtaPill = Boolean(eta.etaLabel) && !eta.isStale;
+
   // Header Title & Subtitle based on Order Lifecycle State
   let headerTitle = 'Order is on the way 🤘';
-  let headerSubtitle = 'Before time • Reaching near you in ~7 mins';
+  let headerSubtitle = eta.hasFix
+    ? `${eta.headline}${eta.distanceLabel ? ` • ${eta.distanceLabel} away` : ''}`
+    : 'Locating your rider…';
   let headerBg = 'bg-emerald-600';
 
   if (currentOrder.orderStatus === 'RIDER_ASSIGNED') {
     headerTitle = 'Rider is on the way to store 🛵';
-    headerSubtitle = `${riderName} is reaching ${storeName} to pick up your order`;
+    headerSubtitle = eta.hasFix
+      ? `${riderName} reaches ${storeName} shortly • ${eta.headline.toLowerCase()} at your door`
+      : `${riderName} is heading to ${storeName} to pick up your order`;
     headerBg = 'bg-indigo-700';
   } else if (currentOrder.orderStatus === 'ARRIVED_AT_PICKUP') {
     headerTitle = 'Rider reached store 📍';
-    headerSubtitle = `${riderName} has arrived at ${storeName} and is collecting the package`;
+    headerSubtitle = `${riderName} is collecting your package${eta.etaLabel ? ` • delivery in ~${eta.etaLabel}` : ''}`;
     headerBg = 'bg-amber-600';
   } else if (currentOrder.orderStatus === 'ARRIVED_AT_CUSTOMER') {
     headerTitle = 'Rider arrived at your location! 🔔';
@@ -345,10 +370,35 @@ export default function LiveOrderTrackingModal({ order, onClose }) {
 
           {/* Map Overlay Badge */}
           <div className="absolute top-3 left-3 z-[400] bg-white/95 backdrop-blur-md px-3 py-1.5 rounded-full shadow-md border border-slate-200/80 flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping"></span>
+            <span className={`w-2 h-2 rounded-full ${eta.isStale || !eta.hasFix ? 'bg-amber-500' : 'bg-emerald-500 animate-ping'}`}></span>
             <span className="text-[11px] font-black text-slate-800 tracking-wide">
               {currentOrder.orderStatus.replace(/_/g, ' ')}
             </span>
+          </div>
+
+          {/* Live ETA Pill (Swiggy/Zomato style) */}
+          <div className="absolute bottom-3 left-3 right-3 z-[400] bg-white/97 backdrop-blur-md px-3.5 py-2.5 rounded-2xl shadow-lg border border-slate-200/80 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                {eta.phase === 'to_store' ? 'Estimated delivery' : 'Arriving in'}
+              </p>
+              <p className="text-[16px] font-black text-slate-900 leading-tight truncate">
+                {showEtaPill ? `~${eta.etaLabel}` : eta.headline}
+              </p>
+              {showEtaPill && eta.arrivalClock && (
+                <p className="text-[10.5px] text-slate-500 font-semibold">
+                  by {eta.arrivalClock} • approx.
+                </p>
+              )}
+            </div>
+            {eta.distanceLabel && !eta.isStale && (
+              <div className="text-right shrink-0">
+                <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                  {eta.phase === 'to_store' ? 'Rider → store' : 'Distance'}
+                </p>
+                <p className="text-[14px] font-black text-emerald-700">{eta.distanceLabel}</p>
+              </div>
+            )}
           </div>
         </div>
 
@@ -456,7 +506,7 @@ export default function LiveOrderTrackingModal({ order, onClose }) {
                 { id: 'PLACED', label: 'Order Placed & Confirmed', desc: 'Received at store', icon: 'receipt_long' },
                 { id: 'PREPARING', label: 'Store Preparing Order', desc: `${storeName} is packing your goods`, icon: 'soup_kitchen' },
                 { id: 'ARRIVED_AT_PICKUP', label: 'Rider Reached Store', desc: `${riderName} reached to pick up items`, icon: 'store' },
-                { id: 'OUT_FOR_DELIVERY', label: 'Out for Delivery', desc: `${riderName} is on the way to you`, icon: 'two_wheeler' },
+                { id: 'OUT_FOR_DELIVERY', label: 'Out for Delivery', desc: showEtaPill ? `${riderName} is ${eta.distanceLabel} away • ~${eta.etaLabel}` : `${riderName} is on the way to you`, icon: 'two_wheeler' },
                 { id: 'DELIVERED', label: 'Delivered', desc: 'Handed over with OTP verification', icon: 'check_circle' },
               ].map((step, sIdx, arr) => {
                 const stageOrder = ['PLACED', 'PREPARING', 'ARRIVED_AT_PICKUP', 'OUT_FOR_DELIVERY', 'DELIVERED'];

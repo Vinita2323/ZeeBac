@@ -418,7 +418,7 @@ export default function ExploreScreen() {
                   >
                     <div className="flex items-stretch gap-3 min-w-0 flex-1">
                       {/* Storefront Image */}
-                      <div className="w-[62px] sm:w-[68px] self-stretch rounded-xl overflow-hidden bg-purple-50 border border-purple-100 shrink-0 flex items-center justify-center">
+                      <div className="w-[62px] sm:w-[68px] aspect-[4/5] rounded-xl overflow-hidden bg-purple-50 border border-purple-100 shrink-0 flex items-center justify-center">
                         {getVendorImage(vendor) ? (
                           <img
                             alt={vendor.storeName}

@@ -87,6 +87,19 @@ export default function HomeScreen() {
     navigate('/vendor-detail', { state: { vendor } });
   };
 
+  // Same thumbnail resolution order the Shops page uses, so a vendor looks
+  // identical in both lists.
+  const getVendorThumb = (vendor) => {
+    const img =
+      vendor.storeLogo ||
+      vendor.profilePic ||
+      vendor.storeCoverImage ||
+      (vendor.storeImages && vendor.storeImages[0]);
+    if (!img) return null;
+    if (img.startsWith('http') || img.startsWith('data:')) return img;
+    return `${API_BASE_URL}${img}`;
+  };
+
   const currentUser = useAuthStore((state) => state.currentUser);
   const [vendors, setVendors] = useState([]);
   const [recentVendors, setRecentVendors] = useState([]);
@@ -660,15 +673,18 @@ export default function HomeScreen() {
                   className="bg-white rounded-2xl p-3 border border-slate-100 shadow-2xs hover:shadow-md cursor-pointer transition-all flex items-center justify-between gap-3 group active:scale-[0.99]"
                 >
                   <div className="flex items-center gap-3 min-w-0 flex-1">
-                    <div className="w-14 h-14 rounded-xl bg-purple-50 flex items-center justify-center overflow-hidden flex-shrink-0 relative border border-purple-100">
-                      {vendor.storeLogo || vendor.profilePic ? (
+                    {/* Storefront thumbnail — same fixed 4:5 tile as the Shops page */}
+                    <div className="w-[62px] sm:w-[68px] aspect-[4/5] rounded-xl overflow-hidden bg-purple-50 border border-purple-100 shrink-0 flex items-center justify-center">
+                      {getVendorThumb(vendor) ? (
                         <img
                           alt={vendor.storeName}
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-                          src={(vendor.storeLogo || vendor.profilePic).startsWith('http') || (vendor.storeLogo || vendor.profilePic).startsWith('data:') ? (vendor.storeLogo || vendor.profilePic) : `${API_BASE_URL}${vendor.storeLogo || vendor.profilePic}`}
+                          className="w-full h-full object-cover"
+                          src={getVendorThumb(vendor)}
                         />
                       ) : (
-                        <span className="text-primary font-black text-xl">{vendor.storeName?.charAt(0).toUpperCase()}</span>
+                        <div className="w-full h-full bg-purple-50 flex items-center justify-center text-primary">
+                          <span className="material-symbols-outlined text-[30px]">storefront</span>
+                        </div>
                       )}
                     </div>
                     <div className="text-left space-y-0.5 min-w-0 flex-1">

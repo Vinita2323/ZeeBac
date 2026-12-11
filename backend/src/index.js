@@ -15,8 +15,17 @@ import { startAccountDeletionSweep } from './utils/accountDeletion.util.js';
 import { startSubscriptionActivationSweep } from './utils/subscriptionQueue.util.js';
 import { startUnpaidOrderExpirySweep } from './utils/unpaidOrderExpiry.util.js';
 import './models/RewardConfig.js';
+import { assertQrSecretConfigured } from './utils/qr.util.js';
 
 const PORT = process.env.PORT || 5000;
+
+// Fail fast rather than serve forgeable customer QR codes.
+try {
+  assertQrSecretConfigured({ log: logger });
+} catch (err) {
+  logger.error(err.message);
+  process.exit(1);
+}
 
 connectDB().then(() => {
   const httpServer = createServer(app);
