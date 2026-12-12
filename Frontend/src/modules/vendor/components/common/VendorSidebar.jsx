@@ -77,7 +77,6 @@ export default function VendorSidebar({ onClose, isCollapsed, onToggleCollapse }
     { label: 'Ratings', icon: 'star_rate', path: '/vendor/ratings', keywords: 'reviews feedback' },
     { label: 'Notifications', icon: 'notifications', path: '/vendor/notifications' },
     { label: 'Support', icon: 'support_agent', path: '/vendor/support', keywords: 'help ticket contact complaint' },
-    { label: 'User App', icon: 'account_circle', path: '/home', badge: 'Switch' },
   ];
 
   const handleNavClick = (path) => {
