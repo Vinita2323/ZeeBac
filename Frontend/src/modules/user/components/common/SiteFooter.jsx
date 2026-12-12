@@ -22,13 +22,6 @@ const sections = [
     ],
   },
   {
-    title: 'Partner With Us',
-    links: [
-      { label: 'Become a Vendor', to: '/vendor-app' },
-      { label: 'Delivery Partner', to: '/delivery/login' },
-    ],
-  },
-  {
     title: 'Help & Legal',
     links: [
       { label: 'Help & Support', to: '/profile/support' },
@@ -56,7 +49,7 @@ export default function SiteFooter() {
         <path d="M0 34 C 260 4, 520 60, 760 34 S 1220 6, 1440 40" fill="none" stroke="#ede9fe" strokeWidth="2" />
       </svg>
       <div className="relative app-container px-4 pt-14 pb-10">
-        <div className="grid grid-cols-2 lg:grid-cols-[1.4fr_repeat(4,1fr)] gap-8">
+        <div className="grid grid-cols-2 lg:grid-cols-[1.4fr_repeat(3,1fr)] gap-8">
           <div className="col-span-2 lg:col-span-1 space-y-3">
             <Link to="/home">
               <img alt="ZeeBac Logo" src="/Logo (6).png" className="h-16 lg:h-20 w-auto object-contain" />
