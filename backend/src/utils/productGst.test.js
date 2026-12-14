@@ -3,6 +3,10 @@ import { computeOrderCharges, computeItemsTax, resolveLineGstRate } from './orde
 
 const config = { enableOrderTax: true, orderGstTaxPercent: 5, orderDeliveryCharge: 40, orderFreeDeliveryAbove: 0 };
 
+// Only a GST-registered seller may collect GST, so every pricing case here
+// needs a vendor carrying a valid GSTIN.
+const gstVendor = (extra = {}) => ({ gstNumber: '09AAACH7409R1ZZ', ...extra });
+
 describe('GST is charged at each product rate', () => {
   it('charges every line at its own rate and adds them up', () => {
     const tax = computeItemsTax({
@@ -45,7 +49,7 @@ describe('GST is charged at each product rate', () => {
   });
 
   it('still prices a caller that passes no line detail, using the admin rate', () => {
-    const charges = computeOrderCharges({ itemTotal: 200, fulfillmentType: 'pickup', rewardConfig: config });
+    const charges = computeOrderCharges({ itemTotal: 200, fulfillmentType: 'pickup', vendor: gstVendor(), rewardConfig: config });
     expect(charges.taxAmount).toBe(10);
     expect(charges.taxPercentage).toBe(5);
   });
@@ -55,7 +59,7 @@ describe('GST is charged at each product rate', () => {
       itemTotal: 250,
       items: [{ price: 100, quantity: 1, gstPercentage: 12 }, { price: 150, quantity: 1, gstPercentage: 18 }],
       fulfillmentType: 'delivery',
-      vendor: { deliverySettings: { packagingCharge: 10 } },
+      vendor: gstVendor({ deliverySettings: { packagingCharge: 10 } }),
       rewardConfig: config,
       tip: 20,
     });

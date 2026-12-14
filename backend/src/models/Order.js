@@ -46,6 +46,26 @@ const orderItemSchema = new mongoose.Schema(
       default: 0,
       min: 0,
     },
+    // Statutory detail frozen onto the line at checkout, so the tax invoice and
+    // the GSTR filing can be rebuilt from the order alone.
+    hsnCode: { type: String, default: '' },
+    // CGST_SGST for an intra-state supply, IGST for inter-state. Decided by
+    // comparing the seller's state with the delivery state at checkout.
+    taxType: {
+      type: String,
+      enum: ['CGST_SGST', 'IGST', 'NONE'],
+      default: 'CGST_SGST',
+    },
+    cgstAmount: { type: Number, default: 0, min: 0 },
+    sgstAmount: { type: Number, default: 0, min: 0 },
+    igstAmount: { type: Number, default: 0, min: 0 },
+    cessPercentage: { type: Number, default: 0, min: 0 },
+    cessAmount: { type: Number, default: 0, min: 0 },
+    // true when the listed price already contained the tax (so taxAmount was
+    // extracted from the line, not added on top of it).
+    priceIncludesGst: { type: Boolean, default: false },
+    // The line value excluding tax — the taxable value on the invoice.
+    taxableValue: { type: Number, default: 0, min: 0 },
     image: {
       type: String,
       get: sanitizeMediaUrl,
@@ -169,6 +189,22 @@ const orderSchema = new mongoose.Schema(
       default: 0,
       min: 0,
     },
+    // GST that was already inside the listed prices (inclusive-priced items).
+    // It is NOT added to totalAmount again — it is recorded for the invoice.
+    includedTaxAmount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    // Seller's GST identity at the time of the sale, copied onto the order so a
+    // reissued invoice still shows the details that were in force on that date.
+    sellerGstin: { type: String, default: '' },
+    sellerLegalName: { type: String, default: '' },
+    sellerStateCode: { type: String, default: '' },
+    placeOfSupply: { type: String, default: '' },
+    // false when the seller is not GST-registered: no GST is collected and the
+    // invoice must be issued as a bill of supply.
+    gstRegisteredSeller: { type: Boolean, default: false },
     // Gross bill total (itemTotal + deliveryCharge + packagingCharge + taxAmount)
     totalAmount: {
       type: Number,

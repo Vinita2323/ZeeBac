@@ -67,6 +67,7 @@ export default function CartScreen() {
     isDeliveryAvailable: true,
     platformTaxPercent: 5,
     platformTaxEnabled: true,
+    gstRegistered: true,
     platformFeeFixed: 0,
     platformFeePercent: 0,
   });
@@ -305,6 +306,7 @@ export default function CartScreen() {
             isDeliveryAvailable: v.deliverySettings?.isDeliveryAvailable !== false,
             platformTaxPercent: Number(v.platformTaxPercent ?? 5),
             platformTaxEnabled: v.platformTaxEnabled !== false,
+            gstRegistered: v.gstRegistered !== false,
             platformFeeFixed: Number(v.platformFee?.fixed ?? 0),
             platformFeePercent: Number(v.platformFee?.percent ?? 0),
           });
@@ -393,19 +395,58 @@ export default function CartScreen() {
   // Mirrors backend utils/orderPricing.util.js — computeItemsTax.
   const taxEnabled = storeDeliveryConfig.platformTaxEnabled !== false;
   const fallbackTaxRate = Number(storeDeliveryConfig.platformTaxPercent) || 0;
+  // An unregistered seller must not collect GST separately.
+  const sellerGstRegistered = storeDeliveryConfig.gstRegistered !== false;
+  const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
   const taxLines = items.map((item) => {
-    const lineTotal = Math.round((Number(item.price) || 0) * (Number(item.quantity) || 0) * 100) / 100;
+    const quantity = Number(item.quantity) || 0;
+    const lineTotal = r2((Number(item.price) || 0) * quantity);
+    const tx = item.taxation || {};
     // null / undefined mean the product has no rate of its own, so the admin
     // rate applies. Number(null) is 0, hence the explicit check.
     const given = item.gstPercentage !== null && item.gstPercentage !== undefined && item.gstPercentage !== '';
     const own = Number(item.gstPercentage);
-    const rate = !taxEnabled ? 0 : given && Number.isFinite(own) && own >= 0 ? own : fallbackTaxRate;
-    return { name: item.name, lineTotal, rate, tax: Math.round(lineTotal * (rate / 100) * 100) / 100 };
+
+    if (!taxEnabled || !sellerGstRegistered || tx.gstApplicable === false) {
+      return { name: item.name, lineTotal, taxable: lineTotal, rate: 0, tax: 0, addedTax: 0, includedTax: 0 };
+    }
+
+    const inclusive = Boolean(tx.priceIncludesGst);
+    const cess = Math.max(0, Number(tx.cessPercentage) || 0);
+    let taxable;
+    let tax;
+    let rate;
+
+    if (tx.gstMode === 'FLAT') {
+      const flat = r2(Math.max(0, Number(tx.flatTaxAmount) || 0) * quantity);
+      tax = inclusive ? r2(Math.min(flat, lineTotal)) : flat;
+      taxable = inclusive ? r2(lineTotal - tax) : lineTotal;
+      rate = taxable > 0 ? r2((tax / taxable) * 100) : 0;
+    } else {
+      rate = given && Number.isFinite(own) && own >= 0 ? own : fallbackTaxRate;
+      const totalRate = rate + cess;
+      taxable = inclusive && totalRate > 0 ? r2(lineTotal / (1 + totalRate / 100)) : lineTotal;
+      tax = r2(taxable * (rate / 100));
+    }
+
+    const cessAmount = cess > 0 ? r2(taxable * (cess / 100)) : 0;
+    return {
+      name: item.name,
+      lineTotal,
+      taxable,
+      rate,
+      tax: r2(tax + cessAmount),
+      // Inclusive tax is already inside the price and must not be added again.
+      addedTax: inclusive ? 0 : r2(tax + cessAmount),
+      includedTax: inclusive ? r2(tax + cessAmount) : 0,
+    };
   });
-  const taxAmount = Math.round(taxLines.reduce((sum, l) => sum + l.tax, 0) * 100) / 100;
+  // Only the tax that is ADDED on top goes into the bill total.
+  const taxAmount = Math.round(taxLines.reduce((sum, l) => sum + l.addedTax, 0) * 100) / 100;
+  const includedTaxAmount = Math.round(taxLines.reduce((sum, l) => sum + l.includedTax, 0) * 100) / 100;
   // Headline rate for the bill row: the one rate when the cart shares a rate,
   // otherwise the blended rate across the cart.
-  const distinctTaxRates = [...new Set(taxLines.filter((l) => l.lineTotal > 0).map((l) => l.rate))];
+  const distinctTaxRates = [...new Set(taxLines.filter((l) => l.lineTotal > 0 && l.rate > 0).map((l) => l.rate))];
   const taxRate =
     distinctTaxRates.length === 1
       ? distinctTaxRates[0]
@@ -1635,7 +1676,7 @@ export default function CartScreen() {
                     .map((rate) => {
                       const slab = taxLines.filter((l) => l.rate === rate);
                       const slabTax = Math.round(slab.reduce((sum, l) => sum + l.tax, 0) * 100) / 100;
-                      const slabValue = Math.round(slab.reduce((sum, l) => sum + l.lineTotal, 0) * 100) / 100;
+                      const slabValue = Math.round(slab.reduce((sum, l) => sum + l.taxable, 0) * 100) / 100;
                       return (
                         <div key={rate} className="flex justify-between items-center text-[11px] text-slate-400">
                           <span>GST {rate}% on ₹{formatCurrency(slabValue)}</span>
@@ -1645,6 +1686,14 @@ export default function CartScreen() {
                     })}
                 </div>
               )}
+            </div>
+          )}
+
+          {/* GST already inside the listed price — shown, never added again */}
+          {includedTaxAmount > 0 && (
+            <div className="flex justify-between items-center text-slate-400 text-[11px]">
+              <span>Incl. GST in item price</span>
+              <span className="font-mono">₹{formatCurrency(includedTaxAmount)}</span>
             </div>
           )}
 
@@ -1998,7 +2047,7 @@ export default function CartScreen() {
       {/* ───────────────────────────────────────────────────────────── */}
       {showAddressPickerModal && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-reveal">
-          <div className="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl space-y-4 max-h-[85vh] flex flex-col text-left">
+          <div className="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 pb-[calc(1.25rem+max(1.25rem,env(safe-area-inset-bottom)))] sm:pb-5 shadow-2xl space-y-4 max-h-[85vh] flex flex-col text-left">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2">
                 <span className="material-symbols-outlined text-purple-700 text-[22px]">location_on</span>
@@ -2098,7 +2147,7 @@ export default function CartScreen() {
       {/* ───────────────────────────────────────────────────────────── */}
       {showAddAddressModal && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-reveal">
-          <div className="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto text-left">
+          <div className="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 pb-[calc(1.25rem+max(1.25rem,env(safe-area-inset-bottom)))] sm:pb-5 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto text-left">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2">
                 <span className="material-symbols-outlined text-purple-700 text-[22px]">
@@ -2282,7 +2331,7 @@ export default function CartScreen() {
       {/* ───────────────────────────────────────────────────────────── */}
       {upiIntentData && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-reveal">
-          <div className="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto text-left">
+          <div className="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 pb-[calc(1.25rem+max(1.25rem,env(safe-area-inset-bottom)))] sm:pb-5 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto text-left">
             {/* Modal Header */}
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2">

@@ -43,6 +43,9 @@ const setup = async ({ adminRate = 5, taxEnabled = true } = {}) => {
     status: 'Verified',
     cashbackRate: 0,
     upiId: 'gststore@okaxis',
+    // A GST-registered seller — only a registered seller may collect GST.
+    gstNumber: '09AAACH7409R1ZZ',
+    address: { state: 'Uttar Pradesh', city: 'Lucknow', pincode: '226021' },
   });
   const customer = await User.create({
     zeebacId: `ZBC-G${seq}`,

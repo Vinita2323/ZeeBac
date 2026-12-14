@@ -1318,7 +1318,43 @@ export default function DashboardPage() {
                     </div>
                   )}
 
-                  {/* Action buttons */}
+                  {/* Terminal state: no action needed, just show final status */}
+                  {(isDelivered || isCancelled) ? (
+                    <div
+                      className={`rounded-xl px-3 py-2 flex items-center gap-2 border ${
+                        isDelivered
+                          ? 'bg-emerald-50/80 border-emerald-200'
+                          : 'bg-rose-50/80 border-rose-200'
+                      }`}
+                    >
+                      <span
+                        className={`material-symbols-outlined text-[18px] ${
+                          isDelivered ? 'text-emerald-600' : 'text-rose-600'
+                        }`}
+                      >
+                        {isDelivered ? 'task_alt' : 'cancel'}
+                      </span>
+                      <div className="min-w-0">
+                        <p
+                          className={`text-[12px] font-black leading-tight ${
+                            isDelivered ? 'text-emerald-900' : 'text-rose-900'
+                          }`}
+                        >
+                          {isDelivered ? 'Order Delivered' : 'Order Cancelled'}
+                        </p>
+                        <p
+                          className={`text-[10px] font-semibold truncate ${
+                            isDelivered ? 'text-emerald-700' : 'text-rose-700'
+                          }`}
+                        >
+                          {isDelivered
+                            ? `Completed${order.deliveredAt ? ` • ${formatOrderTime(order.deliveredAt)}` : ''}`
+                            : order.cancellationReason || 'This order was cancelled'}
+                        </p>
+                      </div>
+                    </div>
+                  ) : (
+                  /* Action buttons */
                   <div className="flex items-center gap-2 pt-1 border-t border-slate-100">
                     {isPlaced && (
                       <button
@@ -1343,6 +1379,7 @@ export default function DashboardPage() {
                       <span className="material-symbols-outlined text-[14px]">arrow_forward</span>
                     </button>
                   </div>
+                  )}
                 </div>
               );
             })}

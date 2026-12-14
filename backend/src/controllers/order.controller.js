@@ -21,7 +21,7 @@ import { isManufacturerOrWholesaler } from '../utils/vendorApplication.util.js';
 import { sendNotification } from '../services/notification.service.js';
 import { getIO } from '../socket/socket.js';
 import logger from '../utils/logger.js';
-import { computeOrderCharges } from '../utils/orderPricing.util.js';
+import { computeOrderCharges, resolveStateCode, isGstRegistered } from '../utils/orderPricing.util.js';
 import { creditSellerForDeliveredOrder, reverseOrderCredit } from '../utils/sellerSettlement.util.js';
 import { enrichOrderItems } from '../utils/orderItemEnricher.util.js';
 import { recordCompletedOrderUsage } from '../utils/orderUsage.util.js';
@@ -191,6 +191,18 @@ export const createOrder = async (req, res) => {
         ? Number(dbProd.gst)
         : (item.gstPercentage ?? item.gst ?? null);
 
+      // Full taxation settings for this product (HSN, flat vs %, inclusive
+      // pricing, cess). Defaults keep older products behaving exactly as before.
+      const prodTaxation = dbProd?.taxation || {};
+      const lineTaxation = {
+        gstApplicable: prodTaxation.gstApplicable !== false,
+        hsnCode: prodTaxation.hsnCode || '',
+        gstMode: prodTaxation.gstMode === 'FLAT' ? 'FLAT' : 'PERCENTAGE',
+        flatTaxAmount: Number(prodTaxation.flatTaxAmount) || 0,
+        priceIncludesGst: Boolean(prodTaxation.priceIncludesGst),
+        cessPercentage: Number(prodTaxation.cessPercentage) || 0,
+      };
+
       // Dark store shelf & bin location from product WMS mapping
       const rack = dbProd?.warehouseLocation?.rack || (dbProd?.category ? `${dbProd.category[0].toUpperCase()}01` : 'A01');
       const shelf = dbProd?.warehouseLocation?.shelf || 'S01';
@@ -208,6 +220,8 @@ export const createOrder = async (req, res) => {
           lineGstRate !== null && lineGstRate !== undefined && Number.isFinite(Number(lineGstRate))
             ? Number(lineGstRate)
             : null,
+        taxation: lineTaxation,
+        hsnCode: lineTaxation.hsnCode,
         image: dbProd?.image || dbProd?.images?.[0] || item.image || null,
         sku: dbProd?.sku || item.sku || '',
         variant: item.variant || dbProd?.variant || (dbProd?.unit && dbProd.unit !== 'Pcs' ? dbProd.unit : '') || '',
@@ -237,6 +251,14 @@ export const createOrder = async (req, res) => {
     // Centralized pricing: delivery fee, platform fee & GST set by ADMIN (admin's share);
     // packaging set by the SELLER (seller's share). See utils/orderPricing.util.js.
     const rewardConfig = await RewardConfig.findOne();
+    // Place of supply decides CGST+SGST vs IGST. We compare the seller's GSTIN
+    // state with the delivery state; a store pickup is always intra-state.
+    const deliveryStateName =
+      fulfillmentType === 'pickup'
+        ? (vendor?.address?.state || '')
+        : (req.body.deliveryState || req.body.address?.state || vendor?.address?.state || '');
+    const deliveryStateCode = resolveStateCode(deliveryStateName);
+
     const charges = computeOrderCharges({
       itemTotal,
       items: processedItems,
@@ -244,6 +266,7 @@ export const createOrder = async (req, res) => {
       vendor,
       rewardConfig,
       tip: Number(req.body.tipAmount) || 0,
+      deliveryStateCode,
     });
 
     // Record the rate actually charged on each line, so an invoice or a GST
@@ -252,6 +275,18 @@ export const createOrder = async (req, res) => {
       if (!processedItems[i]) return;
       processedItems[i].gstPercentage = line.gstPercentage;
       processedItems[i].taxAmount = line.taxAmount;
+      processedItems[i].taxableValue = line.taxableValue;
+      processedItems[i].taxType = line.taxType;
+      processedItems[i].cgstAmount = line.cgstAmount;
+      processedItems[i].sgstAmount = line.sgstAmount;
+      processedItems[i].igstAmount = line.igstAmount;
+      processedItems[i].cessPercentage = line.cessPercentage;
+      processedItems[i].cessAmount = line.cessAmount;
+      processedItems[i].priceIncludesGst = line.priceIncludesGst;
+      processedItems[i].hsnCode = line.hsnCode;
+      // `taxation` was only an input to the tax engine; it is not stored on the
+      // order, since every value it produced is now frozen on the line above.
+      delete processedItems[i].taxation;
     });
     const safeDelivery = charges.deliveryCharge;
     const safePackaging = charges.packagingCharge;
@@ -514,6 +549,14 @@ export const createOrder = async (req, res) => {
         deliveryCharge: safeDelivery,
         packagingCharge: safePackaging,
         taxAmount: safeTax,
+        includedTaxAmount: charges.includedTaxAmount || 0,
+        // Seller GST identity frozen on the order, so a reissued invoice shows
+        // the details that were in force on the day of the sale.
+        gstRegisteredSeller: charges.sellerRegistered,
+        sellerGstin: charges.sellerRegistered ? String(vendor?.gstNumber || '').toUpperCase() : '',
+        sellerLegalName: vendor?.businessName || vendor?.ownerName || '',
+        sellerStateCode: charges.sellerStateCode || '',
+        placeOfSupply: deliveryStateCode || charges.sellerStateCode || '',
         platformFee,
         taxPercentage,
         tipAmount,

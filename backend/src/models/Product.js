@@ -69,9 +69,61 @@ const productSchema = new mongoose.Schema({
     default: 'Pcs',
     trim: true,
   },
+  // Canonical GST rate (%) for this product. Kept top-level for back-compat with
+  // everything that already reads product.gst; taxation.* below carries the rest
+  // of the statutory detail (HSN, flat tax, inclusive pricing, CGST/SGST vs IGST).
   gst: {
     type: Number,
     default: 0,
+  },
+  taxation: {
+    // Whether GST is charged on this product at all. A seller with no GSTIN
+    // must not collect GST — that is enforced at checkout, not here.
+    gstApplicable: {
+      type: Boolean,
+      default: true,
+    },
+    // HSN / SAC code — required on a tax invoice.
+    hsnCode: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: '',
+    },
+    // PERCENTAGE: gst% of the line value. FLAT: a fixed rupee amount per unit
+    // (used for a few specific goods billed at a fixed levy per pack).
+    gstMode: {
+      type: String,
+      enum: ['PERCENTAGE', 'FLAT'],
+      default: 'PERCENTAGE',
+    },
+    // Rupees of tax per unit when gstMode is FLAT.
+    flatTaxAmount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    // true  → the listed price already contains GST (tax is extracted from it)
+    // false → GST is added on top of the listed price at checkout
+    priceIncludesGst: {
+      type: Boolean,
+      default: false,
+    },
+    // The seller's default. The split actually charged is decided at checkout by
+    // comparing the seller's state with the delivery state (intra-state becomes
+    // CGST+SGST, inter-state becomes IGST), so this is only the fallback.
+    taxType: {
+      type: String,
+      enum: ['CGST_SGST', 'IGST'],
+      default: 'CGST_SGST',
+    },
+    // Cess (%) on top of GST, for products that attract it (tobacco, aerated
+    // drinks, luxury cars). Zero for almost everything.
+    cessPercentage: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
   },
   expiryDate: {
     type: String,

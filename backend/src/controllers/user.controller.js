@@ -1,4 +1,4 @@
-import { getPricingConfig } from '../utils/orderPricing.util.js';
+import { getPricingConfig, isGstRegistered } from '../utils/orderPricing.util.js';
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 import User from '../models/User.js';
@@ -296,6 +296,9 @@ export const lookupVendorById = async (req, res) => {
     // the platform-wide on/off switch.
     vendorObj.platformTaxPercent = pricing.taxPercent;
     vendorObj.platformTaxEnabled = Boolean(rewardConfig?.enableOrderTax);
+    // A seller without a valid GSTIN must not collect GST separately, so the
+    // cart shows no tax line for their store at all.
+    vendorObj.gstRegistered = isGstRegistered(vendor);
     vendorObj.platformFee = { fixed: pricing.platformFeeFixed, percent: pricing.platformFeePercent };
     vendorObj.deliverySettings = {
       ...(vendorObj.deliverySettings || {}),

@@ -1774,6 +1774,43 @@ export const applyProductClearanceDiscount = async (req, res) => {
   }
 };
 
+/**
+ * Normalize the taxation fields coming off the product form (multipart, so
+ * every value arrives as a string). Returns the Product.taxation subdoc plus
+ * the canonical top-level `gst` rate the rest of the system already reads.
+ */
+const parseTaxationInput = (body = {}, existing = {}) => {
+  const bool = (v, fallback) => {
+    if (v === undefined || v === null || v === '') return fallback;
+    return v === 'true' || v === true || v === '1' || v === 1;
+  };
+  const num = (v, fallback = 0) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 ? n : fallback;
+  };
+
+  const gstApplicable = bool(body.gstApplicable, existing.gstApplicable !== false);
+  const gstMode = (body.gstMode ?? existing.gstMode) === 'FLAT' ? 'FLAT' : 'PERCENTAGE';
+  const taxType = (body.taxType ?? existing.taxType) === 'IGST' ? 'IGST' : 'CGST_SGST';
+
+  const taxation = {
+    gstApplicable,
+    hsnCode: String(body.hsnCode ?? existing.hsnCode ?? '').trim().toUpperCase(),
+    gstMode,
+    flatTaxAmount: gstMode === 'FLAT' ? num(body.flatTaxAmount, num(existing.flatTaxAmount)) : 0,
+    priceIncludesGst: bool(body.priceIncludesGst, Boolean(existing.priceIncludesGst)),
+    taxType,
+    cessPercentage: num(body.cessPercentage, num(existing.cessPercentage)),
+  };
+
+  // A product with GST switched off carries a 0% rate, so every consumer that
+  // only reads product.gst stays correct without knowing about taxation.*.
+  const rate = body.gst !== undefined ? num(body.gst) : num(existing.gst);
+  const gst = !gstApplicable || gstMode === 'FLAT' ? 0 : rate;
+
+  return { taxation, gst };
+};
+
 // Create a new product
 export const createProduct = async (req, res) => {
   try {
@@ -1875,7 +1912,10 @@ export const createProduct = async (req, res) => {
       mrp: mrp ? Number(mrp) : (discountPrice ? Number(discountPrice) : Number(price)),
       wholesalePrice: wholesalePrice ? Number(wholesalePrice) : Number(price),
       unit: unit || 'Pcs',
-      gst: gst ? Number(gst) : 0,
+      ...(() => {
+        const parsed = parseTaxationInput({ ...req.body, gst });
+        return { gst: parsed.gst, taxation: parsed.taxation };
+      })(),
       expiryDate,
       batchNumber: batchNumber ? String(batchNumber).trim() : undefined,
       brand: brand || brandName,
@@ -1937,7 +1977,18 @@ export const updateProduct = async (req, res) => {
     if (updates.discountPrice !== undefined) product.discountPrice = Number(updates.discountPrice);
     if (updates.mrp !== undefined) product.mrp = Number(updates.mrp);
     if (updates.wholesalePrice !== undefined) product.wholesalePrice = Number(updates.wholesalePrice);
-    if (updates.gst !== undefined) product.gst = Number(updates.gst);
+    // GST / taxation: rate, HSN, flat-vs-percentage, inclusive pricing and cess
+    if (
+      updates.gst !== undefined || updates.gstApplicable !== undefined ||
+      updates.hsnCode !== undefined || updates.gstMode !== undefined ||
+      updates.flatTaxAmount !== undefined || updates.priceIncludesGst !== undefined ||
+      updates.taxType !== undefined || updates.cessPercentage !== undefined
+    ) {
+      const existing = { ...(product.taxation?.toObject?.() || product.taxation || {}), gst: product.gst };
+      const parsed = parseTaxationInput(updates, existing);
+      product.gst = parsed.gst;
+      product.taxation = parsed.taxation;
+    }
     if (updates.stock !== undefined) product.stock = Number(updates.stock);
     if (updates.barcode !== undefined) product.barcode = String(updates.barcode).trim();
     if (updates.unit !== undefined) product.unit = String(updates.unit).trim();

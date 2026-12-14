@@ -523,7 +523,176 @@ export default function RequestsPage() {
               </p>
             </div>
           ) : (
-            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+            <>
+            {/* ── MOBILE: BLINKIT-STYLE ORDER CARDS ── */}
+            <div className="lg:hidden space-y-2.5">
+              {filteredOrders.map((order) => {
+                const orderKey = order.orderId || order._id;
+                const st = order.orderStatus;
+                const isDelivered = st === 'DELIVERED';
+                const isCancelled = st === 'CANCELLED';
+                const isTerminal = isDelivered || isCancelled;
+                // OTP is a handover code — only meaningful while the parcel is still with the store
+                const showOtp = ['CONFIRMED', 'PREPARING', 'READY_FOR_PICKUP', 'RIDER_ASSIGNED', 'ARRIVED_AT_PICKUP'].includes(st);
+                const pickupOtp =
+                  order.pickupOtp ||
+                  order.riderDetails?.pickupOtp ||
+                  String(order.orderId || '').replace(/\D/g, '').slice(-4) ||
+                  '1234';
+
+                const meta = {
+                  PLACED: { label: 'New Order', sub: 'Waiting for you to accept', cls: 'bg-amber-500 text-white', icon: 'notifications_active' },
+                  CONFIRMED: { label: 'Confirmed', sub: 'Start preparing the items', cls: 'bg-purple-100 text-purple-800', icon: 'task_alt' },
+                  PREPARING: { label: 'Preparing', sub: 'Packing in progress', cls: 'bg-purple-100 text-purple-800', icon: 'skillet' },
+                  READY_FOR_PICKUP: { label: 'Ready', sub: 'Waiting for rider pickup', cls: 'bg-indigo-100 text-indigo-800', icon: 'package_2' },
+                  RIDER_ASSIGNED: { label: 'Rider Assigned', sub: order.riderDetails?.name ? `${order.riderDetails.name} is on the way` : 'Rider on the way to store', cls: 'bg-indigo-100 text-indigo-800', icon: 'two_wheeler' },
+                  ARRIVED_AT_PICKUP: { label: 'Rider At Store', sub: 'Share OTP and hand over the parcel', cls: 'bg-amber-500 text-white animate-pulse', icon: 'pin_drop' },
+                  OUT_FOR_DELIVERY: { label: 'Out for Delivery', sub: 'On the way to the customer', cls: 'bg-indigo-600 text-white', icon: 'local_shipping' },
+                  DELIVERED: { label: 'Delivered', sub: order.deliveredAt ? `Completed • ${formatOrderTime(order.deliveredAt)}` : 'Order completed', cls: 'bg-emerald-100 text-emerald-800', icon: 'check_circle' },
+                  CANCELLED: { label: 'Cancelled', sub: order.cancellationReason || 'This order was cancelled', cls: 'bg-rose-100 text-rose-800', icon: 'cancel' },
+                }[st] || { label: (st || 'Processing').replace(/_/g, ' '), sub: 'In progress', cls: 'bg-slate-100 text-slate-700', icon: 'schedule' };
+
+                const itemCount = order.items?.length || 0;
+                const totalQty = order.items?.reduce((n, it) => n + (Number(it.quantity) || 0), 0) || 0;
+
+                return (
+                  <div
+                    key={orderKey}
+                    onClick={() => navigate(`/vendor/orders/${order.orderId}`, { state: { initialOrder: order } })}
+                    className={`bg-white rounded-2xl border shadow-2xs p-3 space-y-2.5 cursor-pointer active:scale-[0.99] transition-all ${
+                      st === 'PLACED' || st === 'ARRIVED_AT_PICKUP'
+                        ? 'border-amber-300 ring-1 ring-amber-200'
+                        : isCancelled
+                        ? 'border-rose-200'
+                        : isDelivered
+                        ? 'border-emerald-200'
+                        : 'border-slate-200/80'
+                    }`}
+                  >
+                    {/* Head: id + status */}
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-display font-black text-[13px] text-slate-900 truncate">#{order.orderId}</span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              navigator.clipboard.writeText(order.orderId);
+                              setCopiedOrderId(order.orderId);
+                              setTimeout(() => setCopiedOrderId(null), 2000);
+                            }}
+                            className="text-[9.5px] bg-slate-100 hover:bg-slate-200 text-slate-600 px-1.5 py-0.5 rounded font-bold cursor-pointer shrink-0"
+                          >
+                            {copiedOrderId === order.orderId ? 'Copied!' : 'Copy'}
+                          </button>
+                        </div>
+                        {order.createdAt && (
+                          <p className="text-[10.5px] text-slate-400 font-medium mt-0.5">{formatOrderTime(order.createdAt)}</p>
+                        )}
+                      </div>
+                      <span className={`shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-black uppercase tracking-wide ${meta.cls}`}>
+                        <span className="material-symbols-outlined text-[13px]">{meta.icon}</span>
+                        <span>{meta.label}</span>
+                      </span>
+                    </div>
+
+                    {/* Item strip */}
+                    <div className="flex items-center gap-2.5 bg-slate-50/80 rounded-xl p-2">
+                      {order.items?.[0]?.image ? (
+                        <img src={order.items[0].image} alt={order.items[0].name} className="w-10 h-10 rounded-lg object-cover border border-slate-200 bg-white shrink-0" />
+                      ) : (
+                        <div className="w-10 h-10 rounded-lg bg-purple-50 text-purple-600 border border-purple-100 flex items-center justify-center shrink-0">
+                          <span className="material-symbols-outlined text-[18px]">inventory_2</span>
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <p className="font-semibold text-[12px] text-slate-800 truncate">
+                          {order.items?.length
+                            ? `${order.items[0].quantity}× ${order.items[0].name}${order.items.length > 1 ? ` +${order.items.length - 1} more` : ''}`
+                            : '—'}
+                        </p>
+                        <p className="text-[10.5px] text-slate-400 font-medium truncate">
+                          {itemCount} {itemCount === 1 ? 'item' : 'items'} · {totalQty} qty · {order.fulfillmentType === 'pickup' ? 'Store Pickup' : 'Delivery'}
+                        </p>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <p className="font-mono font-black text-[13px] text-slate-900">
+                          ₹{Number(order.finalPayableAmount ?? order.totalAmount ?? 0).toFixed(2).replace(/\.00$/, '')}
+                        </p>
+                        <span
+                          className={`text-[9px] font-black px-1.5 py-0.5 rounded ${
+                            order.paymentStatus === 'PAID'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : order.paymentStatus === 'REFUNDED'
+                              ? 'bg-slate-100 text-slate-700'
+                              : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          {order.paymentMethod || '—'} · {order.paymentStatus || 'PENDING'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Per-order status line */}
+                    <div
+                      className={`flex items-center gap-1.5 text-[11px] font-semibold rounded-lg px-2 py-1.5 ${
+                        isCancelled
+                          ? 'bg-rose-50 text-rose-800'
+                          : isDelivered
+                          ? 'bg-emerald-50 text-emerald-800'
+                          : 'bg-slate-50 text-slate-600'
+                      }`}
+                    >
+                      <span className="material-symbols-outlined text-[14px]">{meta.icon}</span>
+                      <span className="truncate">{meta.sub}</span>
+                    </div>
+
+                    {/* Handover OTP — only while parcel is still at the store */}
+                    {showOtp && (
+                      <div className="flex items-center justify-between bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                        <span className="text-[10.5px] font-bold text-amber-900">Pickup OTP</span>
+                        <span className="font-mono font-black text-[13px] text-amber-950 bg-amber-200/70 px-2 py-0.5 rounded tracking-widest">
+                          {pickupOtp}
+                        </span>
+                      </div>
+                    )}
+
+                    {/* Actions — terminal orders need none */}
+                    {!isTerminal && (
+                      <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                        {st === 'PLACED' && (
+                          <button
+                            type="button"
+                            disabled={isProcessing}
+                            onClick={() => {
+                              setPrepModalOrder(order);
+                              setSelectedPrepMinutes(order.estimatedPrepTime || 15);
+                            }}
+                            className="flex-1 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11.5px] cursor-pointer active:scale-95 transition-all disabled:opacity-50"
+                          >
+                            Accept Order
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/vendor/orders/${order.orderId}`, { state: { initialOrder: order } })}
+                          className={`py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold text-[11.5px] inline-flex items-center justify-center gap-1 cursor-pointer active:scale-95 transition-all ${
+                            st === 'PLACED' ? 'px-3' : 'flex-1'
+                          }`}
+                        >
+                          <span className="material-symbols-outlined text-[15px]">visibility</span>
+                          <span>View Order</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* ── DESKTOP: TABLE ── */}
+            <div className="hidden lg:block bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[920px] text-left border-collapse">
                   <thead>
@@ -541,7 +710,6 @@ export default function RequestsPage() {
                   <tbody className="divide-y divide-slate-100 text-[12.5px]">
                     {filteredOrders.map((order) => {
                       const orderKey = order.orderId || order._id;
-                      const isDelivered = order.orderStatus === 'DELIVERED';
                       const isCancelled = order.orderStatus === 'CANCELLED';
                       const pickupOtp =
                         order.pickupOtp ||
@@ -606,7 +774,7 @@ export default function RequestsPage() {
                                   {formatOrderTime(order.createdAt)}
                                 </span>
                               )}
-                              {!isDelivered && !isCancelled && (
+                              {['CONFIRMED', 'PREPARING', 'READY_FOR_PICKUP', 'RIDER_ASSIGNED', 'ARRIVED_AT_PICKUP'].includes(order.orderStatus) && (
                                 <span className="bg-amber-100 text-amber-950 border border-amber-300 px-1.5 py-0.2 rounded text-[10px] font-mono font-black">
                                   OTP: {pickupOtp}
                                 </span>
@@ -775,6 +943,7 @@ export default function RequestsPage() {
                 </table>
               </div>
             </div>
+            </>
           )}
 
           {/* Cashback & Coins Shortcut Banner at Bottom of Orders */}

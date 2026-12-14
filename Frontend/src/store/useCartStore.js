@@ -74,6 +74,16 @@ export const useCartStore = create((set, get) => ({
         // The product's own GST rate, charged on this line at checkout. Null (not 0)
         // when the product has none, so the admin's fallback rate applies instead.
         gstPercentage: Number.isFinite(Number(product.gst)) ? Number(product.gst) : null,
+        // Full taxation settings, so the cart can show the same tax the backend
+        // will charge (flat vs %, inclusive pricing, cess). See Product.taxation.
+        taxation: {
+          gstApplicable: product.taxation?.gstApplicable !== false,
+          hsnCode: product.taxation?.hsnCode || '',
+          gstMode: product.taxation?.gstMode === 'FLAT' ? 'FLAT' : 'PERCENTAGE',
+          flatTaxAmount: Number(product.taxation?.flatTaxAmount) || 0,
+          priceIncludesGst: Boolean(product.taxation?.priceIncludesGst),
+          cessPercentage: Number(product.taxation?.cessPercentage) || 0,
+        },
         unit: product.unit || '',
         image: product.image || (Array.isArray(product.images) ? product.images[0] : ''),
         sku: product.sku || '',

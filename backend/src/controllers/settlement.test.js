@@ -139,7 +139,8 @@ describe('Pricing: delivery/platform/GST by admin, packaging by seller', () => {
     const charges = computeOrderCharges({
       itemTotal: 500,
       fulfillmentType: 'delivery',
-      vendor: { deliverySettings: { packagingCharge: 10, deliveryCharge: 999 } }, // seller's delivery charge is ignored
+      // GST-registered seller — only a registered seller may collect GST.
+      vendor: { gstNumber: '09AAACH7409R1ZZ', deliverySettings: { packagingCharge: 10, deliveryCharge: 999 } }, // seller's delivery charge is ignored
       rewardConfig: { orderDeliveryCharge: 40, orderPlatformFeeFixed: 35, enableOrderTax: true, orderGstTaxPercent: 5 },
     });
     expect(charges).toMatchObject({ deliveryCharge: 40, packagingCharge: 10, platformFee: 35, taxAmount: 25, grossTotal: 610 });

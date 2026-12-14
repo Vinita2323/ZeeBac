@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { createPortal } from 'react-dom';
 import { VendorAPI, getMediaUrl } from '../../../services/api';
@@ -62,6 +62,14 @@ export default function ProductsPage() {
     stock: '',
     unit: 'Pcs',
     gst: 5,
+    // ── Taxation (mirrors Product.taxation on the backend) ──
+    gstApplicable: true,
+    hsnCode: '',
+    gstMode: 'PERCENTAGE',
+    flatTaxAmount: '',
+    priceIncludesGst: false,
+    taxType: 'CGST_SGST',
+    cessPercentage: 0,
     cashbackPercentage: currentVendor?.cashbackRate || 5,
     description: '',
     image: null,
@@ -73,6 +81,57 @@ export default function ProductsPage() {
   const updateProductForm = (key, value) => {
     setProductForm((prev) => ({ ...prev, [key]: value }));
   };
+
+  // Only a GST-registered seller may charge GST. Mirrors GSTIN_REGEX in
+  // backend/src/utils/orderPricing.util.js.
+  const sellerGstRegistered = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/.test(
+    String(currentVendor?.gstNumber || '').trim().toUpperCase()
+  );
+
+  // What one unit actually costs the customer, with the settings above applied.
+  // Mirrors computeLineTax in backend/src/utils/orderPricing.util.js.
+  const gstPreview = useMemo(() => {
+    const price = Number(productForm.price);
+    if (!sellerGstRegistered || !productForm.gstApplicable || !Number.isFinite(price) || price <= 0) return null;
+
+    const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+    const cess = Math.max(0, Number(productForm.cessPercentage) || 0);
+    const inclusive = Boolean(productForm.priceIncludesGst);
+    let taxable;
+    let tax;
+    let rateLabel;
+
+    if (productForm.gstMode === 'FLAT') {
+      const flat = Math.max(0, Number(productForm.flatTaxAmount) || 0);
+      tax = inclusive ? r2(Math.min(flat, price)) : flat;
+      taxable = inclusive ? r2(price - tax) : price;
+      rateLabel = ` (₹${r2(flat)}/unit)`;
+    } else {
+      const rate = Math.max(0, Number(productForm.gst) || 0);
+      const totalRate = rate + cess;
+      taxable = inclusive && totalRate > 0 ? r2(price / (1 + totalRate / 100)) : price;
+      tax = r2(taxable * (rate / 100));
+      rateLabel = ` @ ${rate}%`;
+    }
+
+    const cessAmount = cess > 0 ? r2(taxable * (cess / 100)) : 0;
+    return {
+      taxable: r2(taxable).toFixed(2),
+      tax: r2(tax).toFixed(2),
+      cess: r2(cessAmount).toFixed(2),
+      total: r2(inclusive ? price : price + tax + cessAmount).toFixed(2),
+      rateLabel,
+    };
+  }, [
+    sellerGstRegistered,
+    productForm.price,
+    productForm.gst,
+    productForm.gstApplicable,
+    productForm.gstMode,
+    productForm.flatTaxAmount,
+    productForm.priceIncludesGst,
+    productForm.cessPercentage,
+  ]);
 
   // Fetch Products
   const loadProducts = async () => {
@@ -176,6 +235,13 @@ export default function ProductsPage() {
       stock: p.stock ?? '',
       unit: p.unit || 'Pcs',
       gst: p.gst ?? 5,
+      gstApplicable: p.taxation?.gstApplicable !== false,
+      hsnCode: p.taxation?.hsnCode || '',
+      gstMode: p.taxation?.gstMode === 'FLAT' ? 'FLAT' : 'PERCENTAGE',
+      flatTaxAmount: p.taxation?.flatTaxAmount ?? '',
+      priceIncludesGst: Boolean(p.taxation?.priceIncludesGst),
+      taxType: p.taxation?.taxType === 'IGST' ? 'IGST' : 'CGST_SGST',
+      cessPercentage: p.taxation?.cessPercentage ?? 0,
       cashbackPercentage: p.cashbackPercentage || currentVendor?.cashbackRate || 5,
       description: p.description || '',
       image: p.image || null,
@@ -273,6 +339,13 @@ export default function ProductsPage() {
         formData.append('stock', productForm.stock !== '' ? Number(productForm.stock) : 50);
         formData.append('unit', productForm.unit || 'Pcs');
         formData.append('gst', Number(productForm.gst ?? 5));
+        formData.append('gstApplicable', productForm.gstApplicable ? 'true' : 'false');
+        formData.append('hsnCode', (productForm.hsnCode || '').trim());
+        formData.append('gstMode', productForm.gstMode || 'PERCENTAGE');
+        formData.append('flatTaxAmount', Number(productForm.flatTaxAmount) || 0);
+        formData.append('priceIncludesGst', productForm.priceIncludesGst ? 'true' : 'false');
+        formData.append('taxType', productForm.taxType || 'CGST_SGST');
+        formData.append('cessPercentage', Number(productForm.cessPercentage) || 0);
         formData.append('cashbackPercentage', Number(productForm.cashbackPercentage || 5));
         formData.append('description', productForm.description || '');
         if (productForm.productId) formData.append('productId', productForm.productId);
@@ -880,25 +953,245 @@ export default function ProductsPage() {
                     </div>
                   </div>
 
-                  <div>
-                    <label className="text-[11px] font-bold text-slate-700 uppercase tracking-wider block mb-1">
-                      GST Rate (%)
-                    </label>
-                    <select
-                      value={productForm.gst}
-                      onChange={(e) => updateProductForm('gst', Number(e.target.value))}
-                      className="w-full h-11 px-3 bg-white border border-slate-200 rounded-xl text-[13px] font-bold text-slate-900 focus:outline-none focus:border-purple-600"
-                    >
-                      <option value={0}>0% — exempt / nil rated</option>
-                      <option value={5}>5%</option>
-                      <option value={12}>12%</option>
-                      <option value={18}>18%</option>
-                      <option value={28}>28%</option>
-                      <option value={40}>40%</option>
-                    </select>
-                    <p className="text-[10.5px] text-slate-400 mt-1">
-                      Charged to the customer on this product and used in your GST returns.
-                    </p>
+                  {/* ── TAXATION / GST ───────────────────────────────── */}
+                  <div className="p-3 bg-amber-50/50 rounded-2xl border border-amber-100 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className="material-symbols-outlined text-[18px] text-amber-700">receipt_long</span>
+                        <span className="text-[11px] font-bold text-slate-700 uppercase tracking-wider">
+                          Taxation (GST)
+                        </span>
+                      </div>
+                      {/* Charge GST on this product? */}
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={productForm.gstApplicable}
+                        disabled={!sellerGstRegistered}
+                        onClick={() => updateProductForm('gstApplicable', !productForm.gstApplicable)}
+                        className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ${
+                          !sellerGstRegistered
+                            ? 'bg-slate-200 cursor-not-allowed'
+                            : productForm.gstApplicable
+                            ? 'bg-emerald-600 cursor-pointer'
+                            : 'bg-slate-300 cursor-pointer'
+                        }`}
+                      >
+                        <span
+                          className={`absolute top-0.5 w-5 h-5 bg-white rounded-full shadow transition-all ${
+                            productForm.gstApplicable && sellerGstRegistered ? 'left-[22px]' : 'left-0.5'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    {/* An unregistered seller must not collect GST separately. */}
+                    {!sellerGstRegistered ? (
+                      <div className="flex items-start gap-2 bg-white border border-amber-200 rounded-xl p-2.5">
+                        <span className="material-symbols-outlined text-[16px] text-amber-700 mt-0.5">info</span>
+                        <p className="text-[11px] text-slate-600 leading-snug">
+                          <strong className="text-slate-900">GST is off for your store.</strong> You are not
+                          GST-registered, so you must not collect GST separately. Add a valid GSTIN in{' '}
+                          <button
+                            type="button"
+                            onClick={() => navigate('/vendor/profile')}
+                            className="text-purple-700 font-bold underline cursor-pointer"
+                          >
+                            Business Profile
+                          </button>{' '}
+                          to charge GST. Your bills will be issued as a Bill of Supply.
+                        </p>
+                      </div>
+                    ) : !productForm.gstApplicable ? (
+                      <p className="text-[11px] text-slate-500 bg-white border border-amber-200 rounded-xl p-2.5">
+                        No GST will be charged on this product. Use this for exempt or non-taxable goods.
+                      </p>
+                    ) : (
+                      <>
+                        {/* HSN + Tax Type */}
+                        <div className="grid grid-cols-2 gap-3">
+                          <div>
+                            <label className="text-[10.5px] font-bold text-slate-700 uppercase tracking-wider block mb-1">
+                              HSN / SAC Code
+                            </label>
+                            <input
+                              type="text"
+                              value={productForm.hsnCode}
+                              onChange={(e) => updateProductForm('hsnCode', e.target.value.toUpperCase())}
+                              placeholder="e.g. 1006"
+                              maxLength={8}
+                              className="w-full h-11 px-3 bg-white border border-slate-200 rounded-xl text-[13px] font-mono font-bold text-slate-900 focus:outline-none focus:border-purple-600"
+                            />
+                            <p className="text-[10px] text-slate-400 mt-1">Required on the tax invoice.</p>
+                          </div>
+                          <div>
+                            <label className="text-[10.5px] font-bold text-slate-700 uppercase tracking-wider block mb-1">
+                              Tax Type
+                            </label>
+                            <select
+                              value={productForm.taxType}
+                              onChange={(e) => updateProductForm('taxType', e.target.value)}
+                              className="w-full h-11 px-3 bg-white border border-slate-200 rounded-xl text-[12.5px] font-bold text-slate-900 focus:outline-none focus:border-purple-600"
+                            >
+                              <option value="CGST_SGST">CGST + SGST</option>
+                              <option value="IGST">IGST</option>
+                            </select>
+                            <p className="text-[10px] text-slate-400 mt-1">
+                              Auto-switched by delivery state.
+                            </p>
+                          </div>
+                        </div>
+
+                        {/* Percentage vs Flat */}
+                        <div>
+                          <label className="text-[10.5px] font-bold text-slate-700 uppercase tracking-wider block mb-1">
+                            Charge GST As
+                          </label>
+                          <div className="grid grid-cols-2 gap-2">
+                            {[
+                              { v: 'PERCENTAGE', label: 'Percentage (%)', icon: 'percent' },
+                              { v: 'FLAT', label: 'Flat ₹ per unit', icon: 'currency_rupee' },
+                            ].map((opt) => (
+                              <button
+                                key={opt.v}
+                                type="button"
+                                onClick={() => updateProductForm('gstMode', opt.v)}
+                                className={`h-11 rounded-xl border text-[12px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer transition-all ${
+                                  productForm.gstMode === opt.v
+                                    ? 'bg-purple-600 border-purple-600 text-white shadow-xs'
+                                    : 'bg-white border-slate-200 text-slate-600 hover:border-purple-300'
+                                }`}
+                              >
+                                <span className="material-symbols-outlined text-[15px]">{opt.icon}</span>
+                                <span>{opt.label}</span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        {productForm.gstMode === 'FLAT' ? (
+                          <div>
+                            <label className="text-[10.5px] font-bold text-slate-700 uppercase tracking-wider block mb-1">
+                              Flat Tax Amount (₹ per unit)
+                            </label>
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              value={productForm.flatTaxAmount}
+                              onChange={(e) => updateProductForm('flatTaxAmount', e.target.value)}
+                              placeholder="e.g. 10"
+                              className="w-full h-11 px-3.5 bg-white border border-slate-200 rounded-xl text-[14px] font-mono font-bold text-slate-900 focus:outline-none focus:border-purple-600"
+                            />
+                            <p className="text-[10px] text-slate-400 mt-1">
+                              Charged once per unit sold, whatever the price.
+                            </p>
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-2 gap-3">
+                            <div>
+                              <label className="text-[10.5px] font-bold text-slate-700 uppercase tracking-wider block mb-1">
+                                GST Rate (%)
+                              </label>
+                              <select
+                                value={productForm.gst}
+                                onChange={(e) => updateProductForm('gst', Number(e.target.value))}
+                                className="w-full h-11 px-3 bg-white border border-slate-200 rounded-xl text-[13px] font-bold text-slate-900 focus:outline-none focus:border-purple-600"
+                              >
+                                <option value={0}>0% — exempt / nil</option>
+                                <option value={0.25}>0.25%</option>
+                                <option value={3}>3%</option>
+                                <option value={5}>5%</option>
+                                <option value={12}>12%</option>
+                                <option value={18}>18%</option>
+                                <option value={28}>28%</option>
+                              </select>
+                            </div>
+                            <div>
+                              <label className="text-[10.5px] font-bold text-slate-700 uppercase tracking-wider block mb-1">
+                                Cess (%)
+                              </label>
+                              <input
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                value={productForm.cessPercentage}
+                                onChange={(e) => updateProductForm('cessPercentage', e.target.value)}
+                                placeholder="0"
+                                className="w-full h-11 px-3.5 bg-white border border-slate-200 rounded-xl text-[14px] font-mono font-bold text-slate-900 focus:outline-none focus:border-purple-600"
+                              />
+                              <p className="text-[10px] text-slate-400 mt-1">Usually 0.</p>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Inclusive vs exclusive pricing */}
+                        <div>
+                          <label className="text-[10.5px] font-bold text-slate-700 uppercase tracking-wider block mb-1">
+                            Is the price you entered GST-inclusive?
+                          </label>
+                          <div className="grid grid-cols-2 gap-2">
+                            {[
+                              { v: false, label: 'Exclusive', sub: 'GST added on top' },
+                              { v: true, label: 'Inclusive', sub: 'GST already inside' },
+                            ].map((opt) => (
+                              <button
+                                key={String(opt.v)}
+                                type="button"
+                                onClick={() => updateProductForm('priceIncludesGst', opt.v)}
+                                className={`px-2 py-2 rounded-xl border text-left cursor-pointer transition-all ${
+                                  Boolean(productForm.priceIncludesGst) === opt.v
+                                    ? 'bg-purple-600 border-purple-600 text-white shadow-xs'
+                                    : 'bg-white border-slate-200 text-slate-600 hover:border-purple-300'
+                                }`}
+                              >
+                                <span className="block text-[12px] font-bold">{opt.label}</span>
+                                <span
+                                  className={`block text-[10px] ${
+                                    Boolean(productForm.priceIncludesGst) === opt.v
+                                      ? 'text-purple-100'
+                                      : 'text-slate-400'
+                                  }`}
+                                >
+                                  {opt.sub}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        {/* Live preview of what the customer actually pays */}
+                        {gstPreview && (
+                          <div className="bg-white border border-amber-200 rounded-xl p-2.5 text-[11px] space-y-1">
+                            <p className="font-bold text-slate-700 uppercase tracking-wider text-[10px]">
+                              Customer pays (1 unit)
+                            </p>
+                            <div className="flex justify-between text-slate-600">
+                              <span>Taxable value</span>
+                              <span className="font-mono font-bold">₹{gstPreview.taxable}</span>
+                            </div>
+                            <div className="flex justify-between text-slate-600">
+                              <span>
+                                {productForm.taxType === 'IGST'
+                                  ? `IGST${gstPreview.rateLabel}`
+                                  : `CGST + SGST${gstPreview.rateLabel}`}
+                              </span>
+                              <span className="font-mono font-bold">₹{gstPreview.tax}</span>
+                            </div>
+                            {Number(gstPreview.cess) > 0 && (
+                              <div className="flex justify-between text-slate-600">
+                                <span>Cess</span>
+                                <span className="font-mono font-bold">₹{gstPreview.cess}</span>
+                              </div>
+                            )}
+                            <div className="flex justify-between border-t border-slate-100 pt-1 text-slate-900 font-black">
+                              <span>Total</span>
+                              <span className="font-mono">₹{gstPreview.total}</span>
+                            </div>
+                          </div>
+                        )}
+                      </>
+                    )}
                   </div>
 
                   {/* Batch & Expiry Fields */}
