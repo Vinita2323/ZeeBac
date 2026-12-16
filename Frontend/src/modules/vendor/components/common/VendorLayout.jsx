@@ -411,7 +411,7 @@ export default function VendorLayout({ children }) {
       </div>
 
       {/* Mobile Bottom Navigation */}
-      <VendorBottomNav onOpenMenu={() => setIsMobileNavOpen(true)} isMenuOpen={isMobileNavOpen} />
+      <VendorBottomNav />
     </div>
   );
 }

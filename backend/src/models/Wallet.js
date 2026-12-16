@@ -38,13 +38,21 @@ const walletSchema = new mongoose.Schema(
       type: Number,
       default: 0,
     },
-    // ── Vendor coin buckets (bucketsVersion >= 1). balance = purchasedPoints + earnedCoins + cashEarnings ──
+    // ── Vendor coin buckets ──
+    // balance = welcomeCoins + purchasedPoints + earnedCoins + cashEarnings
+    //
+    // welcomeCoins    : one-time promotional coins granted by admin on approval.
+    //                   Cashback only; never withdrawable. Spent FIRST, so the
+    //                   seller uses the free float before their own coins.
     // purchasedPoints : coins the vendor bought (Razorpay / admin-approved UPI). Usable for cashback; withdrawable.
     // earnedCoins     : coins customers spent at this store (+ cashback the vendor itself received). Cashback only; never withdrawable.
     // cashEarnings    : real money received (customer QR / B2B payments). Withdrawable; never used for cashback.
+    welcomeCoins: { type: Number, default: 0 },
     earnedCoins: { type: Number, default: 0 },
     cashEarnings: { type: Number, default: 0 },
-    // 0/absent = legacy single-balance wallet (pre-migration behaviour); 1 = buckets enforced, no negatives
+    // 0/absent = legacy single-balance wallet (pre-migration behaviour)
+    // 1 = three buckets enforced, no negatives
+    // 2 = welcomeCoins split out of earnedCoins
     bucketsVersion: { type: Number, default: 0 },
     lastCashoutAt: {
       type: Date,

@@ -1,0 +1,52 @@
+import express from 'express';
+import {
+  getOrderReturnEligibility,
+  createReturnRequest,
+  getMyReturns,
+  getReturnById,
+  cancelReturnRequest,
+  verifyReturnPickupFee,
+  switchReturnToStore,
+  listReturns,
+  approveReturn,
+  rejectReturn,
+  assignReturnRider,
+  receiveInStoreReturn,
+  getRiderReturns,
+  riderPickupReturn,
+  riderHandoverReturn,
+  qualityCheckReturn,
+  processReturnRefund,
+} from '../controllers/return.controller.js';
+import { protect, requireRole } from '../middlewares/auth.middleware.js';
+
+const router = express.Router();
+
+// ── Customer ──
+router.get('/order/:orderId/eligibility', protect, requireRole('customer'), getOrderReturnEligibility);
+router.post('/order/:orderId', protect, requireRole('customer'), createReturnRequest);
+router.get('/my', protect, requireRole('customer'), getMyReturns);
+router.patch('/:returnId/cancel', protect, requireRole('customer'), cancelReturnRequest);
+// Home-pickup charge: confirm payment, or drop it and go to the store instead.
+router.post('/:returnId/pickup-fee/verify', protect, requireRole('customer'), verifyReturnPickupFee);
+router.patch('/:returnId/switch-to-store', protect, requireRole('customer'), switchReturnToStore);
+
+// ── Rider ── (before /:returnId so "rider" is not read as an id)
+router.get('/rider/assigned', protect, requireRole('delivery_partner'), getRiderReturns);
+router.post('/:returnId/rider/pickup', protect, requireRole('delivery_partner'), riderPickupReturn);
+router.post('/:returnId/rider/handover', protect, requireRole('delivery_partner'), riderHandoverReturn);
+
+// ── Seller / Admin ──
+router.get('/', protect, requireRole('vendor', 'admin'), listReturns);
+router.patch('/:returnId/approve', protect, requireRole('vendor', 'admin'), approveReturn);
+router.patch('/:returnId/reject', protect, requireRole('vendor', 'admin'), rejectReturn);
+router.post('/:returnId/assign-rider', protect, requireRole('vendor', 'admin'), assignReturnRider);
+// In-store drop-off: the counter handover that stands in for the whole rider leg.
+router.post('/:returnId/receive-in-store', protect, requireRole('vendor', 'admin'), receiveInStoreReturn);
+router.post('/:returnId/quality-check', protect, requireRole('vendor', 'admin'), qualityCheckReturn);
+router.post('/:returnId/refund', protect, requireRole('vendor', 'admin'), processReturnRefund);
+
+// Shared read — the controller scopes it by role.
+router.get('/:returnId', protect, getReturnById);
+
+export default router;

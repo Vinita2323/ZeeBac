@@ -125,6 +125,30 @@ const productSchema = new mongoose.Schema({
       min: 0,
     },
   },
+  // ── Return policy, set by the seller on each product ──
+  returnPolicy: {
+    // Whether this product can be returned at all. Perishables, personal-care
+    // and made-to-order items are normally not returnable.
+    isReturnable: {
+      type: Boolean,
+      default: false,
+    },
+    // Days after DELIVERY during which the customer may raise a return.
+    // Falls back to the admin default when not set.
+    returnWindowDays: {
+      type: Number,
+      default: null,
+      min: 0,
+      max: 90,
+    },
+    // Shown to the customer on the product page and in the return screen.
+    policyNote: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: 300,
+    },
+  },
   expiryDate: {
     type: String,
   },

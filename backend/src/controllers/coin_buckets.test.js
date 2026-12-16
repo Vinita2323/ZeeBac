@@ -37,7 +37,7 @@ const makeRes = () => {
   return res;
 };
 
-const makeVendor = async ({ purchased = 0, earned = 0, cash = 0, extra = {} } = {}) => {
+const makeVendor = async ({ purchased = 0, earned = 0, cash = 0, welcome = 0, extra = {} } = {}) => {
   seq += 1;
   const _id = oid();
   await mongoose.connection.collection('vendors').insertOne({
@@ -46,7 +46,8 @@ const makeVendor = async ({ purchased = 0, earned = 0, cash = 0, extra = {} } = 
   });
   await Wallet.create({
     ownerId: _id, ownerType: 'Vendor', ownerZeebacId: `ZBV-C${seq}`,
-    balance: purchased + earned + cash, purchasedPoints: purchased, earnedCoins: earned, cashEarnings: cash, bucketsVersion: 1,
+    balance: welcome + purchased + earned + cash,
+    welcomeCoins: welcome, purchasedPoints: purchased, earnedCoins: earned, cashEarnings: cash, bucketsVersion: 2,
   });
   return _id;
 };
@@ -284,6 +285,69 @@ describe('Money credits land in the right bucket', () => {
     const vId = oid();
     await runInTransaction((s) => creditWallet({ session: s, ownerId: vId, ownerType: 'Vendor', ownerZeebacId: 'NEW', amount: 10, category: 'payment_received', description: 'first' }));
     expect(await buckets(vId)).toEqual({ balance: 10, purchased: 0, earned: 0, cash: 10 });
-    expect((await W(vId)).bucketsVersion).toBe(1);
+    // v2 = welcome coins split into their own bucket.
+    expect((await W(vId)).bucketsVersion).toBe(2);
+    expect((await W(vId)).welcomeCoins).toBe(0);
+  });
+});
+
+describe('Welcome coins are their own bucket', () => {
+  it('spends welcome coins first, then earned, then purchased', async () => {
+    const vId = await makeVendor({ welcome: 100, earned: 50, purchased: 200 });
+    // 180 of cashback: 100 free, then 50 earned, then 30 of the seller's own.
+    const out = await runInTransaction((session) =>
+      debitVendorCashbackCoins({
+        session, vendorId: vId, amount: 180, category: 'cashback_payout', description: 'cashback',
+      })
+    );
+    expect(out.amount).toBe(180);
+    expect(out.split).toMatchObject({ welcomeCoins: 100, earnedCoins: 50, purchasedPoints: 30 });
+
+    const w = await W(vId);
+    expect(w.welcomeCoins).toBe(0);
+    expect(w.earnedCoins).toBe(0);
+    expect(w.purchasedPoints).toBe(170);
+    // The invariant must survive a three-bucket drain.
+    expect(w.balance).toBe(170);
+  });
+
+  it('counts welcome coins in the cashback fund but never in withdrawable', async () => {
+    const vId = await makeVendor({ welcome: 1000, earned: 20, purchased: 5, cash: 300 });
+    const summary = getVendorCoinSummary(await W(vId));
+
+    expect(summary.welcomeCoins).toBe(1000);
+    expect(summary.cashbackFund).toBe(1025); // welcome + earned + purchased
+    expect(summary.withdrawable).toBe(305); // purchased + cash only
+    expect(summary.nonWithdrawableCoins).toBe(1020); // welcome + earned
+    expect(summary.invariantOk).toBe(true);
+  });
+
+  it('will not let welcome coins be withdrawn as money', async () => {
+    const vId = await makeVendor({ welcome: 500, cash: 10 });
+    const { debitVendorWithdrawableBuckets } = await import('../utils/wallet.util.js');
+    const wallet = await W(vId);
+
+    // Only the ₹10 of real cash is withdrawable; the 500 promo coins are not,
+    // so a ₹100 payout cannot be funded and the debit takes nothing at all.
+    const out = await runInTransaction((session) =>
+      debitVendorWithdrawableBuckets({ session, walletId: wallet._id, amount: 100 })
+    );
+    expect(out).toBeNull();
+
+    const after = await W(vId);
+    expect(after.welcomeCoins).toBe(500);
+    expect(after.cashEarnings).toBe(10);
+    expect(after.balance).toBe(510);
+  });
+
+  it('flags a wallet whose balance disagrees with its buckets', async () => {
+    // The exact shape seen in production: a seeded balance that never reached
+    // any bucket, so cashback silently cannot be funded.
+    const summary = getVendorCoinSummary({
+      balance: 36000, welcomeCoins: 0, purchasedPoints: 0, earnedCoins: 0, cashEarnings: 0, bucketsVersion: 2,
+    });
+    expect(summary.invariantOk).toBe(false);
+    expect(summary.cashbackFund).toBe(0);
+    expect(summary.balance).toBe(36000);
   });
 });

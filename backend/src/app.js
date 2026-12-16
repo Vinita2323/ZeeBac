@@ -73,6 +73,7 @@ import orderRoutes from './routes/order.routes.js';
 import b2bRoutes from './routes/b2b.routes.js';
 import deliveryRoutes from './routes/delivery.routes.js';
 import putawayRoutes from './routes/putaway.routes.js';
+import returnRoutes from './routes/return.routes.js';
 
 app.use('/api/auth', authRoutes);
 app.post('/api/vendor-app/login', vendorLogin); // Direct fallback alias for legacy client route
@@ -84,6 +85,7 @@ app.use('/api/b2b', b2bRoutes);
 app.use('/api/delivery', deliveryRoutes);
 app.use('/api/user', userRoutes);
 app.use('/api/orders', orderRoutes);
+app.use('/api/returns', returnRoutes);
 app.use('/api/chat', chatRoutes);
 app.use('/api/stories', storyRoutes);
 app.use('/api/support', supportRoutes);

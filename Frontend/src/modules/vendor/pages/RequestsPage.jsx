@@ -532,8 +532,12 @@ export default function RequestsPage() {
                 const isDelivered = st === 'DELIVERED';
                 const isCancelled = st === 'CANCELLED';
                 const isTerminal = isDelivered || isCancelled;
-                // OTP is a handover code — only meaningful while the parcel is still with the store
-                const showOtp = ['CONFIRMED', 'PREPARING', 'READY_FOR_PICKUP', 'RIDER_ASSIGNED', 'ARRIVED_AT_PICKUP'].includes(st);
+                // The rider handover code, only meaningful while the parcel is
+                // still with the store AND a rider is actually coming for it.
+                // A self-pickup order has no rider, so it is never shown there.
+                const showOtp =
+                  order.fulfillmentType !== 'pickup' &&
+                  ['CONFIRMED', 'PREPARING', 'READY_FOR_PICKUP', 'RIDER_ASSIGNED', 'ARRIVED_AT_PICKUP'].includes(st);
                 const pickupOtp =
                   order.pickupOtp ||
                   order.riderDetails?.pickupOtp ||
@@ -597,6 +601,25 @@ export default function RequestsPage() {
                       </span>
                     </div>
 
+                    {/* How the customer takes delivery — the seller must see this
+                        at a glance, since a pickup order needs no rider. */}
+                    <div
+                      className={`rounded-lg px-2 py-1.5 flex items-center gap-1.5 border text-[11px] font-bold ${
+                        order.fulfillmentType === 'pickup'
+                          ? 'bg-amber-50 border-amber-200 text-amber-900'
+                          : 'bg-indigo-50 border-indigo-200 text-indigo-900'
+                      }`}
+                    >
+                      <span className="material-symbols-outlined text-[15px]">
+                        {order.fulfillmentType === 'pickup' ? 'storefront' : 'two_wheeler'}
+                      </span>
+                      <span>
+                        {order.fulfillmentType === 'pickup'
+                          ? 'Self Pickup — customer collects at counter'
+                          : 'Home Delivery — rider required'}
+                      </span>
+                    </div>
+
                     {/* Item strip */}
                     <div className="flex items-center gap-2.5 bg-slate-50/80 rounded-xl p-2">
                       {order.items?.[0]?.image ? (
@@ -648,7 +671,19 @@ export default function RequestsPage() {
                       <span className="truncate">{meta.sub}</span>
                     </div>
 
-                    {/* Handover OTP — only while parcel is still at the store */}
+                    {/* Self pickup: what the counter has to do next */}
+                    {order.fulfillmentType === 'pickup' && !isTerminal && (
+                      <div className="flex items-center gap-1.5 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 text-[11px] text-amber-900 font-semibold">
+                        <span className="material-symbols-outlined text-[14px]">info</span>
+                        <span>
+                          {st === 'READY_FOR_PICKUP'
+                            ? 'Ask the customer for their 4-digit pickup code at the counter'
+                            : 'Customer will collect at the counter — no rider needed'}
+                        </span>
+                      </div>
+                    )}
+
+                    {/* Rider handover OTP — only while parcel is still at the store */}
                     {showOtp && (
                       <div className="flex items-center justify-between bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
                         <span className="text-[10.5px] font-bold text-amber-900">Pickup OTP</span>
@@ -774,7 +809,8 @@ export default function RequestsPage() {
                                   {formatOrderTime(order.createdAt)}
                                 </span>
                               )}
-                              {['CONFIRMED', 'PREPARING', 'READY_FOR_PICKUP', 'RIDER_ASSIGNED', 'ARRIVED_AT_PICKUP'].includes(order.orderStatus) && (
+                              {order.fulfillmentType !== 'pickup' &&
+                                ['CONFIRMED', 'PREPARING', 'READY_FOR_PICKUP', 'RIDER_ASSIGNED', 'ARRIVED_AT_PICKUP'].includes(order.orderStatus) && (
                                 <span className="bg-amber-100 text-amber-950 border border-amber-300 px-1.5 py-0.2 rounded text-[10px] font-mono font-black">
                                   OTP: {pickupOtp}
                                 </span>
@@ -810,8 +846,19 @@ export default function RequestsPage() {
                                 <p className="font-semibold text-slate-800 truncate">{itemsSummary}</p>
                                 <div className="flex items-center gap-1 flex-wrap mt-0.5">
                                   <span className="text-[10.5px] text-slate-400 font-medium">
-                                    {order.items?.length || 0} {order.items?.length === 1 ? 'item' : 'items'} •{' '}
-                                    {order.fulfillmentType === 'pickup' ? 'Pickup' : 'Delivery'}
+                                    {order.items?.length || 0} {order.items?.length === 1 ? 'item' : 'items'}
+                                  </span>
+                                  <span
+                                    className={`inline-flex items-center gap-0.5 text-[9.5px] font-black px-1.5 py-0.5 rounded ${
+                                      order.fulfillmentType === 'pickup'
+                                        ? 'bg-amber-100 text-amber-900'
+                                        : 'bg-indigo-100 text-indigo-900'
+                                    }`}
+                                  >
+                                    <span className="material-symbols-outlined text-[11px]">
+                                      {order.fulfillmentType === 'pickup' ? 'storefront' : 'two_wheeler'}
+                                    </span>
+                                    <span>{order.fulfillmentType === 'pickup' ? 'SELF PICKUP' : 'DELIVERY'}</span>
                                   </span>
                                   {order.items?.[0]?.variant && (
                                     <span className="text-[9.5px] font-bold bg-slate-100 text-slate-700 px-1.5 py-0.2 rounded">

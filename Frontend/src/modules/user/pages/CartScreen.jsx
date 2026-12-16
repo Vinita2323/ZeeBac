@@ -726,9 +726,10 @@ export default function CartScreen() {
     setIsProcessing(true);
 
     try {
-      const combinedNotes = !isPickup
-        ? [selectedInstructionPill, orderNotes].filter(Boolean).join(' • ')
-        : '';
+      // Both fulfilment types carry a note; only the suggestions differ. The
+      // seller's order page and the rider's active-order card both render
+      // orderNotes, so a pickup note has a reader too.
+      const combinedNotes = [selectedInstructionPill, orderNotes].filter(Boolean).join(' • ');
 
       const payload = {
         vendorZeebacId: effectiveVendor.zeebacId || 'ZBV-1001',
@@ -999,7 +1000,10 @@ export default function CartScreen() {
         {/* Fulfillment Type Toggle (Pickup vs Delivery) */}
         <div className="bg-white rounded-2xl p-1.5 border border-slate-100 shadow-2xs grid grid-cols-2 gap-1.5">
           <button
-            onClick={() => setFulfillmentType('delivery')}
+            onClick={() => {
+              setFulfillmentType('delivery');
+              setSelectedInstructionPill('');
+            }}
             className={`py-2 px-3 rounded-xl text-[12px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
               fulfillmentType === 'delivery'
                 ? 'btn-primary-gradient text-white shadow-xs'
@@ -1011,7 +1015,10 @@ export default function CartScreen() {
           </button>
 
           <button
-            onClick={() => setFulfillmentType('pickup')}
+            onClick={() => {
+              setFulfillmentType('pickup');
+              setSelectedInstructionPill('');
+            }}
             className={`py-2 px-3 rounded-xl text-[12px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
               fulfillmentType === 'pickup'
                 ? 'btn-primary-gradient text-white shadow-xs'
@@ -1392,23 +1399,34 @@ export default function CartScreen() {
           )}
         </div>
 
-        {/* ── STEP 3: DELIVERY / ORDER INSTRUCTIONS (SHOWN ONLY FOR RIDER DELIVERY) ── */}
-        {!isPickup && (
-          <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-2xs space-y-2.5 animate-fadeIn">
+        {/* ── STEP 3: INSTRUCTIONS ──
+            Shown for both fulfilment types; the suggestions change, because
+            "Leave at door" means nothing when the customer collects in person.
+            Either way the text reaches the seller, and the rider too on a
+            delivery, so nothing typed here is thrown away. */}
+        <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-2xs space-y-2.5 animate-fadeIn">
             <div className="flex items-center gap-2">
               <span className="material-symbols-outlined text-purple-700 text-[18px]">notes</span>
               <h3 className="font-display font-black text-[13.5px] text-slate-900">
-                Delivery Instructions
+                {isPickup ? 'Note for the store' : 'Delivery Instructions'}
               </h3>
             </div>
 
             <div className="flex gap-2 overflow-x-auto hide-scrollbar py-0.5">
-              {[
-                { label: 'Avoid calling', icon: 'notifications_off' },
-                { label: 'Leave at door', icon: 'door_front' },
-                { label: 'Call on arrival', icon: 'ring_volume' },
-                { label: 'Leave with guard', icon: 'shield_person' },
-              ].map((pill) => {
+              {(isPickup
+                ? [
+                    { label: 'Pack separately', icon: 'inventory_2' },
+                    { label: 'Call when ready', icon: 'ring_volume' },
+                    { label: 'Need a carry bag', icon: 'shopping_bag' },
+                    { label: 'Keep the bill inside', icon: 'receipt_long' },
+                  ]
+                : [
+                    { label: 'Avoid calling', icon: 'notifications_off' },
+                    { label: 'Leave at door', icon: 'door_front' },
+                    { label: 'Call on arrival', icon: 'ring_volume' },
+                    { label: 'Leave with guard', icon: 'shield_person' },
+                  ]
+              ).map((pill) => {
                 const isSelected = selectedInstructionPill === pill.label;
                 return (
                   <button
@@ -1432,11 +1450,19 @@ export default function CartScreen() {
               type="text"
               value={orderNotes}
               onChange={(e) => setOrderNotes(e.target.value)}
-              placeholder="e.g. Leave package at security gate or call on arrival"
+              placeholder={
+                isPickup
+                  ? 'e.g. I will collect after 7pm, please keep it ready'
+                  : 'e.g. Leave package at security gate or call on arrival'
+              }
               className="w-full h-9 px-3 bg-slate-50 border border-slate-200 rounded-xl text-[12px] text-slate-800 focus:bg-white outline-none"
             />
-          </div>
-        )}
+            <p className="text-[10px] text-slate-400 leading-snug">
+              {isPickup
+                ? 'The store sees this with your order.'
+                : 'The store and your delivery partner both see this.'}
+            </p>
+        </div>
         </div>
 
         {/* Right column (desktop): sticky order summary & payment */}

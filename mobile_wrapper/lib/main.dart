@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'native/native_auth_bridge.dart';
 
 void main() async {
@@ -127,6 +128,43 @@ class _ZeeBacWebViewScreenState extends State<ZeeBacWebViewScreen>
                 onWebViewCreated: (controller) {
                   _webViewController = controller;
                   NativeAuthBridge.instance.attachWebView(controller);
+                },
+                // A webview cannot render upi://, tez://, phonepe:// and the
+                // like — it has to hand them to the installed app. Without
+                // this, every UPI payment button in the app does nothing at
+                // all, with no error to show for it.
+                shouldOverrideUrlLoading: (controller, action) async {
+                  final uri = action.request.url;
+                  if (uri == null) return NavigationActionPolicy.ALLOW;
+
+                  // Ordinary web navigation stays inside the webview.
+                  if (uri.scheme == 'http' || uri.scheme == 'https' || uri.scheme == 'about') {
+                    return NavigationActionPolicy.ALLOW;
+                  }
+
+                  // Everything else is an app link: UPI, tel:, mailto:, maps.
+                  try {
+                    final launched = await launchUrl(
+                      Uri.parse(uri.toString()),
+                      mode: LaunchMode.externalApplication,
+                    );
+                    if (!launched && mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('No app found to open this payment link.'),
+                        ),
+                      );
+                    }
+                  } catch (_) {
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Could not open your UPI app. Is one installed?'),
+                        ),
+                      );
+                    }
+                  }
+                  return NavigationActionPolicy.CANCEL;
                 },
                 onProgressChanged: (controller, progress) {
                   setState(() {

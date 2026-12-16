@@ -27,6 +27,7 @@ import { enrichOrderItems } from '../utils/orderItemEnricher.util.js';
 import { recordCompletedOrderUsage } from '../utils/orderUsage.util.js';
 import { isVendorOrdersPaused } from '../utils/orderDues.util.js';
 import { cancelOrder, CancellationError } from '../utils/orderCancellation.util.js';
+import { canCustomerCancel, customerCancellableStages } from '../utils/returnPolicy.util.js';
 import { deductOrderStock } from '../utils/orderStock.util.js';
 import { settleDeliveredOrderCoins } from '../utils/coinFlows.util.js';
 import { submitTopupRequest, TopupError } from '../utils/pointsTopup.util.js';
@@ -565,6 +566,24 @@ export const createOrder = async (req, res) => {
         finalPayableAmount,
         totalCashbackPoints,
         fulfillmentType,
+        // Snapshot the shop's address for a pickup order, so the customer can
+        // be told exactly where to collect it and get directions.
+        storeLocation:
+          fulfillmentType === 'pickup'
+            ? {
+                fullAddress: vendor?.address?.fullAddress || '',
+                landmark: vendor?.address?.landmark || '',
+                city: vendor?.address?.city || '',
+                state: vendor?.address?.state || '',
+                pincode: vendor?.address?.pincode || '',
+                phone: vendor?.businessContactNumber || vendor?.phone || '',
+                coordinates: Array.isArray(vendor?.location?.coordinates) ? vendor.location.coordinates : undefined,
+                hours:
+                  vendor?.businessHours?.openingTime && vendor?.businessHours?.closingTime
+                    ? `${vendor.businessHours.openingTime} - ${vendor.businessHours.closingTime}`
+                    : '',
+              }
+            : undefined,
         deliverySchedule: {
           deliveryType: deliverySchedule?.deliveryType === 'SCHEDULED' ? 'SCHEDULED' : 'INSTANT',
           scheduledDate: deliverySchedule?.scheduledDate || '',
@@ -1325,6 +1344,30 @@ export const getOrderById = async (req, res) => {
       order.items = enrichOrderItems(order.items);
     }
 
+    // Orders placed before the pickup address was snapshotted carry no
+    // storeLocation. Fill it from the store's current profile so the customer
+    // is still told where to collect.
+    if (order.fulfillmentType === 'pickup' && !order.storeLocation?.fullAddress) {
+      const store = await Vendor.findById(orderVendorId).select(
+        'address location phone businessContactNumber businessHours'
+      );
+      if (store) {
+        order.storeLocation = {
+          fullAddress: store.address?.fullAddress || '',
+          landmark: store.address?.landmark || '',
+          city: store.address?.city || '',
+          state: store.address?.state || '',
+          pincode: store.address?.pincode || '',
+          phone: store.businessContactNumber || store.phone || '',
+          coordinates: Array.isArray(store.location?.coordinates) ? store.location.coordinates : undefined,
+          hours:
+            store.businessHours?.openingTime && store.businessHours?.closingTime
+              ? `${store.businessHours.openingTime} - ${store.businessHours.closingTime}`
+              : '',
+        };
+      }
+    }
+
     res.status(200).json({ success: true, data: order });
   } catch (error) {
     logger.error(`getOrderById error: ${error.message}`);
@@ -1423,7 +1466,19 @@ export const createVendorCashbackReserveUpiIntent = async (req, res) => {
     if (!vendor) return res.status(404).json({ success: false, message: 'Vendor not found' });
 
     const refId = `RES-${Date.now().toString().slice(-6)}${Math.floor(100 + Math.random() * 900)}`;
-    const payeeVpa = process.env.ADMIN_UPI_ID || process.env.MERCHANT_UPI_ID || 'zeebac@upi';
+    // No silent placeholder: an unconfigured VPA used to fall back to
+    // 'zeebac@upi', which every UPI app rejects. The seller saw a working
+    // button, lost the payment, and had nothing to show for it. Fail loudly
+    // here instead so the problem lands on admin, not the seller.
+    const payeeVpa = process.env.ADMIN_UPI_ID || process.env.MERCHANT_UPI_ID || '';
+    if (!payeeVpa || !/^[\w.\-]{2,256}@[a-zA-Z]{2,64}$/.test(payeeVpa)) {
+      logger.error('[upi-intent] ADMIN_UPI_ID is not configured — cannot generate a payable UPI intent');
+      return res.status(503).json({
+        success: false,
+        code: 'UPI_NOT_CONFIGURED',
+        message: 'Coin purchase over UPI is temporarily unavailable. Please contact Zeebac support.',
+      });
+    }
     const payeeName = 'ZeeBac Cashback Reserve';
     const note = `Cashback Reserve Deposit ${vendor.zeebacId}`;
 
@@ -2184,9 +2239,10 @@ export const getCustomerCancelPreview = async (req, res) => {
   try {
     const { order, error } = await loadCustomerOrder(req);
     if (error) return res.status(error[0]).json({ success: false, message: error[1] });
-    // Customers may cancel only until the store accepts the order.
-    const closed = order.orderStatus !== 'PLACED';
-    const vendor = await Vendor.findById(order.vendorId).select('category subCategory');
+    // Restaurants allow cancelling only before the store accepts; every other
+    // merchant allows it until a rider has the parcel.
+    const vendor = await Vendor.findById(order.vendorId).select('category subCategory businessCategory storeType');
+    const closed = !canCustomerCancel(order, vendor);
     const penalty = computeLateCancellationPenalty(order, vendor);
     const wallet = await Wallet.findOne({ ownerId: order.customerId, ownerType: { $in: ['User', 'user', 'Customer', 'customer'] } }).select('balance');
     const balance = Math.round((wallet?.balance || 0) * 100) / 100;
@@ -2195,6 +2251,9 @@ export const getCustomerCancelPreview = async (req, res) => {
       data: {
         canCancel: !closed,
         orderStatus: order.orderStatus,
+        // The stages at which this merchant still allows a cancellation, so the
+        // app can tell the customer how long they have.
+        cancellableStages: customerCancellableStages(vendor),
         pointsDeduction: penalty.applies ? penalty.amount : 0,
         basis: penalty.basis,
         reason: penalty.reason,
@@ -2213,11 +2272,18 @@ export const cancelOrderByCustomer = async (req, res) => {
   try {
     const { order, error } = await loadCustomerOrder(req);
     if (error) return res.status(error[0]).json({ success: false, message: error[1] });
-    if (order.orderStatus !== 'PLACED') {
+
+    // Restaurants start cooking straight away, so they stay cancel-before-accept.
+    // Every other merchant lets the customer cancel until a rider has the parcel.
+    const cancelVendor = await Vendor.findById(order.vendorId).select('category subCategory businessCategory storeType');
+    if (!canCustomerCancel(order, cancelVendor)) {
+      const isFood = customerCancellableStages(cancelVendor).length === 1;
       return res.status(400).json({
         success: false,
         code: 'STORE_ALREADY_ACCEPTED',
-        message: 'The store has already accepted this order, so it can no longer be cancelled. Please contact support.',
+        message: isFood
+          ? 'The store has already started preparing this order, so it can no longer be cancelled. Please contact support.'
+          : 'This order has already been picked up for delivery, so it can no longer be cancelled. You can raise a return once it is delivered.',
       });
     }
     const reason = String(req.body?.reason || 'Cancelled by customer').trim().slice(0, 300);

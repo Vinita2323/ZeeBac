@@ -1,0 +1,688 @@
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
+import { connectTestDb, disconnectTestDb, clearCollections } from '../test/dbSetup.js';
+import Vendor from '../models/Vendor.js';
+import User from '../models/User.js';
+import Product from '../models/Product.js';
+import Wallet from '../models/Wallet.js';
+import Order from '../models/Order.js';
+import ReturnRequest from '../models/ReturnRequest.js';
+import RewardConfig from '../models/RewardConfig.js';
+import DeliveryPartner from '../models/DeliveryPartner.js';
+import SellerLedger from '../models/SellerLedger.js';
+import {
+  getOrderReturnEligibility,
+  createReturnRequest,
+  approveReturn,
+  rejectReturn,
+  listReturns,
+  assignReturnRider,
+  receiveInStoreReturn,
+  verifyReturnPickupFee,
+  switchReturnToStore,
+  riderPickupReturn,
+  riderHandoverReturn,
+  qualityCheckReturn,
+  processReturnRefund,
+} from './return.controller.js';
+import { cancelOrderByCustomer } from './order.controller.js';
+
+// Mutable so individual tests can drive signature checks and payment state.
+const rzpState = { signatureValid: true, paymentStatus: 'captured', paymentAmount: 4900 };
+vi.mock('../utils/razorpay.util.js', () => ({
+  getRazorpayInstance: () => ({
+    orders: { create: vi.fn(async () => ({ id: 'order_ret_fee_1', status: 'created' })) },
+    payments: {
+      fetch: vi.fn(async (id) => ({
+        id,
+        order_id: 'order_ret_fee_1',
+        status: rzpState.paymentStatus,
+        amount: rzpState.paymentAmount,
+        currency: 'INR',
+      })),
+      capture: vi.fn(async (id) => ({ id, order_id: 'order_ret_fee_1', status: 'captured', amount: rzpState.paymentAmount })),
+      refund: vi.fn(async () => ({ id: 'rfnd_test_1', status: 'processed' })),
+    },
+  }),
+  verifyRazorpaySignature: () => rzpState.signatureValid,
+}));
+vi.mock('../services/notification.service.js', () => ({ sendNotification: vi.fn().mockResolvedValue(true) }));
+vi.mock('../socket/socket.js', () => ({ getIO: () => ({ to: () => ({ emit: () => {} }) }) }));
+vi.mock('../utils/riderNotify.util.js', () => ({ notifyRider: vi.fn().mockResolvedValue(true) }));
+
+beforeAll(connectTestDb, 60000);
+afterAll(disconnectTestDb, 60000);
+afterEach(clearCollections);
+
+const makeRes = () => {
+  const res = {};
+  res.status = vi.fn().mockReturnValue(res);
+  res.json = vi.fn().mockReturnValue(res);
+  return res;
+};
+const body = (res) => res.json.mock.calls.at(-1)[0];
+
+let seq = 0;
+
+/**
+ * A delivered 2-line order: a returnable item (7-day window) and one the seller
+ * marked non-returnable.
+ */
+const setup = async ({
+  paymentMethod = 'CASH',
+  paidOnline = false,
+  deliveredDaysAgo = 1,
+  storeCategory = 'Groceries & Supermarkets',
+  returnPickupFee = 49,
+} = {}) => {
+  seq += 1;
+  await RewardConfig.create({
+    enableReturns: true,
+    defaultReturnWindowDays: 7,
+    riderReturnEarning: 30,
+    enableOrderTax: true,
+    orderGstTaxPercent: 5,
+    returnPickupFee,
+  });
+
+  const vendor = await Vendor.create({
+    zeebacId: `ZBV-R${seq}`,
+    ownerName: 'Merchant',
+    storeName: 'Return Test Store',
+    phone: `95${Math.floor(10000000 + Math.random() * 89999999)}`,
+    status: 'Verified',
+    category: storeCategory,
+    upiId: 'returnstore@okaxis',
+    address: { fullAddress: '12 Nehru Road', landmark: 'Opp. post office', city: 'Kanpur', state: 'Uttar Pradesh', pincode: '208001' },
+  });
+  const customer = await User.create({
+    zeebacId: `ZBC-R${seq}`,
+    name: 'Asha',
+    phone: `87${Math.floor(10000000 + Math.random() * 89999999)}`,
+    status: 'Active',
+  });
+  await Wallet.create({ ownerId: customer._id, ownerType: 'User', ownerZeebacId: customer.zeebacId, balance: 500 });
+
+  const returnable = await Product.create({
+    vendorId: vendor._id,
+    name: 'Steel Bottle',
+    price: 200,
+    stock: 10,
+    gst: 18,
+    returnPolicy: { isReturnable: true, returnWindowDays: 7 },
+  });
+  const nonReturnable = await Product.create({
+    vendorId: vendor._id,
+    name: 'Fresh Milk',
+    price: 50,
+    stock: 10,
+    gst: 0,
+    returnPolicy: { isReturnable: false },
+  });
+
+  const deliveredAt = new Date(Date.now() - deliveredDaysAgo * 24 * 60 * 60 * 1000);
+  const order = await Order.create({
+    orderId: `ZBC-${900000 + seq}`,
+    customerId: customer._id,
+    customerName: customer.name,
+    customerPhone: customer.phone,
+    vendorId: vendor._id,
+    vendorZeebacId: vendor.zeebacId,
+    storeName: vendor.storeName,
+    items: [
+      { productId: returnable._id, name: 'Steel Bottle', price: 200, quantity: 2, taxAmount: 72, gstPercentage: 18, cashbackPoints: 20 },
+      { productId: nonReturnable._id, name: 'Fresh Milk', price: 50, quantity: 1, taxAmount: 0, cashbackPoints: 0 },
+    ],
+    itemTotal: 450,
+    deliveryCharge: 40,
+    platformFee: 20,
+    taxAmount: 72,
+    totalAmount: 562,
+    finalPayableAmount: 562,
+    orderStatus: 'DELIVERED',
+    riderDetails: { name: 'Rider', phone: '7000000000', deliveredAt },
+    paymentMethod,
+    paymentStatus: paidOnline ? 'PAID' : 'PENDING',
+    ...(paidOnline
+      ? { razorpay: { status: 'CAPTURED', paymentId: 'pay_test_1', orderId: 'order_test_1', amountPaid: 562 } }
+      : {}),
+    fulfillmentType: 'delivery',
+  });
+
+  return { vendor, customer, order, returnable, nonReturnable };
+};
+
+const asCustomer = (customer, params = {}, bodyData = {}) => ({
+  user: { id: customer._id, role: 'user' },
+  params,
+  body: bodyData,
+});
+const asVendor = (vendor, params = {}, bodyData = {}, query = {}) => ({
+  user: { id: vendor._id, role: 'vendor' },
+  params,
+  body: bodyData,
+  query,
+});
+
+/** Customer pays the home-pickup charge, exactly as the app does after checkout. */
+const payPickupFee = async (customer, returnId) => {
+  const res = makeRes();
+  await verifyReturnPickupFee(
+    asCustomer(customer, { returnId }, {
+      razorpay_order_id: 'order_ret_fee_1',
+      razorpay_payment_id: 'pay_ret_fee_1',
+      razorpay_signature: 'sig',
+    }),
+    res
+  );
+  return body(res);
+};
+
+describe('Return eligibility follows the seller\'s per-product policy', () => {
+  it('offers only the returnable line, and says why the other is blocked', async () => {
+    const { customer, order } = await setup();
+    const res = makeRes();
+    await getOrderReturnEligibility(asCustomer(customer, { orderId: order.orderId }), res);
+
+    const data = body(res).data;
+    expect(data.eligible).toBe(true);
+    expect(data.lines[0]).toMatchObject({ name: 'Steel Bottle', returnable: true, windowDays: 7 });
+    expect(data.lines[1]).toMatchObject({ name: 'Fresh Milk', returnable: false, reason: 'This product is not returnable' });
+  });
+
+  it('closes the window once the return period has passed', async () => {
+    const { customer, order } = await setup({ deliveredDaysAgo: 9 });
+    const res = makeRes();
+    await getOrderReturnEligibility(asCustomer(customer, { orderId: order.orderId }), res);
+    expect(body(res).data.eligible).toBe(false);
+    expect(body(res).data.lines[0].reason).toMatch(/window of 7 days has closed/);
+  });
+
+  it('refuses a return on a product the seller did not mark returnable', async () => {
+    const { customer, order } = await setup();
+    const res = makeRes();
+    await createReturnRequest(
+      asCustomer(customer, { orderId: order.orderId }, { items: [{ index: 1, quantity: 1 }], pickupMode: 'IN_STORE', reason: 'DAMAGED' }),
+      res
+    );
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(body(res).code).toBe('LINE_NOT_RETURNABLE');
+  });
+});
+
+describe('Return refund is computed per item', () => {
+  it('refunds one unit plus its share of the GST, not the whole line', async () => {
+    const { customer, order } = await setup();
+    const res = makeRes();
+    await createReturnRequest(
+      asCustomer(customer, { orderId: order.orderId }, { items: [{ index: 0, quantity: 1 }], pickupMode: 'IN_STORE', reason: 'DAMAGED' }),
+      res
+    );
+    const doc = body(res).data;
+    // 1 of 2 units: ₹200 of goods + half of the ₹72 GST charged on that line.
+    expect(doc.refund.itemsAmount).toBe(200);
+    expect(doc.refund.taxAmount).toBe(36);
+    expect(doc.refund.totalAmount).toBe(236);
+    // Half the line's cashback points come back off the customer.
+    expect(doc.refund.pointsReversal).toBe(10);
+    // Delivery was performed, so its charge is kept.
+    expect(doc.refund.deliveryRefund).toBe(0);
+  });
+
+  it('blocks a second return once every unit is already coming back', async () => {
+    const { customer, order } = await setup();
+    const first = makeRes();
+    await createReturnRequest(
+      asCustomer(customer, { orderId: order.orderId }, { items: [{ index: 0, quantity: 2 }], pickupMode: 'IN_STORE', reason: 'DAMAGED' }),
+      first
+    );
+    expect(body(first).success).toBe(true);
+
+    const second = makeRes();
+    await createReturnRequest(
+      asCustomer(customer, { orderId: order.orderId }, { items: [{ index: 0, quantity: 1 }], pickupMode: 'IN_STORE', reason: 'DAMAGED' }),
+      second
+    );
+    expect(second.status).toHaveBeenCalledWith(409);
+    expect(body(second).code).toBe('RETURN_IN_PROGRESS');
+  });
+});
+
+describe('Whoever held the money refunds it', () => {
+  it('a COD order is refunded to the wallet and debited from the seller ledger', async () => {
+    const { vendor, customer, order, returnable } = await setup({ paymentMethod: 'CASH' });
+
+    // The seller was credited for this delivered order.
+    await SellerLedger.create({
+      vendorId: vendor._id,
+      type: 'ORDER_CREDIT',
+      amount: 450,
+      status: 'AVAILABLE',
+      orderId: order._id,
+      orderCode: order.orderId,
+      paymentMode: 'COD',
+      idempotencyKey: `ORDER_CREDIT_${order._id}`,
+    });
+
+    const created = makeRes();
+    await createReturnRequest(
+      asCustomer(customer, { orderId: order.orderId }, { items: [{ index: 0, quantity: 1 }], pickupMode: 'RIDER', reason: 'DAMAGED' }),
+      created
+    );
+    const returnId = body(created).data.returnId;
+    // COD cash sat with the seller, so the seller bears it and it goes to the wallet.
+    expect(body(created).data.refund).toMatchObject({ bearer: 'SELLER', method: 'WALLET' });
+
+    await payPickupFee(customer, returnId);
+    await approveReturn(asVendor(vendor, { returnId }), makeRes());
+    const rider = await DeliveryPartner.create({
+      riderId: `ZBR-${Math.floor(100000 + Math.random() * 899999)}`,
+      name: 'Rider Raju',
+      fullName: 'Rider Raju',
+      phone: `76${Math.floor(10000000 + Math.random() * 89999999)}`,
+      status: 'AVAILABLE',
+    });
+    await assignReturnRider(asVendor(vendor, { returnId }, { riderId: rider._id }), makeRes());
+
+    const assigned = await ReturnRequest.findOne({ returnId });
+    expect(assigned.pickup.riderEarning).toBe(30);
+
+    // Rider collects with the customer's OTP, then hands over with the seller's.
+    const badOtp = makeRes();
+    await riderPickupReturn({ user: { id: rider._id, role: 'delivery_partner' }, params: { returnId }, body: { otp: '0000' } }, badOtp);
+    expect(body(badOtp).code).toBe('INVALID_OTP');
+
+    await riderPickupReturn(
+      { user: { id: rider._id, role: 'delivery_partner' }, params: { returnId }, body: { otp: assigned.pickup.customerOtp } },
+      makeRes()
+    );
+    await riderHandoverReturn(
+      { user: { id: rider._id, role: 'delivery_partner' }, params: { returnId }, body: { otp: assigned.pickup.sellerOtp } },
+      makeRes()
+    );
+
+    await qualityCheckReturn(asVendor(vendor, { returnId }, { result: 'PASSED' }), makeRes());
+
+    const walletBefore = await Wallet.findOne({ ownerId: customer._id });
+    const refundRes = makeRes();
+    await processReturnRefund(asVendor(vendor, { returnId }), refundRes);
+    expect(body(refundRes).success).toBe(true);
+
+    const done = await ReturnRequest.findOne({ returnId });
+    expect(done.status).toBe('COMPLETED');
+    expect(done.refund.status).toBe('COMPLETED');
+
+    // Customer's wallet went up by the refund, net of the reversed points.
+    const walletAfter = await Wallet.findOne({ ownerId: customer._id });
+    expect(walletAfter.balance).toBeGreaterThan(walletBefore.balance);
+
+    // The seller's ledger carries the matching reversal.
+    const reversal = await SellerLedger.findOne({ orderId: order._id, type: 'ORDER_REVERSAL' });
+    expect(reversal).toBeTruthy();
+    expect(reversal.amount).toBe(-236);
+
+    // Stock went back on the shelf and the order line records the return.
+    const restocked = await Product.findById(returnable._id);
+    expect(restocked.stock).toBe(11);
+    const reloaded = await Order.findById(order._id);
+    expect(reloaded.items[0].returnedQuantity).toBe(1);
+    expect(reloaded.returnSummary.lastStatus).toBe('COMPLETED');
+  });
+
+  it('an online order is admin-borne, and the seller cannot push that refund', async () => {
+    const { vendor, customer, order } = await setup({ paymentMethod: 'ONLINE', paidOnline: true });
+
+    const created = makeRes();
+    await createReturnRequest(
+      asCustomer(customer, { orderId: order.orderId }, { items: [{ index: 0, quantity: 1 }], pickupMode: 'RIDER', reason: 'WRONG_ITEM' }),
+      created
+    );
+    const returnId = body(created).data.returnId;
+    // Admin captured this money through the gateway, so admin refunds to source.
+    expect(body(created).data.refund).toMatchObject({ bearer: 'ADMIN', method: 'ORIGINAL' });
+
+    await payPickupFee(customer, returnId);
+    await approveReturn(asVendor(vendor, { returnId }), makeRes());
+    const rider = await DeliveryPartner.create({
+      riderId: `ZBR-${Math.floor(100000 + Math.random() * 899999)}`,
+      name: 'Rider Sita',
+      fullName: 'Rider Sita',
+      phone: `75${Math.floor(10000000 + Math.random() * 89999999)}`,
+      status: 'AVAILABLE',
+    });
+    await assignReturnRider(asVendor(vendor, { returnId }, { riderId: rider._id }), makeRes());
+    const assigned = await ReturnRequest.findOne({ returnId });
+    await riderPickupReturn(
+      { user: { id: rider._id, role: 'delivery_partner' }, params: { returnId }, body: { otp: assigned.pickup.customerOtp } },
+      makeRes()
+    );
+    await riderHandoverReturn(
+      { user: { id: rider._id, role: 'delivery_partner' }, params: { returnId }, body: { otp: assigned.pickup.sellerOtp } },
+      makeRes()
+    );
+    await qualityCheckReturn(asVendor(vendor, { returnId }, { result: 'PASSED' }), makeRes());
+
+    const blocked = makeRes();
+    await processReturnRefund(asVendor(vendor, { returnId }), blocked);
+    expect(blocked.status).toHaveBeenCalledWith(403);
+    expect(body(blocked).code).toBe('ADMIN_BEARS_REFUND');
+  });
+});
+
+describe('Failed quality check stops the refund', () => {
+  it('rejects the return and refunds nothing', async () => {
+    const { vendor, customer, order } = await setup();
+    const created = makeRes();
+    await createReturnRequest(
+      asCustomer(customer, { orderId: order.orderId }, { items: [{ index: 0, quantity: 1 }], pickupMode: 'RIDER', reason: 'QUALITY_ISSUE' }),
+      created
+    );
+    const returnId = body(created).data.returnId;
+    await payPickupFee(customer, returnId);
+    await approveReturn(asVendor(vendor, { returnId }), makeRes());
+    const rider = await DeliveryPartner.create({
+      riderId: `ZBR-${Math.floor(100000 + Math.random() * 899999)}`,
+      name: 'Rider Mo',
+      fullName: 'Rider Mo',
+      phone: `74${Math.floor(10000000 + Math.random() * 89999999)}`,
+      status: 'AVAILABLE',
+    });
+    await assignReturnRider(asVendor(vendor, { returnId }, { riderId: rider._id }), makeRes());
+    const assigned = await ReturnRequest.findOne({ returnId });
+    await riderPickupReturn(
+      { user: { id: rider._id, role: 'delivery_partner' }, params: { returnId }, body: { otp: assigned.pickup.customerOtp } },
+      makeRes()
+    );
+    await riderHandoverReturn(
+      { user: { id: rider._id, role: 'delivery_partner' }, params: { returnId }, body: { otp: assigned.pickup.sellerOtp } },
+      makeRes()
+    );
+
+    await qualityCheckReturn(
+      asVendor(vendor, { returnId }, { result: 'FAILED', note: 'Item was used' }),
+      makeRes()
+    );
+    const failed = await ReturnRequest.findOne({ returnId });
+    expect(failed.status).toBe('REJECTED');
+    expect(failed.refund.totalAmount).toBe(0);
+  });
+});
+
+describe('Cancellation window depends on the merchant type', () => {
+  it('lets a grocery customer cancel after the store accepted', async () => {
+    const { customer, order } = await setup({ storeCategory: 'Groceries & Supermarkets' });
+    order.orderStatus = 'PREPARING';
+    await order.save();
+
+    const res = makeRes();
+    await cancelOrderByCustomer(asCustomer(customer, { orderId: order.orderId }, { reason: 'Changed my mind' }), res);
+    expect(body(res).success).toBe(true);
+    const cancelled = await Order.findById(order._id);
+    expect(cancelled.orderStatus).toBe('CANCELLED');
+  });
+
+  it('stops a restaurant customer once the kitchen has the order', async () => {
+    const { customer, order } = await setup({ storeCategory: 'Restaurants & Cafes' });
+    order.orderStatus = 'PREPARING';
+    await order.save();
+
+    const res = makeRes();
+    await cancelOrderByCustomer(asCustomer(customer, { orderId: order.orderId }, { reason: 'Changed my mind' }), res);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(body(res).code).toBe('STORE_ALREADY_ACCEPTED');
+  });
+
+  it('stops any customer once a rider already has the parcel', async () => {
+    const { customer, order } = await setup({ storeCategory: 'Groceries & Supermarkets' });
+    order.orderStatus = 'OUT_FOR_DELIVERY';
+    await order.save();
+
+    const res = makeRes();
+    await cancelOrderByCustomer(asCustomer(customer, { orderId: order.orderId }, { reason: 'Changed my mind' }), res);
+    expect(res.status).toHaveBeenCalledWith(400);
+  });
+});
+
+describe('The customer chooses how to send it back', () => {
+  const raise = async (customer, order, pickupMode = 'IN_STORE') => {
+    const res = makeRes();
+    await createReturnRequest(
+      asCustomer(customer, { orderId: order.orderId }, { items: [{ index: 0, quantity: 1 }], pickupMode, reason: 'DAMAGED' }),
+      res
+    );
+    return body(res).data;
+  };
+
+  it('offers both methods with the admin fee, and the shop address for either', async () => {
+    const { customer, order } = await setup({ returnPickupFee: 59 });
+    const res = makeRes();
+    await getOrderReturnEligibility(asCustomer(customer, { orderId: order.orderId }), res);
+
+    const data = body(res).data;
+    // The pickup charge must be on screen before they commit to anything.
+    expect(data.pickupOptions).toEqual([
+      expect.objectContaining({ mode: 'RIDER', fee: 59 }),
+      expect.objectContaining({ mode: 'IN_STORE', fee: 0 }),
+    ]);
+    // Needed either way: to judge whether a free drop-off is worth the trip.
+    expect(data.returnLocation).toMatchObject({
+      storeName: 'Return Test Store',
+      fullAddress: '12 Nehru Road',
+      city: 'Kanpur',
+      pincode: '208001',
+    });
+  });
+
+  it('refuses to guess the method when the customer did not pick one', async () => {
+    const { customer, order } = await setup();
+    const res = makeRes();
+    await createReturnRequest(
+      asCustomer(customer, { orderId: order.orderId }, { items: [{ index: 0, quantity: 1 }], reason: 'DAMAGED' }),
+      res
+    );
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(body(res).code).toBe('RETURN_PICKUP_MODE_REQUIRED');
+  });
+
+  it('charges the admin fee for home pickup and nothing for a store drop-off', async () => {
+    const { customer, order } = await setup({ returnPickupFee: 59 });
+
+    const home = await raise(customer, order, 'RIDER');
+    expect(home.pickupMode).toBe('RIDER');
+    expect(home.pickupFee).toMatchObject({ amount: 59, status: 'PENDING', razorpayOrderId: 'order_ret_fee_1' });
+
+    await ReturnRequest.deleteMany({});
+    const store = await raise(customer, order, 'IN_STORE');
+    expect(store.pickupMode).toBe('IN_STORE');
+    expect(store.pickupFee).toMatchObject({ amount: 0, status: 'NOT_APPLICABLE' });
+  });
+
+  it('holds an unpaid home pickup out of the seller queue and blocks approval', async () => {
+    const { vendor, customer, order } = await setup();
+    const doc = await raise(customer, order, 'RIDER');
+
+    let res = makeRes();
+    await listReturns(asVendor(vendor), res);
+    expect(body(res).data).toHaveLength(0);
+
+    res = makeRes();
+    await approveReturn(asVendor(vendor, { returnId: doc.returnId }), res);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(body(res).code).toBe('PICKUP_FEE_UNPAID');
+
+    // Once paid, it surfaces and can be approved as normal.
+    await payPickupFee(customer, doc.returnId);
+    res = makeRes();
+    await listReturns(asVendor(vendor), res);
+    expect(body(res).data).toHaveLength(1);
+    res = makeRes();
+    await approveReturn(asVendor(vendor, { returnId: doc.returnId }), res);
+    expect(body(res).data.status).toBe('APPROVED');
+  });
+
+  it('will not take a pickup payment that is short of the fee', async () => {
+    const { customer, order } = await setup({ returnPickupFee: 59 });
+    const doc = await raise(customer, order, 'RIDER');
+    rzpState.paymentAmount = 4900; // ₹49 against a ₹59 charge
+    const out = await payPickupFee(customer, doc.returnId);
+    rzpState.paymentAmount = 5900;
+    expect(out.code).toBe('AMOUNT_MISMATCH');
+
+    const fresh = await ReturnRequest.findOne({ returnId: doc.returnId });
+    expect(fresh.pickupFee.status).toBe('PENDING');
+  });
+
+  it('refunds the pickup charge when the return is rejected before collection', async () => {
+    const { vendor, customer, order } = await setup();
+    const doc = await raise(customer, order, 'RIDER');
+    await payPickupFee(customer, doc.returnId);
+
+    const res = makeRes();
+    await rejectReturn(asVendor(vendor, { returnId: doc.returnId }, { reason: 'Item shows no defect' }), res);
+    expect(body(res).data.status).toBe('REJECTED');
+
+    // They paid for a collection that never happened, so the ₹49 goes back.
+    const fresh = await ReturnRequest.findOne({ returnId: doc.returnId });
+    expect(fresh.pickupFee.status).toBe('REFUNDED');
+    expect(fresh.pickupFee.refundedAmount).toBe(49);
+    const wallet = await Wallet.findOne({ ownerId: customer._id });
+    expect(wallet.balance).toBe(500 + 49);
+  });
+
+  it('lets a customer abandon an unpaid pickup and drop it at the store instead', async () => {
+    const { customer, order } = await setup();
+    const doc = await raise(customer, order, 'RIDER');
+
+    const res = makeRes();
+    await switchReturnToStore(asCustomer(customer, { returnId: doc.returnId }), res);
+    expect(body(res).data).toMatchObject({ pickupMode: 'IN_STORE' });
+    expect(body(res).data.pickupFee).toMatchObject({ amount: 0, status: 'NOT_APPLICABLE' });
+  });
+
+  it('will not let a paid pickup be switched to a store drop-off', async () => {
+    const { customer, order } = await setup();
+    const doc = await raise(customer, order, 'RIDER');
+    await payPickupFee(customer, doc.returnId);
+
+    const res = makeRes();
+    await switchReturnToStore(asCustomer(customer, { returnId: doc.returnId }), res);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(body(res).code).toBe('PICKUP_FEE_PAID');
+  });
+
+  it('freezes the mode, the fee and the address onto the request when it is raised', async () => {
+    const { customer, order } = await setup({ returnPickupFee: 49 });
+    const doc = await raise(customer, order, 'RIDER');
+    expect(doc.pickupMode).toBe('RIDER');
+    expect(doc.pickupFee.amount).toBe(49);
+    expect(doc.returnLocation.fullAddress).toBe('12 Nehru Road');
+
+    // Admin repricing pickups afterwards must not reprice a return already raised.
+    await RewardConfig.updateOne({}, { $set: { returnPickupFee: 99 } });
+    const fresh = await ReturnRequest.findOne({ returnId: doc.returnId });
+    expect(fresh.pickupFee.amount).toBe(49);
+    expect(fresh.pickupMode).toBe('RIDER');
+  });
+
+  it('refuses to assign a rider to an in-store return', async () => {
+    const { vendor, customer, order } = await setup();
+    const doc = await raise(customer, order);
+    const rider = await DeliveryPartner.create({
+      name: 'Return Rider',
+      riderId: `ZBR-IS${Date.now().toString().slice(-6)}`,
+      phone: `93${Math.floor(10000000 + Math.random() * 89999999)}`,
+    });
+
+    let res = makeRes();
+    await approveReturn(asVendor(vendor, { returnId: doc.returnId }), res);
+    expect(body(res).data.status).toBe('APPROVED');
+
+    res = makeRes();
+    await assignReturnRider(asVendor(vendor, { returnId: doc.returnId }, { riderId: rider._id }), res);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(body(res).code).toBe('RETURN_IS_IN_STORE');
+  });
+
+  it('runs the whole counter journey: approve → verify code → QC → refund', async () => {
+    const { vendor, customer, order, returnable } = await setup();
+    const doc = await raise(customer, order);
+
+    let res = makeRes();
+    await approveReturn(asVendor(vendor, { returnId: doc.returnId }), res);
+    const approved = body(res).data;
+    // The customer gets a code to read out at the counter; there is no rider leg,
+    // so no seller-side OTP is minted.
+    expect(approved.pickup.customerOtp).toMatch(/^\d{4}$/);
+    expect(approved.pickup.sellerOtp).toBeFalsy();
+
+    // A wrong code must not book the item in.
+    res = makeRes();
+    await receiveInStoreReturn(asVendor(vendor, { returnId: doc.returnId }, { otp: '0000' }), res);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(body(res).code).toBe('INVALID_OTP');
+
+    res = makeRes();
+    await receiveInStoreReturn(
+      asVendor(vendor, { returnId: doc.returnId }, { otp: approved.pickup.customerOtp }),
+      res
+    );
+    const received = body(res).data;
+    expect(received.status).toBe('HANDED_TO_SELLER');
+    expect(received.pickup.handedOverAt).toBeTruthy();
+    // Nobody rode anywhere, so no rider fee is owed on this return.
+    expect(received.pickup.riderEarning).toBe(0);
+    expect(received.pickup.riderId).toBeFalsy();
+
+    res = makeRes();
+    await qualityCheckReturn(asVendor(vendor, { returnId: doc.returnId }, { result: 'PASSED' }), res);
+    expect(body(res).data.status).toBe('QUALITY_CHECKED');
+
+    res = makeRes();
+    await processReturnRefund(asVendor(vendor, { returnId: doc.returnId }), res);
+    const done = body(res).data;
+    expect(done.status).toBe('COMPLETED');
+    expect(done.refund.status).toBe('COMPLETED');
+
+    // COD, so the seller pays: customer wallet up, seller ledger down, stock back.
+    // ₹236 refunded (₹200 + ₹36 GST) less the ₹10 cashback clawed back on that unit.
+    const wallet = await Wallet.findOne({ ownerId: customer._id });
+    expect(wallet.balance).toBe(500 + 236 - 10);
+    const product = await Product.findById(returnable._id);
+    expect(product.stock).toBe(11);
+    const refreshed = await Order.findById(order._id);
+    expect(refreshed.returnSummary.lastStatus).toBe('COMPLETED');
+  });
+
+  it('refuses a counter handover on a rider return', async () => {
+    const { vendor, customer, order } = await setup();
+    const doc = await raise(customer, order, 'RIDER');
+    await payPickupFee(customer, doc.returnId);
+    let res = makeRes();
+    await approveReturn(asVendor(vendor, { returnId: doc.returnId }), res);
+    const otp = body(res).data.pickup.customerOtp;
+
+    res = makeRes();
+    await receiveInStoreReturn(asVendor(vendor, { returnId: doc.returnId }, { otp }), res);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(body(res).code).toBe('RETURN_IS_RIDER');
+  });
+});
+
+describe('The platform fee is never refunded', () => {
+  it('leaves the fee out of the refund total and records it as retained', async () => {
+    const { customer, order } = await setup();
+    const res = makeRes();
+    await createReturnRequest(
+      asCustomer(customer, { orderId: order.orderId }, { items: [{ index: 0, quantity: 2 }], pickupMode: 'IN_STORE', reason: 'DAMAGED' }),
+      res
+    );
+    const refund = body(res).data.refund;
+
+    // Both units: 2 × ₹200 + ₹72 GST. The ₹20 platform fee and the ₹40 delivery
+    // charge stay with the platform and the rider respectively.
+    expect(refund.itemsAmount).toBe(400);
+    expect(refund.taxAmount).toBe(72);
+    expect(refund.deliveryRefund).toBe(0);
+    expect(refund.platformFeeRetained).toBe(20);
+    expect(refund.totalAmount).toBe(472);
+  });
+});

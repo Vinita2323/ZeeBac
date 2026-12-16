@@ -70,10 +70,47 @@ const demoShops = [
 ];
 
 const UNPAID_METHODS = ['ONLINE', 'RAZORPAY', 'UPI', 'UPI_INTENT'];
+const TERMINAL_STATUSES = ['DELIVERED', 'CANCELLED', 'FAILED_DELIVERY'];
+// An online order the customer never paid for is abandoned after this long. The
+// store never saw it, so it must stop being presented as something to pay.
+const ABANDONED_AFTER_MS = 30 * 60 * 1000;
+// How long a finished order stays on the home screen after it closes.
+const RECENT_WINDOW_MS = 2 * 60 * 60 * 1000;
 
 // True while the customer still owes the payment that places the order.
+// A finished order is never "awaiting payment", whatever its payment row says:
+// a pickup order is settled in cash at the counter, which closes it without the
+// gateway ever being involved.
 const isOrderAwaitingPayment = (order) =>
-  UNPAID_METHODS.includes(order?.paymentMethod) && order?.paymentStatus !== 'PAID';
+  !TERMINAL_STATUSES.includes(order?.orderStatus) &&
+  UNPAID_METHODS.includes(order?.paymentMethod) &&
+  order?.paymentStatus !== 'PAID';
+
+/**
+ * The order worth showing in the home banner.
+ *
+ * `orders` arrives newest-first. A live order always wins. An unpaid online
+ * order only counts while it is still payable — otherwise an abandoned one
+ * would sit on the home screen forever, hiding the order the customer actually
+ * has in progress.
+ */
+const pickBannerOrder = (orders = [], now = Date.now()) => {
+  const isLive = (o) => !TERMINAL_STATUSES.includes(o?.orderStatus);
+  const isFresh = (o) => now - new Date(o?.createdAt).getTime() < ABANDONED_AFTER_MS;
+
+  // 1. A live order the store has actually received.
+  const placed = orders.find((o) => isLive(o) && !isOrderAwaitingPayment(o));
+  if (placed) return placed;
+
+  // 2. An online order still waiting to be paid, while that is still useful.
+  const payable = orders.find((o) => isLive(o) && isOrderAwaitingPayment(o) && isFresh(o));
+  if (payable) return payable;
+
+  // 3. Nothing live — show the most recent order if it only just finished.
+  const latest = orders[0];
+  if (!latest || isOrderAwaitingPayment(latest)) return null;
+  return now - new Date(latest.createdAt).getTime() < RECENT_WINDOW_MS ? latest : null;
+};
 
 export default function HomeScreen() {
   const navigate = useNavigate();
@@ -159,18 +196,7 @@ export default function HomeScreen() {
         try {
           const ordersRes = await OrderAPI.getMyOrders({ limit: 5 });
           if (ordersRes?.success && Array.isArray(ordersRes.data) && ordersRes.data.length > 0) {
-            const active = ordersRes.data.find(
-              (o) => !['DELIVERED', 'CANCELLED'].includes(o.orderStatus)
-            );
-            if (active) {
-              setActiveOrder(active);
-            } else {
-              const latest = ordersRes.data[0];
-              const twoHoursAgo = Date.now() - 2 * 60 * 60 * 1000;
-              if (latest && new Date(latest.createdAt).getTime() > twoHoursAgo) {
-                setActiveOrder(latest);
-              }
-            }
+            setActiveOrder(pickBannerOrder(ordersRes.data));
           }
         } catch (ordErr) {
           console.warn("Could not fetch active order for home banner", ordErr);
@@ -351,15 +377,19 @@ export default function HomeScreen() {
       <main className="flex-1 app-container px-container-margin pt-3 pb-2 space-y-4 text-left">
 
         {/* Top row: search card + live order (side by side on desktop) */}
-        <div className={`grid gap-4 ${activeOrder ? 'lg:grid-cols-[1.4fr_1fr]' : ''}`}>
+        {/* min-w-0 on the grid items: a grid item defaults to min-width:auto and
+            will not shrink below its content's intrinsic width. The search
+            <input> carries its own default width, which otherwise pushes this
+            row — and with it the whole page — wider than the screen. */}
+        <div className={`grid gap-4 [&>*]:min-w-0 ${activeOrder ? 'lg:grid-cols-[1.4fr_1fr]' : ''}`}>
         {/* Search Product Card matching Brand Purple Theme */}
-        <div className="rounded-3xl p-4 sm:p-5 bg-gradient-to-br from-[#16082f] via-[#2d0554] to-[#6000da] text-white shadow-lg relative overflow-hidden">
+        <div className="min-w-0 rounded-3xl p-4 sm:p-5 bg-gradient-to-br from-[#16082f] via-[#2d0554] to-[#6000da] text-white shadow-lg relative overflow-hidden">
           {/* Subtle decorative circles */}
           <div className="absolute -right-8 -top-8 w-32 h-32 rounded-full bg-white/5 pointer-events-none" />
           <div className="absolute -left-6 -bottom-6 w-24 h-24 rounded-full bg-white/5 pointer-events-none" />
 
           {/* Search Product Bar */}
-          <form onSubmit={handleSearchSubmit} className="relative z-10 flex items-center">
+          <form onSubmit={handleSearchSubmit} className="relative z-10 flex items-center min-w-0">
             <button
               type="submit"
               className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-purple-700 transition-colors cursor-pointer flex items-center justify-center"
@@ -373,7 +403,7 @@ export default function HomeScreen() {
               value={homeSearchQuery}
               onChange={(e) => setHomeSearchQuery(e.target.value)}
               placeholder={t('Search products, stores & daily needs...')}
-              className="w-full h-11 pl-11 pr-20 bg-white text-slate-900 rounded-full font-medium text-[13.5px] placeholder:text-slate-400 italic shadow-sm outline-none border-2 border-transparent focus:border-purple-300 transition-all"
+              className="w-full min-w-0 h-11 pl-11 pr-20 bg-white text-slate-900 rounded-full font-medium text-[13.5px] placeholder:text-slate-400 italic shadow-sm outline-none border-2 border-transparent focus:border-purple-300 transition-all"
             />
 
             <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
@@ -427,7 +457,11 @@ export default function HomeScreen() {
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-10 h-10 rounded-xl bg-purple-500/25 border border-purple-400/40 flex items-center justify-center text-amber-300 shrink-0">
                 <span className="material-symbols-outlined text-[22px]">
-                  {isAwaitingPayment ? 'hourglass_top' : activeOrder.fulfillmentType === 'pickup' ? 'storefront' : 'two_wheeler'}
+                  {isAwaitingPayment
+                    ? 'shopping_cart_checkout'
+                    : activeOrder.fulfillmentType === 'pickup'
+                    ? 'storefront'
+                    : 'two_wheeler'}
                 </span>
               </div>
               <div className="min-w-0">
@@ -446,7 +480,7 @@ export default function HomeScreen() {
                       : 'bg-white/20 text-white'
                   }`}>
                     {isAwaitingPayment
-                      ? 'Payment Pending'
+                      ? 'Checkout Incomplete'
                       : activeOrder.orderStatus === 'READY_FOR_PICKUP'
                       ? (activeOrder.fulfillmentType === 'pickup' ? 'Ready at Counter' : 'Ready for Pickup')
                       : activeOrder.orderStatus === 'OUT_FOR_DELIVERY' || activeOrder.orderStatus === 'PICKED_UP'
@@ -459,16 +493,20 @@ export default function HomeScreen() {
                       ? 'Delivered'
                       : 'Order Placed'}
                   </span>
-                  <span className={`text-[10.5px] font-mono ${isAwaitingPayment ? 'text-amber-100' : 'text-purple-200'}`}>
-                    #{activeOrder.orderId}
-                  </span>
+                  {/* No order number while the checkout is unfinished: nothing
+                      was placed, so an order id would only confuse. */}
+                  {!isAwaitingPayment && (
+                    <span className="text-[10.5px] font-mono text-purple-200">#{activeOrder.orderId}</span>
+                  )}
                 </div>
                 <p className="font-display font-black text-[13px] text-white truncate mt-0.5">
                   {activeOrder.storeName || 'Partner Store'}
                 </p>
                 <p className={`text-[10.5px] truncate ${isAwaitingPayment ? 'text-amber-100' : 'text-purple-200'}`}>
                   {isAwaitingPayment
-                    ? `₹${activeOrder.finalPayableAmount || activeOrder.totalAmount} not paid yet — order not placed`
+                    ? `${activeOrder.items?.length || 1} item${(activeOrder.items?.length || 1) > 1 ? 's' : ''} • ₹${
+                        activeOrder.finalPayableAmount || activeOrder.totalAmount
+                      } — payment not completed`
                     : `₹${activeOrder.finalPayableAmount || activeOrder.totalAmount} • ${activeOrder.items?.length || 1} items`}
                 </p>
               </div>
@@ -478,7 +516,7 @@ export default function HomeScreen() {
                 isAwaitingPayment ? 'text-amber-700' : 'text-purple-900'
               }`}
             >
-              <span>{isAwaitingPayment ? 'Pay Now' : 'Track'}</span>
+              <span>{isAwaitingPayment ? 'Complete Payment' : 'Track'}</span>
               <span className="material-symbols-outlined text-[14px]">arrow_forward</span>
             </div>
           </div>

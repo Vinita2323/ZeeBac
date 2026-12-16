@@ -1,0 +1,668 @@
+{
+  "createdAt": "2026-12-14T10:37:16.672Z",
+  "db": "zeebac",
+  "plan": [
+    {
+      "walletId": "6ab6978d6898f75d0a4443f1",
+      "vendorId": "6ab6941d6898f75d0a4443da",
+      "zeebacId": "ZBV-8382",
+      "storeName": "HRX Lifestyle & Sportswear",
+      "currentBalance": 35448.06,
+      "historyNet": 15218.06,
+      "unexplained": 20230,
+      "alreadyMigrated": false,
+      "proposed": null,
+      "adjustment": 0,
+      "overflow": [],
+      "action": "HOLD",
+      "reason": "unexplained ₹20230 — waiting for payment verification (not migrated, keeps legacy behaviour)",
+      "walletUpdatedAt": "2026-10-01T09:11:31.384Z",
+      "coinPaymentsReclassified": {
+        "count": 4,
+        "amount": 521
+      }
+    },
+    {
+      "walletId": "6ab74f832edd8deeca6a3959",
+      "vendorId": "6ab74f832edd8deeca6a3958",
+      "zeebacId": "ZBV-1001",
+      "storeName": "The Roastery Coffee & Bakery",
+      "currentBalance": 35900,
+      "historyNet": 900,
+      "unexplained": 35000,
+      "alreadyMigrated": false,
+      "proposed": {
+        "balance": 900,
+        "purchasedPoints": 0,
+        "earnedCoins": 0,
+        "cashEarnings": 900
+      },
+      "adjustment": -35000,
+      "overflow": [
+        {
+          "at": "2026-09-27T13:27:43.618Z",
+          "category": "cashback",
+          "amount": 100,
+          "from": "cashEarnings"
+        }
+      ],
+      "action": "RESET_DEMO",
+      "reason": "demo store: remove unexplained ₹35000",
+      "walletUpdatedAt": "2026-09-27T13:27:43.612Z",
+      "coinPaymentsReclassified": null,
+      "adjustments": [
+        {
+          "kind": "UNRECORDED_OPENING_BALANCE",
+          "amount": 35000
+        },
+        {
+          "kind": "DEMO_SEED_REMOVED",
+          "amount": -35000
+        }
+      ]
+    },
+    {
+      "walletId": "6ab74f842edd8deeca6a395b",
+      "vendorId": "6ab74f842edd8deeca6a395a",
+      "zeebacId": "ZBV-1002",
+      "storeName": "Reliance Digital Mega Store",
+      "currentBalance": 35920,
+      "historyNet": 920,
+      "unexplained": 35000,
+      "alreadyMigrated": false,
+      "proposed": {
+        "balance": 920,
+        "purchasedPoints": 0,
+        "earnedCoins": 0,
+        "cashEarnings": 920
+      },
+      "adjustment": -35000,
+      "overflow": [
+        {
+          "at": "2026-09-29T06:17:22.419Z",
+          "category": "cashback",
+          "amount": 80,
+          "from": "cashEarnings"
+        }
+      ],
+      "action": "RESET_DEMO",
+      "reason": "demo store: remove unexplained ₹35000",
+      "walletUpdatedAt": "2026-09-29T06:17:22.412Z",
+      "coinPaymentsReclassified": null,
+      "adjustments": [
+        {
+          "kind": "UNRECORDED_OPENING_BALANCE",
+          "amount": 35000
+        },
+        {
+          "kind": "DEMO_SEED_REMOVED",
+          "amount": -35000
+        }
+      ]
+    },
+    {
+      "walletId": "6ab74f842edd8deeca6a395d",
+      "vendorId": "6ab74f842edd8deeca6a395c",
+      "zeebacId": "ZBV-1003",
+      "storeName": "Zara Trends & Ethnic Studio",
+      "currentBalance": 35880,
+      "historyNet": 880,
+      "unexplained": 35000,
+      "alreadyMigrated": false,
+      "proposed": {
+        "balance": 880,
+        "purchasedPoints": 0,
+        "earnedCoins": 0,
+        "cashEarnings": 880
+      },
+      "adjustment": -35000,
+      "overflow": [
+        {
+          "at": "2026-09-28T15:17:11.339Z",
+          "category": "cashback",
+          "amount": 120,
+          "from": "cashEarnings"
+        }
+      ],
+      "action": "RESET_DEMO",
+      "reason": "demo store: remove unexplained ₹35000",
+      "walletUpdatedAt": "2026-09-28T15:17:11.330Z",
+      "coinPaymentsReclassified": null,
+      "adjustments": [
+        {
+          "kind": "UNRECORDED_OPENING_BALANCE",
+          "amount": 35000
+        },
+        {
+          "kind": "DEMO_SEED_REMOVED",
+          "amount": -35000
+        }
+      ]
+    },
+    {
+      "walletId": "6ab74f842edd8deeca6a395f",
+      "vendorId": "6ab74f842edd8deeca6a395e",
+      "zeebacId": "ZBV-1004",
+      "storeName": "FitZone Nutrition & Gym Gear",
+      "currentBalance": 35000,
+      "historyNet": 0,
+      "unexplained": 35000,
+      "alreadyMigrated": false,
+      "proposed": {
+        "balance": 0,
+        "purchasedPoints": 0,
+        "earnedCoins": 0,
+        "cashEarnings": 0
+      },
+      "adjustment": -35000,
+      "overflow": [],
+      "action": "RESET_DEMO",
+      "reason": "demo store: remove unexplained ₹35000",
+      "walletUpdatedAt": null,
+      "coinPaymentsReclassified": null,
+      "adjustments": [
+        {
+          "kind": "UNRECORDED_OPENING_BALANCE",
+          "amount": 35000
+        },
+        {
+          "kind": "DEMO_SEED_REMOVED",
+          "amount": -35000
+        }
+      ]
+    },
+    {
+      "walletId": "6ab74f852edd8deeca6a3961",
+      "vendorId": "6ab74f852edd8deeca6a3960",
+      "zeebacId": "ZBV-1005",
+      "storeName": "Awadh Royal Fine Dining Restaurant",
+      "currentBalance": 35000,
+      "historyNet": 0,
+      "unexplained": 35000,
+      "alreadyMigrated": false,
+      "proposed": {
+        "balance": 0,
+        "purchasedPoints": 0,
+        "earnedCoins": 0,
+        "cashEarnings": 0
+      },
+      "adjustment": -35000,
+      "overflow": [],
+      "action": "RESET_DEMO",
+      "reason": "demo store: remove unexplained ₹35000",
+      "walletUpdatedAt": null,
+      "coinPaymentsReclassified": null,
+      "adjustments": [
+        {
+          "kind": "UNRECORDED_OPENING_BALANCE",
+          "amount": 35000
+        },
+        {
+          "kind": "DEMO_SEED_REMOVED",
+          "amount": -35000
+        }
+      ]
+    },
+    {
+      "walletId": "6ab74f852edd8deeca6a3963",
+      "vendorId": "6ab74f852edd8deeca6a3962",
+      "zeebacId": "ZBV-1006",
+      "storeName": "Sharma Electronics & Gadget Hub",
+      "currentBalance": 35000,
+      "historyNet": 0,
+      "unexplained": 35000,
+      "alreadyMigrated": false,
+      "proposed": {
+        "balance": 0,
+        "purchasedPoints": 0,
+        "earnedCoins": 0,
+        "cashEarnings": 0
+      },
+      "adjustment": -35000,
+      "overflow": [],
+      "action": "RESET_DEMO",
+      "reason": "demo store: remove unexplained ₹35000",
+      "walletUpdatedAt": null,
+      "coinPaymentsReclassified": null,
+      "adjustments": [
+        {
+          "kind": "UNRECORDED_OPENING_BALANCE",
+          "amount": 35000
+        },
+        {
+          "kind": "DEMO_SEED_REMOVED",
+          "amount": -35000
+        }
+      ]
+    },
+    {
+      "walletId": "6ab74f862edd8deeca6a3965",
+      "vendorId": "6ab74f862edd8deeca6a3964",
+      "zeebacId": "ZBV-1007",
+      "storeName": "Urban Brew Organic Cafe & Bistro",
+      "currentBalance": 36000,
+      "historyNet": 1000,
+      "unexplained": 35000,
+      "alreadyMigrated": false,
+      "proposed": {
+        "balance": 1000,
+        "purchasedPoints": 0,
+        "earnedCoins": 1000,
+        "cashEarnings": 0
+      },
+      "adjustment": -35000,
+      "overflow": [],
+      "action": "RESET_DEMO",
+      "reason": "demo store: remove unexplained ₹35000",
+      "walletUpdatedAt": "2026-12-14T07:25:44.668Z",
+      "coinPaymentsReclassified": null,
+      "adjustments": [
+        {
+          "kind": "UNRECORDED_OPENING_BALANCE",
+          "amount": 35000
+        },
+        {
+          "kind": "DEMO_SEED_REMOVED",
+          "amount": -35000
+        }
+      ]
+    },
+    {
+      "walletId": "6ab74f862edd8deeca6a3967",
+      "vendorId": "6ab74f862edd8deeca6a3966",
+      "zeebacId": "ZBV-1008",
+      "storeName": "Royal Threads Designer Boutique",
+      "currentBalance": 35000,
+      "historyNet": 0,
+      "unexplained": 35000,
+      "alreadyMigrated": false,
+      "proposed": {
+        "balance": 0,
+        "purchasedPoints": 0,
+        "earnedCoins": 0,
+        "cashEarnings": 0
+      },
+      "adjustment": -35000,
+      "overflow": [],
+      "action": "RESET_DEMO",
+      "reason": "demo store: remove unexplained ₹35000",
+      "walletUpdatedAt": null,
+      "coinPaymentsReclassified": null,
+      "adjustments": [
+        {
+          "kind": "UNRECORDED_OPENING_BALANCE",
+          "amount": 35000
+        },
+        {
+          "kind": "DEMO_SEED_REMOVED",
+          "amount": -35000
+        }
+      ]
+    },
+    {
+      "walletId": "6ab74f862edd8deeca6a3969",
+      "vendorId": "6ab74f862edd8deeca6a3968",
+      "zeebacId": "ZBV-1009",
+      "storeName": "Chappan Street Bistro & Desserts",
+      "currentBalance": 35000,
+      "historyNet": 0,
+      "unexplained": 35000,
+      "alreadyMigrated": false,
+      "proposed": {
+        "balance": 0,
+        "purchasedPoints": 0,
+        "earnedCoins": 0,
+        "cashEarnings": 0
+      },
+      "adjustment": -35000,
+      "overflow": [],
+      "action": "RESET_DEMO",
+      "reason": "demo store: remove unexplained ₹35000",
+      "walletUpdatedAt": null,
+      "coinPaymentsReclassified": null,
+      "adjustments": [
+        {
+          "kind": "UNRECORDED_OPENING_BALANCE",
+          "amount": 35000
+        },
+        {
+          "kind": "DEMO_SEED_REMOVED",
+          "amount": -35000
+        }
+      ]
+    },
+    {
+      "walletId": "6ab74f872edd8deeca6a396b",
+      "vendorId": "6ab74f872edd8deeca6a396a",
+      "zeebacId": "ZBV-1010",
+      "storeName": "Shree Ji Mega Supermart",
+      "currentBalance": 35000,
+      "historyNet": 0,
+      "unexplained": 35000,
+      "alreadyMigrated": false,
+      "proposed": {
+        "balance": 0,
+        "purchasedPoints": 0,
+        "earnedCoins": 0,
+        "cashEarnings": 0
+      },
+      "adjustment": -35000,
+      "overflow": [],
+      "action": "RESET_DEMO",
+      "reason": "demo store: remove unexplained ₹35000",
+      "walletUpdatedAt": null,
+      "coinPaymentsReclassified": null,
+      "adjustments": [
+        {
+          "kind": "UNRECORDED_OPENING_BALANCE",
+          "amount": 35000
+        },
+        {
+          "kind": "DEMO_SEED_REMOVED",
+          "amount": -35000
+        }
+      ]
+    },
+    {
+      "walletId": "6ab74f872edd8deeca6a396d",
+      "vendorId": "6ab74f872edd8deeca6a396c",
+      "zeebacId": "ZBV-1011",
+      "storeName": "Glamour Looks Luxury Salon & Spa",
+      "currentBalance": 36700,
+      "historyNet": 1700,
+      "unexplained": 35000,
+      "alreadyMigrated": false,
+      "proposed": {
+        "balance": 1700,
+        "purchasedPoints": 0,
+        "earnedCoins": 0,
+        "cashEarnings": 1700
+      },
+      "adjustment": -35000,
+      "overflow": [
+        {
+          "at": "2026-09-26T09:00:09.490Z",
+          "category": "cashback",
+          "amount": 300,
+          "from": "cashEarnings"
+        }
+      ],
+      "action": "RESET_DEMO",
+      "reason": "demo store: remove unexplained ₹35000",
+      "walletUpdatedAt": "2026-09-26T09:00:09.419Z",
+      "coinPaymentsReclassified": null,
+      "adjustments": [
+        {
+          "kind": "UNRECORDED_OPENING_BALANCE",
+          "amount": 35000
+        },
+        {
+          "kind": "DEMO_SEED_REMOVED",
+          "amount": -35000
+        }
+      ]
+    },
+    {
+      "walletId": "6ab74f882edd8deeca6a396f",
+      "vendorId": "6ab74f882edd8deeca6a396e",
+      "zeebacId": "ZBV-1012",
+      "storeName": "Tanishq Heritage Fine Jewellery",
+      "currentBalance": 34757.51,
+      "historyNet": -242.49,
+      "unexplained": 35000,
+      "alreadyMigrated": false,
+      "proposed": {
+        "balance": 0,
+        "purchasedPoints": 0,
+        "earnedCoins": 0,
+        "cashEarnings": 0
+      },
+      "adjustment": -34757.51,
+      "overflow": [
+        {
+          "at": "2026-10-08T06:51:04.238Z",
+          "category": "cashback",
+          "amount": 50,
+          "from": "NEGATIVE"
+        },
+        {
+          "at": "2026-10-08T07:05:35.301Z",
+          "category": "cashback",
+          "amount": 50,
+          "from": "NEGATIVE"
+        },
+        {
+          "at": "2026-10-08T07:13:30.145Z",
+          "category": "cashback",
+          "amount": 50,
+          "from": "NEGATIVE"
+        },
+        {
+          "at": "2026-10-08T07:27:25.030Z",
+          "category": "cashback",
+          "amount": 50,
+          "from": "NEGATIVE"
+        },
+        {
+          "at": "2026-10-08T07:59:20.140Z",
+          "category": "cashback",
+          "amount": 22.49,
+          "from": "NEGATIVE"
+        },
+        {
+          "at": "2026-10-08T09:15:21.712Z",
+          "category": "cashback",
+          "amount": 20,
+          "from": "NEGATIVE"
+        }
+      ],
+      "action": "RESET_DEMO",
+      "reason": "demo store: remove unexplained ₹35000; its real history is ₹-242.49 (cashback paid from the demo seed), so the wallet is reset to ₹0",
+      "walletUpdatedAt": "2026-10-08T09:15:21.491Z",
+      "coinPaymentsReclassified": null,
+      "adjustments": [
+        {
+          "kind": "UNRECORDED_OPENING_BALANCE",
+          "amount": 35000
+        },
+        {
+          "kind": "DEMO_SEED_REMOVED",
+          "amount": -35000
+        },
+        {
+          "kind": "NEGATIVE_HISTORY_WRITTEN_OFF",
+          "amount": 242.49
+        }
+      ]
+    },
+    {
+      "walletId": "6abb5aa33fb2c05f485625bb",
+      "vendorId": "6abb5a123fb2c05f485625a0",
+      "zeebacId": "ZBV-5706",
+      "storeName": "Himanshu",
+      "currentBalance": 1802.05,
+      "historyNet": 1802.05,
+      "unexplained": 0,
+      "alreadyMigrated": false,
+      "proposed": {
+        "balance": 1802.05,
+        "purchasedPoints": 180.55,
+        "earnedCoins": 1029.5,
+        "cashEarnings": 592
+      },
+      "adjustment": 0,
+      "overflow": [],
+      "action": "MIGRATE",
+      "reason": "history matches balance",
+      "walletUpdatedAt": "2026-11-30T09:42:13.615Z",
+      "coinPaymentsReclassified": {
+        "count": 5,
+        "amount": 500
+      }
+    },
+    {
+      "walletId": "6abe36da86b8a0db2d366746",
+      "vendorId": "6abe1c2132c6df765beafccf",
+      "zeebacId": "ZBV-2500",
+      "storeName": "Shree Shyama",
+      "currentBalance": 245,
+      "historyNet": 245,
+      "unexplained": 0,
+      "alreadyMigrated": false,
+      "proposed": {
+        "balance": 245,
+        "purchasedPoints": 0,
+        "earnedCoins": 245,
+        "cashEarnings": 0
+      },
+      "adjustment": 0,
+      "overflow": [],
+      "action": "MIGRATE",
+      "reason": "history matches balance",
+      "walletUpdatedAt": "2026-10-08T09:58:53.030Z",
+      "coinPaymentsReclassified": {
+        "count": 1,
+        "amount": 250
+      }
+    },
+    {
+      "walletId": "6abe82ac3d1cd0e37c5f36a4",
+      "vendorId": "6abe81da3d1cd0e37c5f367b",
+      "zeebacId": "ZBV-8326",
+      "storeName": "Raj",
+      "currentBalance": 3926,
+      "historyNet": 3926,
+      "unexplained": 0,
+      "alreadyMigrated": false,
+      "proposed": {
+        "balance": 3926,
+        "purchasedPoints": 3926,
+        "earnedCoins": 0,
+        "cashEarnings": 0
+      },
+      "adjustment": 0,
+      "overflow": [],
+      "action": "MIGRATE",
+      "reason": "history matches balance",
+      "walletUpdatedAt": "2026-10-01T16:00:32.069Z",
+      "coinPaymentsReclassified": null
+    },
+    {
+      "walletId": "6abf770143150cce5cbe4f30",
+      "vendorId": "6abf767543150cce5cbe4f02",
+      "zeebacId": "ZBV6165",
+      "storeName": "Neo",
+      "currentBalance": 9931,
+      "historyNet": 9931,
+      "unexplained": 0,
+      "alreadyMigrated": false,
+      "proposed": {
+        "balance": 9931,
+        "purchasedPoints": 4151,
+        "earnedCoins": 0,
+        "cashEarnings": 5780
+      },
+      "adjustment": 0,
+      "overflow": [],
+      "action": "MIGRATE",
+      "reason": "history matches balance",
+      "walletUpdatedAt": "2026-10-16T03:36:27.024Z",
+      "coinPaymentsReclassified": null
+    },
+    {
+      "walletId": "6afbb5389ce6b80846885081",
+      "vendorId": "6af827d4ffd2df9d77f9cd3b",
+      "zeebacId": "ZBV6814",
+      "storeName": "Haldiram",
+      "currentBalance": 0,
+      "historyNet": 0,
+      "unexplained": 0,
+      "alreadyMigrated": false,
+      "proposed": {
+        "balance": 0,
+        "purchasedPoints": 0,
+        "earnedCoins": 0,
+        "cashEarnings": 0
+      },
+      "adjustment": 0,
+      "overflow": [],
+      "action": "MIGRATE",
+      "reason": "history matches balance",
+      "walletUpdatedAt": "2026-11-17T02:00:24.378Z",
+      "coinPaymentsReclassified": null
+    },
+    {
+      "walletId": "6afc8862a449a29e7dfc125e",
+      "vendorId": "6afc8753a449a29e7dfc122d",
+      "zeebacId": "ZBV8565",
+      "storeName": "Crystal cafe & restaurant",
+      "currentBalance": 0,
+      "historyNet": 0,
+      "unexplained": 0,
+      "alreadyMigrated": false,
+      "proposed": {
+        "balance": 0,
+        "purchasedPoints": 0,
+        "earnedCoins": 0,
+        "cashEarnings": 0
+      },
+      "adjustment": 0,
+      "overflow": [],
+      "action": "MIGRATE",
+      "reason": "history matches balance",
+      "walletUpdatedAt": "2026-11-17T17:01:22.468Z",
+      "coinPaymentsReclassified": null
+    },
+    {
+      "walletId": "6b0d07cf8ae93d6752356b32",
+      "vendorId": "6b0d05a355c80eea10487d55",
+      "zeebacId": "ZBV3429",
+      "storeName": "Good store",
+      "currentBalance": 1000,
+      "historyNet": 1000,
+      "unexplained": 0,
+      "alreadyMigrated": true,
+      "proposed": null,
+      "adjustment": 0,
+      "overflow": [],
+      "action": "SKIP",
+      "reason": "already migrated",
+      "walletUpdatedAt": "2026-11-30T08:46:32.487Z",
+      "coinPaymentsReclassified": null
+    },
+    {
+      "walletId": "6b1a43abcb85c1f1fb7a9d97",
+      "vendorId": "6b1a3d7528cdd497478ad12d",
+      "zeebacId": "ZBV5062",
+      "storeName": "Sakshi kirana store",
+      "currentBalance": 1000,
+      "historyNet": 1000,
+      "unexplained": 0,
+      "alreadyMigrated": true,
+      "proposed": null,
+      "adjustment": 0,
+      "overflow": [],
+      "action": "SKIP",
+      "reason": "already migrated",
+      "walletUpdatedAt": "2026-12-10T06:16:11.915Z",
+      "coinPaymentsReclassified": null
+    },
+    {
+      "walletId": "6b1fc408cb85c1f1fb7ba60b",
+      "vendorId": "6b1fc20bcdb1bd6f9cd14b5f",
+      "zeebacId": "ZBV1705",
+      "storeName": "Test brand",
+      "currentBalance": 1000,
+      "historyNet": 1000,
+      "unexplained": 0,
+      "alreadyMigrated": true,
+      "proposed": null,
+      "adjustment": 0,
+      "overflow": [],
+      "action": "SKIP",
+      "reason": "already migrated",
+      "walletUpdatedAt": "2026-12-14T10:25:12.123Z",
+      "coinPaymentsReclassified": null
+    }
+  ]
+}

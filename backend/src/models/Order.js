@@ -66,6 +66,9 @@ const orderItemSchema = new mongoose.Schema(
     priceIncludesGst: { type: Boolean, default: false },
     // The line value excluding tax — the taxable value on the invoice.
     taxableValue: { type: Number, default: 0, min: 0 },
+    // Units of this line already returned, so a second request cannot return
+    // more than was delivered.
+    returnedQuantity: { type: Number, default: 0, min: 0 },
     image: {
       type: String,
       get: sanitizeMediaUrl,
@@ -205,6 +208,16 @@ const orderSchema = new mongoose.Schema(
     // false when the seller is not GST-registered: no GST is collected and the
     // invoice must be issued as a bill of supply.
     gstRegisteredSeller: { type: Boolean, default: false },
+    // ── Returns ──
+    // Rolled up from this order's ReturnRequests, for list screens that must
+    // not fan out into the returns collection.
+    returnSummary: {
+      hasReturn: { type: Boolean, default: false },
+      activeReturnId: { type: mongoose.Schema.Types.ObjectId, ref: 'ReturnRequest' },
+      returnedAmount: { type: Number, default: 0, min: 0 },
+      lastStatus: String,
+      updatedAt: Date,
+    },
     // Gross bill total (itemTotal + deliveryCharge + packagingCharge + taxAmount)
     totalAmount: {
       type: Number,
@@ -251,6 +264,21 @@ const orderSchema = new mongoose.Schema(
       type: String,
       enum: ['delivery', 'pickup'],
       default: 'delivery',
+    },
+    // Where to collect a store-pickup order. Snapshotted at checkout so the
+    // customer is directed to the address that was in force when they ordered,
+    // even if the store later edits its profile.
+    storeLocation: {
+      fullAddress: String,
+      landmark: String,
+      city: String,
+      state: String,
+      pincode: String,
+      phone: String,
+      // [longitude, latitude] — used for the directions link.
+      coordinates: { type: [Number], default: undefined },
+      // Opening hours text shown next to the address.
+      hours: String,
     },
     deliverySchedule: {
       deliveryType: {

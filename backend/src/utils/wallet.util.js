@@ -24,23 +24,31 @@ export class DuplicatePaymentError extends Error {
 }
 
 // ─── Vendor coin buckets ──────────────────────────────────────────────────────
-// A vendor wallet with bucketsVersion >= 1 keeps three separate balances:
+// A bucketed vendor wallet keeps four separate balances:
+//   welcomeCoins    – one-time promotional coins granted by admin (cashback only)
 //   purchasedPoints – coins bought from Zeebac (Razorpay / admin-approved UPI)
 //   earnedCoins     – coins customers spent at this store (never withdrawable)
 //   cashEarnings    – real money received from customers / merchants (never used for cashback)
-// balance is always purchasedPoints + earnedCoins + cashEarnings and can never go negative.
+// balance is always the sum of all four and can never go negative.
 // Wallets with bucketsVersion 0 (not migrated yet) keep the old single-balance behaviour.
 
-export const BUCKETS = ['purchasedPoints', 'earnedCoins', 'cashEarnings'];
+export const BUCKETS = ['welcomeCoins', 'purchasedPoints', 'earnedCoins', 'cashEarnings'];
+// Buckets that fund customer cashback, and can never be turned into money.
+export const CASHBACK_BUCKETS = ['welcomeCoins', 'earnedCoins', 'purchasedPoints'];
+// Buckets that can be withdrawn as real money.
+export const WITHDRAWABLE_BUCKETS = ['cashEarnings', 'purchasedPoints'];
 
-// Coins used for customer cashback: earned first, then purchased. Cash earnings never.
+// Coins used for customer cashback. Free promotional coins are spent first, then
+// coins customers brought in, and only then coins the seller paid for.
 const COIN_DEBIT_CATEGORIES = new Set(['cashback', 'cashback_payout']);
 // Everything else a vendor pays (subscription, fees, withdrawals, merchant payments) is money:
-// cash earnings first, then purchased coins. Earned coins are never converted to money.
-const COIN_ORDER = ['earnedCoins', 'purchasedPoints'];
+// cash earnings first, then purchased coins. Earned and welcome coins are never
+// converted to money.
+const COIN_ORDER = ['welcomeCoins', 'earnedCoins', 'purchasedPoints'];
 const MONEY_ORDER = ['cashEarnings', 'purchasedPoints'];
 
 const CREDIT_BUCKET_BY_CATEGORY = {
+  welcome_bonus: 'welcomeCoins', // one-time promotional grant, tracked on its own
   settlement: 'purchasedPoints', // Razorpay coin top-up (and legacy withdrawal-reject refund — callers pass an explicit split)
   reserve_topup: 'purchasedPoints', // admin-approved UPI coin top-up
   cashin: 'purchasedPoints', // Razorpay webhook top-up
@@ -71,10 +79,11 @@ const findOrCreateVendorWallet = async ({ ownerId, ownerZeebacId, session }) => 
         ownerType: 'Vendor',
         ownerZeebacId: ownerZeebacId || 'VENDOR',
         balance: 0,
+        welcomeCoins: 0,
         purchasedPoints: 0,
         earnedCoins: 0,
         cashEarnings: 0,
-        bucketsVersion: 1,
+        bucketsVersion: 2,
       },
     },
     { returnDocument: 'after', upsert: true, session }
@@ -86,41 +95,63 @@ const findOrCreateVendorWallet = async ({ ownerId, ownerZeebacId, session }) => 
  * Returns { wallet(after), taken, split } or null when nothing could be taken.
  */
 const bucketDebit = async ({ walletId, amount, order, session, take = 'all' }) => {
-  const [b1, b2] = order;
-  const f1 = { $ifNull: [`$${b1}`, 0] };
-  const f2 = { $ifNull: [`$${b2}`, 0] };
-  const avail = { $add: [f1, f2] };
+  // Drains `order` in sequence: each bucket gives what it can until the amount
+  // is met. Works for any number of buckets — the coin path now has three.
+  const orig = order.map((_, i) => `$__o${i}`);
+  const f = order.map((b) => ({ $ifNull: [`$${b}`, 0] }));
+  const avail = { $add: f };
   const takeExpr = take === 'all' ? amount : { $min: [amount, avail] };
   const filter =
     take === 'all'
       ? { _id: walletId, $expr: { $gte: [avail, amount] } }
       : { _id: walletId, $expr: { $gt: [avail, 0] } };
+
+  // Snapshot the originals first: later stages must not read a bucket they have
+  // already rewritten.
+  const snapshot = { __take: takeExpr };
+  order.forEach((_, i) => { snapshot[`__o${i}`] = f[i]; });
+
+  // One stage per bucket: take min(what it holds, what is still owed).
+  const takeStages = order.map((_, i) => {
+    const alreadyTaken = i === 0 ? 0 : { $add: order.slice(0, i).map((__, j) => `$__t${j}`) };
+    return { $set: { [`__t${i}`]: { $min: [orig[i], { $subtract: ['$__take', alreadyTaken] }] } } };
+  });
+
+  const applied = {
+    balance: { $round: [{ $subtract: [{ $ifNull: ['$balance', 0] }, '$__take'] }, 2] },
+    totalWithdrawn: { $round: [{ $add: [{ $ifNull: ['$totalWithdrawn', 0] }, '$__take'] }, 2] },
+  };
+  order.forEach((b, i) => {
+    applied[b] = { $round: [{ $subtract: [orig[i], `$__t${i}`] }, 2] };
+  });
+
   const before = unwrap(
     await Wallet.collection.findOneAndUpdate(
       filter,
       [
-        { $set: { __take: takeExpr } },
-        { $set: { __t1: { $min: [f1, '$__take'] } } },
-        {
-          $set: {
-            [b1]: { $round: [{ $subtract: [f1, '$__t1'] }, 2] },
-            [b2]: { $round: [{ $subtract: [f2, { $subtract: ['$__take', '$__t1'] }] }, 2] },
-            balance: { $round: [{ $subtract: [{ $ifNull: ['$balance', 0] }, '$__take'] }, 2] },
-            totalWithdrawn: { $round: [{ $add: [{ $ifNull: ['$totalWithdrawn', 0] }, '$__take'] }, 2] },
-          },
-        },
-        { $unset: ['__take', '__t1'] },
+        { $set: snapshot },
+        ...takeStages,
+        { $set: applied },
+        { $unset: ['__take', ...order.map((_, i) => `__o${i}`), ...order.map((_, i) => `__t${i}`)] },
       ],
       { returnDocument: 'before', session, includeResultMetadata: false }
     )
   );
   if (!before) return null;
-  const a1 = Number(before[b1]) || 0;
-  const a2 = Number(before[b2]) || 0;
-  const taken = r2(take === 'all' ? amount : Math.min(amount, a1 + a2));
-  const t1 = r2(Math.min(a1, taken));
-  const split = { [b1]: t1, [b2]: r2(taken - t1) };
-  const after = { ...before, [b1]: r2(a1 - t1), [b2]: r2(a2 - (taken - t1)), balance: r2((Number(before.balance) || 0) - taken) };
+
+  // Recompute the same split in JS so callers get the per-bucket breakdown.
+  const held = order.map((b) => Number(before[b]) || 0);
+  const totalHeld = held.reduce((x, y) => x + y, 0);
+  const taken = r2(take === 'all' ? amount : Math.min(amount, totalHeld));
+  let remaining = taken;
+  const split = {};
+  const after = { ...before, balance: r2((Number(before.balance) || 0) - taken) };
+  order.forEach((b, i) => {
+    const t = r2(Math.min(held[i], remaining));
+    remaining = r2(remaining - t);
+    split[b] = t;
+    after[b] = r2(held[i] - t);
+  });
   return { wallet: after, taken, split };
 };
 
@@ -367,22 +398,47 @@ const emitVendorMoneyCredited = (payload) => {
   }
 };
 
-/** Read-only view of a vendor wallet's buckets. */
+/**
+ * Read-only view of a vendor wallet's buckets, as the wallet screen shows them.
+ *
+ * `cashbackFund` is the number that actually matters for issuing cashback: the
+ * sum of every coin bucket that may fund it. `withdrawable` is real money only.
+ * The two never overlap except for purchased coins, which can go either way.
+ */
 export const getVendorCoinSummary = (wallet) => {
   const bucketed = isBucketed(wallet);
+  const welcome = r2(wallet?.welcomeCoins || 0);
   const purchased = r2(wallet?.purchasedPoints || 0);
   const earned = r2(wallet?.earnedCoins || 0);
   const cash = r2(wallet?.cashEarnings || 0);
+  const balance = r2(wallet?.balance || 0);
+  // A legacy wallet has one undifferentiated balance; report it as such rather
+  // than inventing a split that its history does not support.
+  const bucketSum = r2(welcome + purchased + earned + cash);
+
   return {
     bucketed,
-    balance: r2(wallet?.balance || 0),
+    balance,
+    welcomeCoins: bucketed ? welcome : null,
     purchasedCoins: bucketed ? purchased : null,
     earnedCoins: bucketed ? earned : null,
     cashEarnings: bucketed ? cash : null,
-    cashbackCoinsAvailable: bucketed ? r2(purchased + earned) : r2(Math.max(0, wallet?.balance || 0)),
-    withdrawable: bucketed ? r2(purchased + cash) : r2(Math.max(0, wallet?.balance || 0)),
+    // What can be spent on customer cashback right now.
+    cashbackFund: bucketed ? r2(welcome + earned + purchased) : r2(Math.max(0, balance)),
+    // Same number under its previous name, kept so existing callers keep working.
+    cashbackCoinsAvailable: bucketed ? r2(welcome + earned + purchased) : r2(Math.max(0, balance)),
+    withdrawable: bucketed ? r2(purchased + cash) : r2(Math.max(0, balance)),
+    // Coins that can never become money, shown so the seller is not misled.
+    nonWithdrawableCoins: bucketed ? r2(welcome + earned) : 0,
+    // True when balance disagrees with its buckets — an unmigrated or corrupted
+    // wallet. Callers surface it rather than silently showing a wrong number.
+    invariantOk: !bucketed || Math.abs(bucketSum - balance) < 0.01,
+    bucketSum: bucketed ? bucketSum : null,
   };
 };
+
+/** Legacy alias: the old name for the cashback fund. */
+export const cashbackFundOf = (wallet) => getVendorCoinSummary(wallet).cashbackFund;
 
 // Reserves a gateway payment id so it can only ever be credited once. Call
 // this first, inside the session, before doing anything else with a

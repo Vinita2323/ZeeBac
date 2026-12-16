@@ -90,7 +90,7 @@ describe('Penalty calculation rules', () => {
   });
 });
 
-describe('Customer cancel (only before the store accepts)', () => {
+describe('Customer cancel (window depends on the merchant type)', () => {
   it('PLACED order: cancelled, no points deducted, redeemed points returned', async () => {
     const o = await setup({ status: 'PLACED', balance: 0, pointsRedeemed: 30 });
     const res = makeRes();
@@ -101,9 +101,24 @@ describe('Customer cancel (only before the store accepts)', () => {
     expect((await Order.findById(o._id)).orderStatus).toBe('CANCELLED');
   });
 
-  it('after the store accepts (any later stage) the customer cannot cancel', async () => {
+  // Client decision (14 Dec 2026): every merchant except instant food lets the
+  // customer cancel until a rider actually has the parcel.
+  it('a non-restaurant customer can still cancel after the store accepts', async () => {
+    for (const st of ['CONFIRMED', 'PREPARING', 'READY_FOR_PICKUP']) {
+      const o = await setup({ status: st, balance: 0, category: 'Groceries & Supermarkets' });
+      const preview = makeRes();
+      await getCustomerCancelPreview({ params: { orderId: o.orderId }, user: { id: String(o.customerId) } }, preview);
+      expect(preview.body.data.canCancel).toBe(true);
+      const res = makeRes();
+      await cancelOrderByCustomer({ params: { orderId: o.orderId }, user: { id: String(o.customerId) }, body: {} }, res);
+      expect(res.statusCode).toBe(200);
+      expect((await Order.findById(o._id)).orderStatus).toBe('CANCELLED');
+    }
+  });
+
+  it('a restaurant customer cannot cancel once the kitchen has the order', async () => {
     for (const st of ['CONFIRMED', 'PREPARING', 'OUT_FOR_DELIVERY']) {
-      const o = await setup({ status: st, balance: 0 });
+      const o = await setup({ status: st, balance: 0, category: 'Restaurants & Cafes' });
       const preview = makeRes();
       await getCustomerCancelPreview({ params: { orderId: o.orderId }, user: { id: String(o.customerId) } }, preview);
       expect(preview.body.data.canCancel).toBe(false);
@@ -113,6 +128,16 @@ describe('Customer cancel (only before the store accepts)', () => {
       expect(res.body.code).toBe('STORE_ALREADY_ACCEPTED');
       expect((await Order.findById(o._id)).orderStatus).toBe(st);
       expect(await balanceOf(o.customerId)).toBe(0);
+    }
+  });
+
+  it('nobody can cancel once a rider already has the parcel', async () => {
+    for (const st of ['RIDER_ASSIGNED', 'OUT_FOR_DELIVERY']) {
+      const o = await setup({ status: st, balance: 0, category: 'Groceries & Supermarkets' });
+      const res = makeRes();
+      await cancelOrderByCustomer({ params: { orderId: o.orderId }, user: { id: String(o.customerId) }, body: {} }, res);
+      expect(res.statusCode).toBe(400);
+      expect((await Order.findById(o._id)).orderStatus).toBe(st);
     }
   });
 

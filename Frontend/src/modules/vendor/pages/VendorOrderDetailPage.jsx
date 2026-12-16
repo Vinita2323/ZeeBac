@@ -353,6 +353,15 @@ export default function VendorOrderDetailPage() {
     'ARRIVED_AT_CUSTOMER',
     'DELIVERED',
   ].includes(order.orderStatus);
+  const isPickupOrder = order.fulfillmentType === 'pickup';
+  // Where a self-pickup order stands at the counter:
+  //   0 = still being packed, 1 = packed, payment outstanding, 2 = paid, ready to hand over
+  const pickupStep = !['READY_FOR_PICKUP'].includes(order.orderStatus)
+    ? 0
+    : order.paymentStatus !== 'PAID'
+    ? 1
+    : 2;
+
   const pickupOtp =
     order.pickupOtp ||
     order.riderDetails?.pickupOtp ||
@@ -437,11 +446,33 @@ export default function VendorOrderDetailPage() {
               >
                 {order.orderStatus}
               </span>
+              {/* Fulfilment method, beside the status — a pickup order needs no
+                  rider, so this must not be buried in the sub-line. */}
+              <span
+                className={`px-2 py-1 rounded-full text-[10px] font-black uppercase tracking-wide inline-flex items-center gap-1 ${
+                  order.fulfillmentType === 'pickup'
+                    ? 'bg-amber-100 text-amber-900'
+                    : 'bg-indigo-100 text-indigo-900'
+                }`}
+              >
+                <span className="material-symbols-outlined text-[13px]">
+                  {order.fulfillmentType === 'pickup' ? 'storefront' : 'two_wheeler'}
+                </span>
+                <span>{order.fulfillmentType === 'pickup' ? 'Self Pickup' : 'Rider Delivery'}</span>
+              </span>
             </div>
             <p className="text-[12px] text-slate-500 mt-0.5">
-              {order.createdAt ? formatOrderTime(order.createdAt) : ''} •{' '}
-              {order.fulfillmentType === 'pickup' ? 'Counter Pickup' : 'Rider Delivery'} •{' '}
-              {order.paymentMethod} ({order.paymentStatus})
+              {order.createdAt ? formatOrderTime(order.createdAt) : ''} • {order.paymentMethod} (
+              {order.paymentStatus})
+            </p>
+            <p
+              className={`text-[11.5px] font-semibold mt-1 ${
+                order.fulfillmentType === 'pickup' ? 'text-amber-800' : 'text-indigo-800'
+              }`}
+            >
+              {order.fulfillmentType === 'pickup'
+                ? 'The customer chose to collect this order from your counter. Do not dispatch a rider.'
+                : 'The customer chose home delivery. A rider will collect this order from your store.'}
             </p>
           </div>
         </div>
@@ -456,8 +487,101 @@ export default function VendorOrderDetailPage() {
         </div>
       </div>
 
-      {/* Store Pickup OTP Card */}
-      {!isDelivered && !isCancelled && (
+      {/* ── SELF PICKUP: what the store does next ── */}
+      {isPickupOrder && !isDelivered && !isCancelled && (
+        <div className="bg-gradient-to-r from-amber-50 to-orange-50 border-2 border-amber-300 rounded-2xl p-4 space-y-3">
+          <div className="flex items-center gap-2.5">
+            <div className="w-10 h-10 rounded-2xl bg-amber-500 text-white flex items-center justify-center shrink-0">
+              <span className="material-symbols-outlined text-[22px]">storefront</span>
+            </div>
+            <div>
+              <p className="font-display font-black text-[14px] text-amber-950">Self Pickup — Counter Handover</p>
+              <p className="text-[11.5px] text-amber-900">
+                The customer collects this order themselves. No rider is involved.
+              </p>
+            </div>
+          </div>
+
+          {/* Where the order is in the counter flow */}
+          <div className="grid grid-cols-3 gap-2">
+            {[
+              { key: 'pack', label: '1. Pack Order', done: pickupStep > 0, active: pickupStep === 0, icon: 'inventory_2' },
+              { key: 'pay', label: '2. Collect Payment', done: pickupStep > 1, active: pickupStep === 1, icon: 'payments' },
+              { key: 'hand', label: '3. Verify & Hand Over', done: false, active: pickupStep === 2, icon: 'verified' },
+            ].map((st) => (
+              <div
+                key={st.key}
+                className={`rounded-xl px-2 py-2 text-center border ${
+                  st.done
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : st.active
+                    ? 'bg-white border-amber-400 text-amber-900 ring-2 ring-amber-300'
+                    : 'bg-white/60 border-slate-200 text-slate-400'
+                }`}
+              >
+                <span className="material-symbols-outlined text-[18px] block">
+                  {st.done ? 'check_circle' : st.icon}
+                </span>
+                <span className="text-[10.5px] font-bold leading-tight block mt-0.5">{st.label}</span>
+              </div>
+            ))}
+          </div>
+
+          {/* The one thing to do right now */}
+          <div className="bg-white rounded-xl border border-amber-200 p-3">
+            {pickupStep === 0 ? (
+              <p className="text-[12px] text-slate-700">
+                <strong className="text-slate-900">Next:</strong> pack the order, then press{' '}
+                <strong>Mark Ready for Pickup</strong> below. The customer is told to come to the counter.
+              </p>
+            ) : pickupStep === 1 ? (
+              <div className="space-y-2">
+                <p className="text-[12px] text-slate-700">
+                  <strong className="text-slate-900">Next:</strong> collect ₹
+                  {Number(order.finalPayableAmount || 0).toFixed(2)} at the counter (cash or UPI QR) and confirm it.
+                </p>
+                <button
+                  disabled={isProcessing}
+                  onClick={() => setBillingOrder(order)}
+                  className="w-full sm:w-auto py-2.5 px-4 rounded-xl bg-purple-700 hover:bg-purple-800 text-white font-bold text-[12.5px] inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <span className="material-symbols-outlined text-[16px]">receipt_long</span>
+                  <span>
+                    {order.storeBill?.status === 'GENERATED' ? 'Bill Generated · Collect Payment' : 'Generate Bill'}
+                  </span>
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <p className="text-[12px] text-slate-700">
+                  <strong className="text-slate-900">Next:</strong> ask the customer to read out the 4-digit pickup
+                  code from their app, type it in to verify, and hand over the parcel.
+                </p>
+                <button
+                  disabled={isProcessing}
+                  onClick={() => {
+                    setPickupHandover({
+                      orderId: order.orderId,
+                      customerName: order.customerName || order.customerId?.name || 'Customer',
+                    });
+                    setPickupCode('');
+                    setPickupCodeError('');
+                  }}
+                  className="w-full sm:w-auto py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[12.5px] inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <span className="material-symbols-outlined text-[16px]">verified</span>
+                  <span>Verify Code &amp; Hand Over</span>
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Rider handover code — DELIVERY orders only. A self-pickup order never
+          involves a rider, so showing the rider's code there only confuses the
+          store: the code that matters is the customer's, which they must ASK for. */}
+      {!isDelivered && !isCancelled && !isPickupOrder && (
         <div className="bg-gradient-to-r from-amber-50 to-orange-50 border-2 border-amber-300 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="w-11 h-11 rounded-2xl bg-amber-500 text-white flex items-center justify-center shrink-0">

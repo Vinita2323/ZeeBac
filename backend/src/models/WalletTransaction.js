@@ -25,7 +25,7 @@ const walletTransactionSchema = new mongoose.Schema(
     category: {
       type: String,
       required: true,
-      enum: ['cashback', 'cashout', 'refund', 'settlement', 'welcome_bonus', 'referral_bonus', 'scratch_card_reward', 'payment_received', 'withdrawal', 'cashback_payout', 'cashback_earned', 'purchase', 'subscription', 'mobile_recharge', 'platform_fee', 'recharge', 'reserve_topup', 'order_payment', 'extra_order_fee', 'extra_order_fee_reversal', 'cancellation_penalty', 'cashin', 'points_redeemed', 'migration_adjustment'],
+      enum: ['cashback', 'cashout', 'refund', 'settlement', 'welcome_bonus', 'referral_bonus', 'scratch_card_reward', 'payment_received', 'withdrawal', 'cashback_payout', 'cashback_earned', 'purchase', 'subscription', 'mobile_recharge', 'platform_fee', 'recharge', 'reserve_topup', 'order_payment', 'extra_order_fee', 'extra_order_fee_reversal', 'cancellation_penalty', 'cashin', 'points_redeemed', 'migration_adjustment', 'return_reversal'],
     },
     amount: {
       type: Number,
@@ -42,7 +42,7 @@ const walletTransactionSchema = new mongoose.Schema(
     },
     referenceType: {
       type: String,
-      enum: ['Transaction', 'CashbackRequest', 'Cashout', 'Referral', 'WithdrawalRequest', 'SubscriptionPayment', 'Recharge', 'Order'],
+      enum: ['Transaction', 'CashbackRequest', 'Cashout', 'Referral', 'WithdrawalRequest', 'SubscriptionPayment', 'Recharge', 'Order', 'ReturnRequest'],
     },
     // External Gateway info (for recharges via Razorpay etc.)
     gatewayName: {

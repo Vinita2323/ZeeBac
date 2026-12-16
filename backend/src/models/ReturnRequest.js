@@ -1,0 +1,277 @@
+import mongoose from 'mongoose';
+import { sanitizeMediaUrl } from '../utils/urlSanitizer.util.js';
+
+/**
+ * A customer's request to return part or all of a delivered order.
+ *
+ * Lifecycle (see RETURN_STATUS_FLOW below), in two shapes:
+ *
+ *   RIDER — "get it picked up from home", chosen by the customer, who pays the
+ *   admin-set pickup fee up front through Razorpay:
+ *     REQUESTED → APPROVED → RIDER_ASSIGNED → PICKED_UP → HANDED_TO_SELLER
+ *               → QUALITY_CHECKED → REFUND_INITIATED → COMPLETED
+ *
+ *   IN_STORE — "return at store", chosen by the customer, free:
+ *     REQUESTED → APPROVED → HANDED_TO_SELLER
+ *               → QUALITY_CHECKED → REFUND_INITIATED → COMPLETED
+ *     The customer carries the item to the shop and reads out pickup.customerOtp
+ *     at the counter; the seller verifies it and books it in. No rider exists, so
+ *     RIDER_ASSIGNED and PICKED_UP are skipped entirely.
+ *
+ * The customer picks the mode when raising the return. Both the mode and the fee
+ * are frozen onto the request at that moment and never change afterwards.
+ *
+ *   REQUESTED → REJECTED        (seller/admin declines)
+ *   any stage → CANCELLED       (customer withdraws before handover)
+ *
+ * Money rule: whoever held the customer's money refunds it. An online order was
+ * captured by admin through Razorpay, so admin refunds to source; a COD order's
+ * cash sat with the seller, so the customer's wallet is credited and the
+ * seller's ledger is debited by the same amount.
+ */
+
+const returnItemSchema = new mongoose.Schema(
+  {
+    productId: { type: mongoose.Schema.Types.ObjectId, ref: 'Product' },
+    name: { type: String, required: true },
+    image: { type: String, get: sanitizeMediaUrl },
+    sku: { type: String, default: '' },
+    variant: { type: String, default: '' },
+    // Unit price actually charged on the order line.
+    price: { type: Number, required: true, min: 0 },
+    // How many units of that line are coming back (≤ the delivered quantity).
+    quantity: { type: Number, required: true, min: 1 },
+    // Money for these units: line value + the GST that was charged on them.
+    lineRefund: { type: Number, default: 0, min: 0 },
+    taxRefund: { type: Number, default: 0, min: 0 },
+    // Cashback points credited for these units, reversed on completion.
+    pointsReversal: { type: Number, default: 0, min: 0 },
+    // Condition recorded by the seller at quality check.
+    qcResult: {
+      type: String,
+      enum: ['PENDING', 'PASSED', 'FAILED'],
+      default: 'PENDING',
+    },
+    qcNote: { type: String, default: '', maxlength: 300 },
+  },
+  { _id: false, toJSON: { getters: true }, toObject: { getters: true } }
+);
+
+export const RETURN_STATUS_FLOW = {
+  REQUESTED: ['APPROVED', 'REJECTED', 'CANCELLED'],
+  // HANDED_TO_SELLER is the IN_STORE shortcut: no rider, the customer walks it in.
+  APPROVED: ['RIDER_ASSIGNED', 'HANDED_TO_SELLER', 'CANCELLED'],
+  RIDER_ASSIGNED: ['PICKED_UP', 'APPROVED', 'CANCELLED'], // back to APPROVED if the rider drops it
+  PICKED_UP: ['HANDED_TO_SELLER'],
+  HANDED_TO_SELLER: ['QUALITY_CHECKED'],
+  QUALITY_CHECKED: ['REFUND_INITIATED', 'REJECTED'], // rejected here = failed QC
+  REFUND_INITIATED: ['COMPLETED'],
+  COMPLETED: [],
+  REJECTED: [],
+  CANCELLED: [],
+};
+
+const returnRequestSchema = new mongoose.Schema(
+  {
+    returnId: { type: String, unique: true, index: true },
+    orderId: { type: mongoose.Schema.Types.ObjectId, ref: 'Order', required: true, index: true },
+    orderCode: { type: String, index: true },
+    customerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    customerName: String,
+    customerPhone: String,
+    vendorId: { type: mongoose.Schema.Types.ObjectId, ref: 'Vendor', required: true, index: true },
+    storeName: String,
+
+    items: {
+      type: [returnItemSchema],
+      validate: {
+        validator: (v) => Array.isArray(v) && v.length > 0,
+        message: 'A return must name at least one item',
+      },
+    },
+
+    // ── Why it is coming back ──
+    reason: {
+      type: String,
+      required: true,
+      enum: [
+        'DAMAGED',
+        'WRONG_ITEM',
+        'MISSING_ITEM',
+        'QUALITY_ISSUE',
+        'EXPIRED',
+        'SIZE_FIT_ISSUE',
+        'NOT_AS_DESCRIBED',
+        'OTHER',
+      ],
+    },
+    reasonNote: { type: String, default: '', maxlength: 500 },
+    // Proof uploaded by the customer. The rider is shown these next to the real
+    // product image so they can cross-check what they are collecting.
+    images: [{ type: String, get: sanitizeMediaUrl }],
+
+    status: {
+      type: String,
+      enum: Object.keys(RETURN_STATUS_FLOW),
+      default: 'REQUESTED',
+      index: true,
+    },
+
+    // ── Money ──
+    refund: {
+      // itemsAmount + taxAmount (+ deliveryCharge when admin refunds it)
+      itemsAmount: { type: Number, default: 0, min: 0 },
+      taxAmount: { type: Number, default: 0, min: 0 },
+      deliveryRefund: { type: Number, default: 0, min: 0 },
+      // Platform fee charged on the original order. Never refunded — the
+      // platform already rendered its service — but recorded so the customer is
+      // shown plainly why the refund is less than what they paid.
+      platformFeeRetained: { type: Number, default: 0, min: 0 },
+      // Home-pickup fee kept because the pickup was actually performed. It is
+      // refunded instead (see pickupFee.status) when nobody ever collected.
+      pickupFeeRetained: { type: Number, default: 0, min: 0 },
+      totalAmount: { type: Number, default: 0, min: 0 },
+      // Points credited on these items that get reversed when the return completes.
+      pointsReversal: { type: Number, default: 0, min: 0 },
+      // Points the customer had redeemed on these items, returned to them.
+      pointsRefund: { type: Number, default: 0, min: 0 },
+      // Who actually pays: admin captured online money, the seller held COD cash.
+      bearer: { type: String, enum: ['ADMIN', 'SELLER'], default: 'ADMIN' },
+      // ORIGINAL = back to the card/UPI via Razorpay; WALLET = Zeebac wallet credit.
+      method: { type: String, enum: ['ORIGINAL', 'WALLET'], default: 'ORIGINAL' },
+      status: {
+        type: String,
+        enum: ['PENDING', 'PROCESSING', 'COMPLETED', 'FAILED'],
+        default: 'PENDING',
+      },
+      razorpayRefundId: String,
+      failureReason: String,
+      initiatedAt: Date,
+      completedAt: Date,
+    },
+
+    // Where the customer wants the money, collected at request time. Only used
+    // when the refund cannot go back to the original payment method.
+    payoutDestination: {
+      type: { type: String, enum: ['WALLET', 'UPI', 'BANK'], default: 'WALLET' },
+      upiId: { type: String, trim: true },
+      accountHolderName: { type: String, trim: true },
+      accountNumber: { type: String, trim: true },
+      ifscCode: { type: String, trim: true, uppercase: true },
+      bankName: { type: String, trim: true },
+    },
+
+    // ── Review ──
+    review: {
+      decidedBy: { type: String, enum: ['SELLER', 'ADMIN'] },
+      decidedById: mongoose.Schema.Types.ObjectId,
+      decidedAt: Date,
+      note: { type: String, maxlength: 500 },
+      rejectionReason: { type: String, maxlength: 500 },
+    },
+
+    // ── How the item gets back to the seller ──
+    // The customer's own choice, frozen when the request is raised: RIDER = we
+    // collect it from their home for a fee, IN_STORE = they bring it in, free.
+    // Never recomputed, so a later change to the admin fee cannot alter a return
+    // that is already moving.
+    pickupMode: { type: String, enum: ['RIDER', 'IN_STORE'], required: true, index: true },
+
+    // What the customer pays us to collect a RIDER return from their home.
+    // Separate from the original order's delivery charge in every respect: it is
+    // charged now, to admin's Razorpay, and settled against this request alone.
+    pickupFee: {
+      amount: { type: Number, default: 0, min: 0 },
+      status: {
+        type: String,
+        // NOT_APPLICABLE on an in-store return; REFUNDED when we never collected.
+        enum: ['NOT_APPLICABLE', 'PENDING', 'PAID', 'FAILED', 'REFUNDED'],
+        default: 'NOT_APPLICABLE',
+      },
+      razorpayOrderId: String,
+      razorpayPaymentId: String,
+      paidAt: Date,
+      // Credited back when the return is closed before anyone collected it.
+      refundedAt: Date,
+      refundedAmount: { type: Number, default: 0, min: 0 },
+    },
+
+    // Where the customer must take the item, snapshotted for IN_STORE returns so
+    // the address shown to them cannot drift if the seller edits their profile.
+    returnLocation: {
+      storeName: String,
+      fullAddress: String,
+      landmark: String,
+      city: String,
+      state: String,
+      pincode: String,
+      phone: String,
+      // [longitude, latitude] — drives the Get Directions link.
+      coordinates: { type: [Number], default: undefined },
+      hours: String,
+    },
+
+    // ── Pickup ──
+    pickup: {
+      riderId: { type: mongoose.Schema.Types.ObjectId, ref: 'DeliveryPartner' },
+      riderName: String,
+      riderPhone: String,
+      assignedBy: { type: String, enum: ['SELLER', 'ADMIN'] },
+      assignedById: mongoose.Schema.Types.ObjectId,
+      assignedAt: Date,
+      // OTP the CUSTOMER reads out when handing the parcel over: to the rider on
+      // a RIDER return, or to the seller at the counter on an IN_STORE return.
+      customerOtp: String,
+      pickedUpAt: Date,
+      // OTP the SELLER reads out when the rider hands the parcel over.
+      sellerOtp: String,
+      handedOverAt: Date,
+      // Photo the rider takes at collection.
+      proofImage: { type: String, get: sanitizeMediaUrl },
+      // Flat fee paid to the rider for this return, borne by admin.
+      riderEarning: { type: Number, default: 0, min: 0 },
+      riderPaid: { type: Boolean, default: false },
+    },
+
+    // ── Quality check by the seller ──
+    qualityCheck: {
+      checkedAt: Date,
+      checkedById: mongoose.Schema.Types.ObjectId,
+      result: { type: String, enum: ['PASSED', 'PARTIAL', 'FAILED'] },
+      note: { type: String, maxlength: 500 },
+      images: [{ type: String, get: sanitizeMediaUrl }],
+    },
+
+    // Append-only audit trail shown to customer, seller, rider and admin.
+    timeline: [
+      {
+        status: String,
+        at: { type: Date, default: Date.now },
+        by: { type: String, enum: ['CUSTOMER', 'SELLER', 'ADMIN', 'RIDER', 'SYSTEM'] },
+        byId: mongoose.Schema.Types.ObjectId,
+        note: String,
+        _id: false,
+      },
+    ],
+
+    // Window the request was raised against, kept for disputes.
+    deliveredAt: Date,
+    windowExpiresAt: Date,
+  },
+  { timestamps: true, toJSON: { getters: true }, toObject: { getters: true } }
+);
+
+returnRequestSchema.index({ vendorId: 1, status: 1, createdAt: -1 });
+returnRequestSchema.index({ customerId: 1, createdAt: -1 });
+returnRequestSchema.index({ 'pickup.riderId': 1, status: 1 });
+returnRequestSchema.index({ vendorId: 1, pickupMode: 1, status: 1 });
+
+// RET-xxxxxxxxx, mirroring the ZBC- order ids.
+returnRequestSchema.pre('validate', function assignReturnId() {
+  if (!this.returnId) {
+    this.returnId = `RET-${Date.now().toString().slice(-6)}${Math.floor(100 + Math.random() * 900)}`;
+  }
+});
+
+const ReturnRequest = mongoose.model('ReturnRequest', returnRequestSchema);
+export default ReturnRequest;

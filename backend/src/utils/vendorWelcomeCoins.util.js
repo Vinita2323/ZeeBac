@@ -41,7 +41,7 @@ export const grantVendorWelcomeCoins = async (vendorOrId) => {
         ownerZeebacId: vendor.zeebacId,
         amount,
         category: 'welcome_bonus',
-        bucket: 'earnedCoins', // cashback-only coins — never withdrawable
+        bucket: 'welcomeCoins', // promotional, cashback-only — never withdrawable
         description: `Welcome bonus: ${amount} free Zeebac coins to give customer cashback (not convertible to cash)`,
         idempotencyKey: `VENDOR_WELCOME_COINS:${vendorId}`,
       });

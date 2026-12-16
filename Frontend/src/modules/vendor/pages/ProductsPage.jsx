@@ -70,6 +70,10 @@ export default function ProductsPage() {
     priceIncludesGst: false,
     taxType: 'CGST_SGST',
     cessPercentage: 0,
+    // ── Return policy (mirrors Product.returnPolicy on the backend) ──
+    isReturnable: false,
+    returnWindowDays: 7,
+    returnPolicyNote: '',
     cashbackPercentage: currentVendor?.cashbackRate || 5,
     description: '',
     image: null,
@@ -242,6 +246,9 @@ export default function ProductsPage() {
       priceIncludesGst: Boolean(p.taxation?.priceIncludesGst),
       taxType: p.taxation?.taxType === 'IGST' ? 'IGST' : 'CGST_SGST',
       cessPercentage: p.taxation?.cessPercentage ?? 0,
+      isReturnable: p.returnPolicy?.isReturnable === true,
+      returnWindowDays: p.returnPolicy?.returnWindowDays ?? 7,
+      returnPolicyNote: p.returnPolicy?.policyNote || '',
       cashbackPercentage: p.cashbackPercentage || currentVendor?.cashbackRate || 5,
       description: p.description || '',
       image: p.image || null,
@@ -346,6 +353,9 @@ export default function ProductsPage() {
         formData.append('priceIncludesGst', productForm.priceIncludesGst ? 'true' : 'false');
         formData.append('taxType', productForm.taxType || 'CGST_SGST');
         formData.append('cessPercentage', Number(productForm.cessPercentage) || 0);
+        formData.append('isReturnable', productForm.isReturnable ? 'true' : 'false');
+        formData.append('returnWindowDays', Number(productForm.returnWindowDays) || 0);
+        formData.append('returnPolicyNote', (productForm.returnPolicyNote || '').trim());
         formData.append('cashbackPercentage', Number(productForm.cashbackPercentage || 5));
         formData.append('description', productForm.description || '');
         if (productForm.productId) formData.append('productId', productForm.productId);
@@ -1190,6 +1200,90 @@ export default function ProductsPage() {
                             </div>
                           </div>
                         )}
+                      </>
+                    )}
+                  </div>
+
+                  {/* ── RETURN POLICY ─────────────────────────────────── */}
+                  <div className="p-3 bg-emerald-50/50 rounded-2xl border border-emerald-100 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className="material-symbols-outlined text-[18px] text-emerald-700">assignment_return</span>
+                        <span className="text-[11px] font-bold text-slate-700 uppercase tracking-wider">
+                          Return Policy
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={productForm.isReturnable}
+                        onClick={() => updateProductForm('isReturnable', !productForm.isReturnable)}
+                        className={`relative w-11 h-6 rounded-full transition-colors shrink-0 cursor-pointer ${
+                          productForm.isReturnable ? 'bg-emerald-600' : 'bg-slate-300'
+                        }`}
+                      >
+                        <span
+                          className={`absolute top-0.5 w-5 h-5 bg-white rounded-full shadow transition-all ${
+                            productForm.isReturnable ? 'left-[22px]' : 'left-0.5'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    {!productForm.isReturnable ? (
+                      <p className="text-[11px] text-slate-500 bg-white border border-emerald-200 rounded-xl p-2.5">
+                        This product cannot be returned. Customers will not see a return option for it after delivery.
+                      </p>
+                    ) : (
+                      <>
+                        <div>
+                          <label className="text-[10.5px] font-bold text-slate-700 uppercase tracking-wider block mb-1">
+                            Return Window
+                          </label>
+                          <div className="grid grid-cols-4 gap-2">
+                            {[1, 3, 7, 15].map((d) => (
+                              <button
+                                key={d}
+                                type="button"
+                                onClick={() => updateProductForm('returnWindowDays', d)}
+                                className={`h-10 rounded-xl border text-[12px] font-bold cursor-pointer transition-all ${
+                                  Number(productForm.returnWindowDays) === d
+                                    ? 'bg-emerald-600 border-emerald-600 text-white shadow-xs'
+                                    : 'bg-white border-slate-200 text-slate-600 hover:border-emerald-300'
+                                }`}
+                              >
+                                {d} {d === 1 ? 'day' : 'days'}
+                              </button>
+                            ))}
+                          </div>
+                          <input
+                            type="number"
+                            min="0"
+                            max="90"
+                            value={productForm.returnWindowDays}
+                            onChange={(e) => updateProductForm('returnWindowDays', e.target.value)}
+                            placeholder="Custom days"
+                            className="w-full h-11 px-3.5 mt-2 bg-white border border-slate-200 rounded-xl text-[14px] font-mono font-bold text-slate-900 focus:outline-none focus:border-emerald-600"
+                          />
+                          <p className="text-[10px] text-slate-400 mt-1">
+                            Counted from delivery. The customer can raise a return until it closes.
+                          </p>
+                        </div>
+
+                        <div>
+                          <label className="text-[10.5px] font-bold text-slate-700 uppercase tracking-wider block mb-1">
+                            Policy Note (optional)
+                          </label>
+                          <input
+                            type="text"
+                            maxLength={300}
+                            value={productForm.returnPolicyNote}
+                            onChange={(e) => updateProductForm('returnPolicyNote', e.target.value)}
+                            placeholder="e.g. Return only in original packaging with the tag intact"
+                            className="w-full h-11 px-3.5 bg-white border border-slate-200 rounded-xl text-[12.5px] font-medium text-slate-900 focus:outline-none focus:border-emerald-600"
+                          />
+                          <p className="text-[10px] text-slate-400 mt-1">Shown to the customer before they return.</p>
+                        </div>
                       </>
                     )}
                   </div>

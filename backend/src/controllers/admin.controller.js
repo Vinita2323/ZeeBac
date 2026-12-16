@@ -1371,6 +1371,25 @@ export const updateRewardConfig = async (req, res) => {
       && Boolean(req.body.deactivateStoreOnZeroCoins) !== Boolean(config.deactivateStoreOnZeroCoins);
     if (req.body.deactivateStoreOnZeroCoins !== undefined) config.deactivateStoreOnZeroCoins = Boolean(req.body.deactivateStoreOnZeroCoins);
 
+    // ── Returns ──
+    // returnPickupFee is what a customer pays to have a return collected from
+    // home; returning it to the store is always free. Charged separately from the
+    // order's own delivery charge, and frozen onto each request when it is raised
+    // so changing it here never alters a return already in flight.
+    if (req.body.enableReturns !== undefined) config.enableReturns = Boolean(req.body.enableReturns);
+    if (req.body.returnPickupFee !== undefined) {
+      config.returnPickupFee = Math.max(0, Number(req.body.returnPickupFee) || 0);
+    }
+    if (req.body.defaultReturnWindowDays !== undefined) {
+      config.defaultReturnWindowDays = Math.min(90, Math.max(0, Number(req.body.defaultReturnWindowDays) || 0));
+    }
+    if (req.body.riderReturnEarning !== undefined) {
+      config.riderReturnEarning = Math.max(0, Number(req.body.riderReturnEarning) || 0);
+    }
+    if (req.body.refundDeliveryChargeOnReturn !== undefined) {
+      config.refundDeliveryChargeOnReturn = Boolean(req.body.refundDeliveryChargeOnReturn);
+    }
+
     if (milestoneInterval !== undefined) config.milestoneInterval = Number(milestoneInterval);
     if (minScratchReward !== undefined) config.minScratchReward = Number(minScratchReward);
     if (maxScratchReward !== undefined) config.maxScratchReward = Number(maxScratchReward);

@@ -13,8 +13,9 @@ const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 export const cashbackCoinsOf = (wallet) => {
   if (!wallet) return 0;
   const bucketed = Number(wallet.bucketsVersion) >= 1;
+  // Every bucket that can fund customer cashback, welcome coins included.
   return bucketed
-    ? r2((wallet.earnedCoins || 0) + (wallet.purchasedPoints || 0))
+    ? r2((wallet.welcomeCoins || 0) + (wallet.earnedCoins || 0) + (wallet.purchasedPoints || 0))
     : r2(Math.max(0, wallet.balance || 0));
 };
 

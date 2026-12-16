@@ -210,8 +210,19 @@ export default function AdminOrdersPage() {
                       <td className="py-3 px-3 align-middle whitespace-nowrap">
                         <p className="font-mono font-black text-slate-900 text-[12.5px]">#{ord.orderId}</p>
                         <p className="text-[10.5px] text-slate-400 mt-0.5">{when(ord.createdAt)}</p>
-                        <span className="inline-block text-[10px] font-bold text-slate-500 bg-slate-100 px-1.5 py-0.2 rounded mt-0.5">
-                          {ord.fulfillmentType === 'pickup' ? 'Pickup' : 'Delivery'}
+                        {/* Fulfilment method, colour-coded: a pickup order never
+                            needs a rider, so admin must spot it immediately. */}
+                        <span
+                          className={`inline-flex items-center gap-0.5 text-[10px] font-black px-1.5 py-0.5 rounded mt-0.5 ${
+                            ord.fulfillmentType === 'pickup'
+                              ? 'bg-amber-100 text-amber-900'
+                              : 'bg-indigo-100 text-indigo-900'
+                          }`}
+                        >
+                          <span className="material-symbols-outlined text-[11px]">
+                            {ord.fulfillmentType === 'pickup' ? 'storefront' : 'two_wheeler'}
+                          </span>
+                          <span>{ord.fulfillmentType === 'pickup' ? 'SELF PICKUP' : 'DELIVERY'}</span>
                         </span>
                       </td>
 

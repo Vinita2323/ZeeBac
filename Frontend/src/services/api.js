@@ -1436,6 +1436,40 @@ export const OrderAPI = {
   },
   getCancelPreview: async (orderId) => (await apiClient.get(`/orders/${orderId}/cancel-preview`)).data,
   cancelOrder: async (orderId, reason) => (await apiClient.post(`/orders/${orderId}/cancel`, { reason })).data,
+
+  // ── Returns ──
+  // Customer
+  getReturnEligibility: async (orderId) => (await apiClient.get(`/returns/order/${orderId}/eligibility`)).data,
+  createReturn: async (orderId, payload) => (await apiClient.post(`/returns/order/${orderId}`, payload)).data,
+  getMyReturns: async () => (await apiClient.get('/returns/my')).data,
+  getReturnById: async (returnId) => (await apiClient.get(`/returns/${returnId}`)).data,
+  cancelReturn: async (returnId, reason) => (await apiClient.patch(`/returns/${returnId}/cancel`, { reason })).data,
+  // Home pickup is chargeable: createReturn returns a pickupFeeCheckout for the
+  // Razorpay sheet, and this confirms it once the customer has paid.
+  verifyReturnPickupFee: async (returnId, payload) =>
+    (await apiClient.post(`/returns/${returnId}/pickup-fee/verify`, payload)).data,
+  // Abandon an unpaid pickup charge and drop the item at the store for free.
+  switchReturnToStore: async (returnId) =>
+    (await apiClient.patch(`/returns/${returnId}/switch-to-store`)).data,
+  // Seller / admin
+  listReturns: async (params = {}) => (await apiClient.get('/returns', { params })).data,
+  approveReturn: async (returnId, note) => (await apiClient.patch(`/returns/${returnId}/approve`, { note })).data,
+  rejectReturn: async (returnId, reason) => (await apiClient.patch(`/returns/${returnId}/reject`, { reason })).data,
+  assignReturnRider: async (returnId, riderId) =>
+    (await apiClient.post(`/returns/${returnId}/assign-rider`, { riderId })).data,
+  // In-store drop-off: the seller books the item in at the counter against the
+  // code the customer reads out. Stands in for the entire rider leg.
+  receiveReturnInStore: async (returnId, payload) =>
+    (await apiClient.post(`/returns/${returnId}/receive-in-store`, payload)).data,
+  qualityCheckReturn: async (returnId, payload) =>
+    (await apiClient.post(`/returns/${returnId}/quality-check`, payload)).data,
+  processReturnRefund: async (returnId) => (await apiClient.post(`/returns/${returnId}/refund`)).data,
+  // Rider
+  getRiderReturns: async () => (await apiClient.get('/returns/rider/assigned')).data,
+  riderPickupReturn: async (returnId, payload) =>
+    (await apiClient.post(`/returns/${returnId}/rider/pickup`, payload)).data,
+  riderHandoverReturn: async (returnId, payload) =>
+    (await apiClient.post(`/returns/${returnId}/rider/handover`, payload)).data,
   submitOrderFeedback: async (orderId, feedbackData) => {
     const res = await apiClient.post(`/orders/${orderId}/feedback`, feedbackData);
     return res.data;

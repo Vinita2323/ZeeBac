@@ -93,10 +93,21 @@ export default function AdminOrderDetailModal({ order, onClose }) {
                   Packing: {order.packingStatus}
                 </span>
               )}
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10.5px] font-black uppercase inline-flex items-center gap-1 ${
+                  order.fulfillmentType === 'pickup'
+                    ? 'bg-amber-100 text-amber-900'
+                    : 'bg-indigo-100 text-indigo-900'
+                }`}
+              >
+                <span className="material-symbols-outlined text-[12px]">
+                  {order.fulfillmentType === 'pickup' ? 'storefront' : 'two_wheeler'}
+                </span>
+                <span>{order.fulfillmentType === 'pickup' ? 'Self Pickup' : 'Rider Delivery'}</span>
+              </span>
             </div>
             <p className="text-[11.5px] text-slate-500 mt-0.5">
-              {formatWhen(order.createdAt)} • {order.fulfillmentType === 'pickup' ? 'Counter Pickup' : 'Rider Delivery'} •{' '}
-              {order.paymentMethod || '—'} ({order.paymentStatus || 'PENDING'})
+              {formatWhen(order.createdAt)} • {order.paymentMethod || '—'} ({order.paymentStatus || 'PENDING'})
             </p>
           </div>
           <button
@@ -163,8 +174,18 @@ export default function AdminOrderDetailModal({ order, onClose }) {
               <p className="font-black text-slate-900 text-[13.5px]">{customerName}</p>
               {customerPhone && <p className="font-mono text-[11.5px] text-slate-600">{customerPhone}</p>}
               <p className="text-[11px] text-slate-500">
-                {order.fulfillmentType === 'pickup' ? 'Counter Pickup' : formatAddress(order.deliveryAddress)}
+                {order.fulfillmentType === 'pickup'
+                  ? 'Collecting from the store counter'
+                  : formatAddress(order.deliveryAddress)}
               </p>
+              {/* For a pickup order, show where the customer is collecting from. */}
+              {order.fulfillmentType === 'pickup' && order.storeLocation?.fullAddress && (
+                <p className="text-[11px] text-amber-800 font-semibold pt-1">
+                  Pickup at: {[order.storeLocation.fullAddress, order.storeLocation.city, order.storeLocation.pincode]
+                    .filter(Boolean)
+                    .join(', ')}
+                </p>
+              )}
             </div>
 
             <div className="bg-white rounded-2xl p-3.5 border border-slate-200/80 space-y-1">

@@ -4,6 +4,9 @@ import useAuthStore from '../../../store/useAuthStore';
 import { VendorAPI, OrderAPI } from '../../../services/api';
 import { safeNavigateBack } from '../../../utils/navigationUtils';
 import useLanguageStore from '../../../store/useLanguageStore';
+import WalletBalanceBreakdown from '../components/WalletBalanceBreakdown';
+import WalletHero from '../components/WalletHero';
+import WalletHowItWorks from '../components/WalletHowItWorks';
 
 export default function WalletPage() {
   const navigate = useNavigate();
@@ -43,6 +46,10 @@ export default function WalletPage() {
   const [smartSettlement, setSmartSettlement] = useState(null);
   // Coin buckets (purchased / earned / cash) and UPI top-up requests from the server
   const [coins, setCoins] = useState(null);
+  const [walletSummary, setWalletSummary] = useState(null);
+  // upi:// resolves only where a UPI app is installed — i.e. a mobile device.
+  const isMobileDevice =
+    typeof navigator !== 'undefined' && /android|iphone|ipad|ipod/i.test(navigator.userAgent || '');
   const [topupRequests, setTopupRequests] = useState([]);
 
   const fetchWallet = async () => {
@@ -57,6 +64,7 @@ export default function WalletPage() {
           setSmartSettlement(res.data.smartSettlement);
         }
         setCoins(res.data.coins || null);
+        setWalletSummary(res.data.walletSummary || null);
         setTopupRequests(res.data.topupRequests || []);
         updateBalance(res.data.wallet.balance);
 
@@ -83,6 +91,7 @@ export default function WalletPage() {
   }, []);
 
   const totalPoints = wallet ? (wallet.balance || 0) : (globalBalance || 0);
+  // Five clearly-labelled categories from the backend; see WalletBalanceBreakdown.
   const redeemedPoints = wallet?.redeemedPoints || 0;
   const isBucketed = Boolean(coins?.bucketed);
   // Withdrawable: purchased coins + cash earnings (migrated wallets); legacy rule otherwise.
@@ -247,85 +256,31 @@ export default function WalletPage() {
         )}
 
         <div className="space-y-6 pt-2 pb-6">
-          {/* Main Top Cards Section */}
-          <div className="grid md:grid-cols-2 gap-4 max-w-4xl">
-            {/* Balance Card — Points Wallet (Points Only, No Rupees!) */}
+          {/* ── The two questions a seller actually has, answered first ── */}
+          <div className="max-w-4xl space-y-4">
+            <WalletHero
+              summary={walletSummary}
+              loading={loading}
+              storeName={currentUser?.storeName}
+              onBuyCoins={() => {
+                setPurchaseAmount('');
+                setUpiPurchaseData(null);
+                setShowPurchaseModal(true);
+              }}
+              onWithdraw={() => {
+                setClaimPoints('');
+                setClaimUpiId(savedUpiId);
+                setShowClaimModal(true);
+              }}
+            />
+
+            {/* Plain-language primer; dismissible, remembered per browser. */}
+            <WalletHowItWorks />
+
             <div className="space-y-3">
-              <div className="relative overflow-hidden rounded-3xl p-5 text-white shadow-md bg-gradient-to-br from-[#2a007a] via-[#3700a1] to-[#5113d7] min-h-[190px] flex flex-col justify-between">
-                <div className="absolute top-0 right-0 w-48 h-48 bg-white/10 rounded-full blur-2xl -mt-10 -mr-10 pointer-events-none" />
-                <div className="absolute bottom-0 left-0 w-32 h-32 bg-black/20 rounded-full blur-xl -mb-10 -ml-10 pointer-events-none" />
-
-                {/* Card Header */}
-                <div className="relative z-10 flex justify-between items-start">
-                  <div className="flex items-center gap-1.5 opacity-90">
-                    <span className="material-symbols-outlined text-[16px]">stars</span>
-                    <span className="text-[11px] font-bold tracking-wider uppercase">ZEEBAC POINTS WALLET</span>
-                  </div>
-                  <span className="material-symbols-outlined text-[18px] opacity-60">shield_lock</span>
-                </div>
-
-                {/* Points Balance Amount */}
-                <div className="relative z-10 my-2">
-                  <p className="text-[11px] uppercase tracking-wider text-purple-200 font-bold">Total Zeebac Points</p>
-                  <div className="flex items-baseline gap-2 mt-0.5">
-                    <h2 className="text-[34px] font-display font-black leading-none tracking-tight">
-                      {loading ? '...' : Math.floor(totalPoints).toLocaleString('en-IN')}
-                    </h2>
-                    <span className="text-sm font-extrabold text-purple-200 uppercase tracking-wider">Points</span>
-                  </div>
-                  <p className="text-[10px] text-purple-200/90 mt-1">
-                    Purchased points are used to issue customer shopping cashback and can be claimed to your UPI anytime.
-                  </p>
-                </div>
-
-                {/* Balance breakdown */}
-                {isBucketed ? (
-                  <div className="relative z-10 mt-1 pt-2 border-t border-white/15 grid grid-cols-3 gap-1.5 text-[11px]">
-                    <div className="bg-white/10 rounded-xl px-2 py-1.5 backdrop-blur-xs min-w-0">
-                      <p className="text-[9px] uppercase tracking-wider text-emerald-300 font-black leading-tight">Purchased coins</p>
-                      <p className="text-[13px] font-mono font-black text-white mt-0.5 truncate">{Math.floor(coins.purchasedCoins).toLocaleString('en-IN')}</p>
-                      <p className="text-[9px] text-white/60 leading-tight">Cashback · withdrawable</p>
-                    </div>
-                    <div className="bg-white/10 rounded-xl px-2 py-1.5 backdrop-blur-xs min-w-0">
-                      <p className="text-[9px] uppercase tracking-wider text-amber-300 font-black leading-tight">Earned coins</p>
-                      <p className="text-[13px] font-mono font-black text-white mt-0.5 truncate">{Math.floor(coins.earnedCoins).toLocaleString('en-IN')}</p>
-                      <p className="text-[9px] text-white/60 leading-tight">Cashback only</p>
-                    </div>
-                    <div className="bg-white/10 rounded-xl px-2 py-1.5 backdrop-blur-xs min-w-0">
-                      <p className="text-[9px] uppercase tracking-wider text-sky-300 font-black leading-tight">Cash earnings</p>
-                      <p className="text-[13px] font-mono font-black text-white mt-0.5 truncate">₹{Math.floor(coins.cashEarnings).toLocaleString('en-IN')}</p>
-                      <p className="text-[9px] text-white/60 leading-tight">Withdrawable</p>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="relative z-10 mt-1 pt-2 border-t border-white/15 grid grid-cols-2 gap-2 text-[11px]">
-                    <div className="bg-white/10 rounded-xl px-2.5 py-1.5 backdrop-blur-xs">
-                      <p className="text-[9.5px] uppercase tracking-wider text-emerald-300 font-black flex items-center gap-1">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                        Purchased (Claimable)
-                      </p>
-                      <p className="text-[14px] font-mono font-black text-white mt-0.5">
-                        {Math.floor(purchasedPoints).toLocaleString('en-IN')} Pts
-                      </p>
-                    </div>
-                    <div className="bg-white/10 rounded-xl px-2.5 py-1.5 backdrop-blur-xs">
-                      <p className="text-[9.5px] uppercase tracking-wider text-amber-300 font-black flex items-center gap-1">
-                        <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-                        Redeemed (Non-claimable)
-                      </p>
-                      <p className="text-[14px] font-mono font-black text-white mt-0.5">
-                        {Math.floor(redeemedPoints).toLocaleString('en-IN')} Pts
-                      </p>
-                    </div>
-                  </div>
-                )}
-
-                {/* Card Footer */}
-                <div className="relative z-10 flex justify-between items-end opacity-80 pt-1 text-[10px]">
-                  <div className="tracking-wider font-mono">UPI: {savedUpiId || 'Not set'}</div>
-                  <div className="font-bold uppercase tracking-wider">{currentUser?.storeName || 'Vendor Store'}</div>
-                </div>
-              </div>
+              {/* Every balance category, each saying what it can be used for and
+                  whether it can be withdrawn. */}
+              <WalletBalanceBreakdown summary={walletSummary} />
 
               {/* UPI coin purchases waiting for Zeebac verification */}
               {topupRequests.length > 0 && (
@@ -352,40 +307,15 @@ export default function WalletPage() {
                 </div>
               )}
 
-              {/* Quick Actions: Purchase Points | Claim Points | Passbook */}
-              <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
-                <button
-                  onClick={() => {
-                    setPurchaseAmount('');
-                    setUpiPurchaseData(null);
-                    setShowPurchaseModal(true);
-                  }}
-                  className="py-2.5 px-1 sm:px-2 bg-primary text-white rounded-xl font-bold active:scale-[0.97] transition-all shadow-md shadow-primary/20 flex flex-col items-center justify-center gap-0.5 text-[10.5px] sm:text-[11px] cursor-pointer"
-                >
-                  <span className="material-symbols-outlined text-[18px]">shopping_cart</span>
-                  Purchase Points
-                </button>
-
-                <button
-                  onClick={() => {
-                    setClaimPoints('');
-                    setClaimUpiId(savedUpiId);
-                    setShowClaimModal(true);
-                  }}
-                  className="py-2.5 px-1 sm:px-2 bg-white text-primary rounded-xl font-bold active:scale-[0.97] transition-all border border-outline-variant/10 shadow-xs hover:bg-purple-50/50 flex flex-col items-center justify-center gap-0.5 text-[10.5px] sm:text-[11px] cursor-pointer"
-                >
-                  <span className="material-symbols-outlined text-[18px]">payments</span>
-                  Claim Points
-                </button>
-
-                <button
-                  onClick={() => navigate('/vendor/passbook')}
-                  className="py-2.5 px-1 sm:px-2 bg-white text-primary rounded-xl font-bold active:scale-[0.97] transition-all border border-outline-variant/10 shadow-xs hover:bg-purple-50/50 flex flex-col items-center justify-center gap-0.5 text-[10.5px] sm:text-[11px] cursor-pointer"
-                >
-                  <span className="material-symbols-outlined text-[18px]">receipt_long</span>
-                  {t('Passbook')}
-                </button>
-              </div>
+              {/* Buying coins and withdrawing both live in the cards above, so
+                  this row no longer repeats them. */}
+              <button
+                onClick={() => navigate('/vendor/passbook')}
+                className="w-full py-2.5 bg-white text-primary rounded-xl font-bold active:scale-[0.98] transition-all border border-outline-variant/15 shadow-xs hover:bg-purple-50/50 flex items-center justify-center gap-1.5 text-[12px] cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[18px]">receipt_long</span>
+                {t('Passbook')} — every coin in and out
+              </button>
             </div>
 
             {/* Payout UPI ID Card (No traditional bank account details) */}
@@ -491,11 +421,11 @@ export default function WalletPage() {
                     </div>
                     <div>
                       <div className="flex items-center gap-2">
-                        <h3 className="font-display font-black text-[16px] text-slate-900">Smart Cashback & Settlement Ledger</h3>
+                        <h3 className="font-display font-black text-[16px] text-slate-900">Your cashback limits</h3>
                         <span className="text-[10px] font-black uppercase tracking-wider bg-purple-100 text-purple-800 px-2 py-0.5 rounded-full">Automatic</span>
                       </div>
                       <p className="text-[11.5px] text-slate-500">
-                        Cashback you can give = your Zeebac coins (free onboarding coins + purchased + earned) • Free coins are for cashback only and cannot be withdrawn as cash
+                        How much cashback you can still give customers, and how many coins you can still accept from them. Updated automatically after every order.
                       </p>
                     </div>
                   </div>
@@ -528,7 +458,7 @@ export default function WalletPage() {
                     <div className="flex items-center justify-between mb-2">
                       <div className="flex items-center gap-1.5">
                         <span className="material-symbols-outlined text-[19px] text-purple-700">outbound</span>
-                        <span className="text-[11px] font-black uppercase tracking-wider text-purple-950">Cashback Issuance Limit</span>
+                        <span className="text-[11px] font-black uppercase tracking-wider text-purple-950">Cashback you can give</span>
                       </div>
                       <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
                         remainingIssuanceCap > 0 ? 'bg-purple-100 text-purple-800' : 'bg-red-100 text-red-700'
@@ -577,7 +507,7 @@ export default function WalletPage() {
                     <div className="flex items-center justify-between mb-2">
                       <div className="flex items-center gap-1.5">
                         <span className="material-symbols-outlined text-[19px] text-indigo-700">loyalty</span>
-                        <span className="text-[11px] font-black uppercase tracking-wider text-indigo-950">Cashback Redemption Limit</span>
+                        <span className="text-[11px] font-black uppercase tracking-wider text-indigo-950">Coins you can accept</span>
                       </div>
                       <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
                         remainingRedemptionCap > 0 ? 'bg-indigo-100 text-indigo-800' : 'bg-red-100 text-red-700'
@@ -626,7 +556,7 @@ export default function WalletPage() {
                 <div className="grid grid-cols-3 gap-2.5 pt-1">
                   {/* Cashback Issued */}
                   <div className="bg-slate-50 rounded-2xl p-3 border border-slate-200/80 text-center">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Cashback Issued</span>
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Given to customers</span>
                     <p className="text-[17px] font-black font-mono text-slate-900 mt-0.5">
                       ₹{usedIssuance.toLocaleString('en-IN')}
                     </p>
@@ -635,7 +565,7 @@ export default function WalletPage() {
 
                   {/* Cashback Redeemed */}
                   <div className="bg-slate-50 rounded-2xl p-3 border border-slate-200/80 text-center">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Cashback Redeemed</span>
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Spent at your store</span>
                     <p className="text-[17px] font-black font-mono text-slate-900 mt-0.5">
                       ₹{usedRedemption.toLocaleString('en-IN')}
                     </p>
@@ -644,7 +574,7 @@ export default function WalletPage() {
 
                   {/* Net Balance */}
                   <div className="bg-slate-50 rounded-2xl p-3 border border-slate-200/80 text-center">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Net Balance</span>
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Difference</span>
                     <p className={`text-[17px] font-black font-mono mt-0.5 ${
                       netBalance > 0 ? 'text-amber-700' : netBalance < 0 ? 'text-emerald-700' : 'text-slate-900'
                     }`}>
@@ -823,14 +753,46 @@ export default function WalletPage() {
                   <p className="text-[11px] text-slate-600">To: {upiPurchaseData.payeeName}</p>
                 </div>
 
-                {/* Direct App Button */}
-                <a
-                  href={upiPurchaseData.upiUri}
-                  className="w-full py-3 px-4 rounded-xl btn-primary-gradient text-white font-bold text-[13px] flex items-center justify-center gap-2 shadow-md shadow-primary/25 text-center cursor-pointer"
-                >
-                  <span className="material-symbols-outlined text-[18px]">open_in_new</span>
-                  <span>Open in UPI App (GPay / PhonePe / Paytm)</span>
-                </a>
+                {/* A upi:// link only resolves where a UPI app is installed, so
+                    it is useless on a desktop browser. Show the deep link on
+                    mobile and the payable VPA everywhere, rather than a button
+                    that silently does nothing. */}
+                {isMobileDevice ? (
+                  <a
+                    href={upiPurchaseData.upiUri}
+                    className="w-full py-3 px-4 rounded-xl btn-primary-gradient text-white font-bold text-[13px] flex items-center justify-center gap-2 shadow-md shadow-primary/25 text-center cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-[18px]">open_in_new</span>
+                    <span>Open in UPI App (GPay / PhonePe / Paytm)</span>
+                  </a>
+                ) : (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 space-y-2">
+                    <p className="text-[11.5px] font-bold text-amber-900">
+                      Open this page on your phone to pay, or send ₹{upiPurchaseData.amount} to the UPI ID below
+                      from any UPI app.
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <code className="flex-1 min-w-0 truncate bg-white border border-amber-200 rounded-lg px-2 py-1.5 text-[12px] font-mono text-slate-800">
+                        {upiPurchaseData.payeeVpa}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(upiPurchaseData.payeeVpa);
+                          setCopyVpaSuccess(true);
+                          setTimeout(() => setCopyVpaSuccess(false), 2000);
+                        }}
+                        className="shrink-0 px-3 py-1.5 rounded-lg bg-amber-600 text-white text-[11px] font-bold active:scale-95 cursor-pointer"
+                      >
+                        {copyVpaSuccess ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
+                    <p className="text-[10px] text-amber-800">
+                      Reference: <span className="font-mono font-bold">{upiPurchaseData.refId}</span> — then enter the
+                      12-digit UTR below.
+                    </p>
+                  </div>
+                )}
 
                 {/* 12-digit UTR submit */}
                 <div className="space-y-1.5 pt-2 border-t border-gray-100">

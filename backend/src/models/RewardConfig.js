@@ -68,6 +68,22 @@ const rewardConfigSchema = new mongoose.Schema({
   orderPlatformFeePercent: { type: Number, default: 0, min: 0, max: 50 },
   // Commission admin keeps from the seller's share (item total + packaging)
   sellerCommissionPercent: { type: Number, default: 0, min: 0, max: 50 },
+
+  // ── Returns (admin-controlled) ──
+  // Master switch for the whole return flow.
+  enableReturns: { type: Boolean, default: true },
+  // Fallback window used when a product is returnable but names no window.
+  defaultReturnWindowDays: { type: Number, default: 7, min: 0, max: 90 },
+  // What the customer pays to have a return collected from home. Charged to the
+  // customer through admin's Razorpay at the moment they raise the return, and
+  // kept entirely separate from the original order's delivery charge. Returning
+  // to the store instead is always free.
+  returnPickupFee: { type: Number, default: 49, min: 0 },
+  // Flat fee paid to the rider for a completed return pickup. Borne by admin.
+  riderReturnEarning: { type: Number, default: 30, min: 0 },
+  // Whether the delivery charge is refunded along with the items. Normally not,
+  // since the delivery was actually performed.
+  refundDeliveryChargeOnReturn: { type: Boolean, default: false },
   sellerMinPayoutRequest: { type: Number, default: 100, min: 1 },
   // Customer must hold at least this many Zeebac Points before any redemption is allowed
   minRedeemablePoints: { type: Number, default: 100, min: 0 },

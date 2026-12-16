@@ -12,6 +12,7 @@ import PayAtStoreCard from '../components/PayAtStoreCard';
 import StoreUpiPaymentCard from '../components/StoreUpiPaymentCard';
 import LiveOrderTrackingModal from '../../../components/common/LiveOrderTrackingModal';
 import BottomNavBar from '../components/common/BottomNavBar';
+import CancelOrderDialog, { mayShowCancel } from '../components/CancelOrderDialog';
 
 const formatAddress = (addr) => {
   if (!addr) return '';
@@ -46,6 +47,7 @@ export default function OrderTrackingScreen() {
   const [loadError, setLoadError] = useState('');
   const [pendingRazorpay, setPendingRazorpay] = useState(() => location.state?.pendingRazorpay || null);
   const [showLiveMap, setShowLiveMap] = useState(false);
+  const [showCancel, setShowCancel] = useState(false);
   // Ticks so the live ETA counts down between GPS pushes.
   const [, setEtaTick] = useState(0);
 
@@ -346,6 +348,34 @@ export default function OrderTrackingScreen() {
 
   const isDelivered = order.orderStatus === 'DELIVERED';
   const isCancelled = order.orderStatus === 'CANCELLED';
+  // Cancelling is offered until a rider has the parcel. The dialog re-checks
+  // with the server, which also enforces the restaurant-only-before-accept rule.
+  const canCancelOrder = mayShowCancel(order) && !isDelivered && !isCancelled;
+
+  // ── Store pickup: where to collect, and how to get there ──
+  const isPickupOrder = order.fulfillmentType === 'pickup';
+  const storeAddressText = [
+    order.storeLocation?.fullAddress,
+    order.storeLocation?.landmark,
+    order.storeLocation?.city,
+    order.storeLocation?.state,
+    order.storeLocation?.pincode,
+  ]
+    .filter(Boolean)
+    .join(', ');
+  // Directions are only useful while the order is still waiting to be collected.
+  // Once it is picked up or cancelled there is nowhere to go, so the maps link
+  // is dropped — that also keeps map usage (and its cost) off closed orders.
+  const needsDirections = isPickupOrder && !isDelivered && !isCancelled;
+  // Prefer exact coordinates; fall back to searching the address by name.
+  const storeCoords = order.storeLocation?.coordinates;
+  const directionsUrl = !needsDirections
+    ? ''
+    : Array.isArray(storeCoords) && storeCoords.length === 2
+    ? `https://www.google.com/maps/dir/?api=1&destination=${storeCoords[1]},${storeCoords[0]}`
+    : storeAddressText
+    ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${order.storeName} ${storeAddressText}`)}`
+    : '';
   // The order row is created before the payment goes through. Until it is paid,
   // the store has not received it, so it must not be presented as a placed order.
   const isAwaitingPayment =
@@ -453,6 +483,33 @@ export default function OrderTrackingScreen() {
             </span>
           </div>
 
+          {/* How this order reaches the customer — stated plainly up front */}
+          <div
+            className={`rounded-2xl p-3 flex items-center gap-2.5 text-[12px] border ${
+              isPickupOrder
+                ? 'bg-amber-50 border-amber-200 text-amber-900'
+                : 'bg-indigo-50 border-indigo-200 text-indigo-900'
+            }`}
+          >
+            <span
+              className={`material-symbols-outlined text-[22px] ${
+                isPickupOrder ? 'text-amber-700' : 'text-indigo-700'
+              }`}
+            >
+              {isPickupOrder ? 'storefront' : 'two_wheeler'}
+            </span>
+            <div className="text-left min-w-0">
+              <p className="font-extrabold text-[12.5px]">
+                {isPickupOrder ? 'Self Pickup from Store' : 'Home Delivery by Rider'}
+              </p>
+              <p className="text-[11px] font-medium opacity-90">
+                {isPickupOrder
+                  ? 'You chose to collect this order yourself from the store counter.'
+                  : 'A delivery partner will bring this order to your address.'}
+              </p>
+            </div>
+          </div>
+
           {order.deliverySchedule?.deliveryType === 'SCHEDULED' && (
             <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3 flex items-center gap-2.5 text-amber-900 text-[12px]">
               <span className="material-symbols-outlined text-amber-700 text-[20px]">calendar_clock</span>
@@ -468,7 +525,7 @@ export default function OrderTrackingScreen() {
 
           <h2 className="font-display font-black text-[20px] text-slate-900">
             {isAwaitingPayment
-              ? 'Payment Pending — Order Not Placed Yet'
+              ? 'Checkout Not Completed'
               : isDelivered
               ? order.fulfillmentType === 'pickup'
                 ? 'Order Picked Up Successfully!'
@@ -600,8 +657,9 @@ export default function OrderTrackingScreen() {
           !isCancelled && (
             <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 space-y-2.5 shadow-2xs">
               <p className="text-[12.5px] font-bold text-amber-900">
-                Payment pending: the store has not received this order yet. It is placed only once the
-                payment is received, and it is dropped automatically if the payment is not completed.
+                These items are still in your cart. You did not finish paying, so no order was placed and
+                the store never received it. Pay now to place the order, or simply ignore this — it is
+                dropped automatically.
               </p>
               <button
                 type="button"
@@ -763,6 +821,11 @@ export default function OrderTrackingScreen() {
             <p className="font-mono font-black text-[22px] text-amber-900 tracking-widest">
               {order.riderDetails.deliveryOtp}
             </p>
+            <p className="text-[11px] text-amber-800 pt-1">
+              {isPickupOrder
+                ? 'Pay at the counter, then read this code out to the store to collect your order.'
+                : 'Give this code to the rider only after you have received your order.'}
+            </p>
           </div>
         )}
 
@@ -783,12 +846,57 @@ export default function OrderTrackingScreen() {
                 {order.fulfillmentType === 'pickup' ? 'Pickup Mode' : 'Delivery Address'}
               </p>
               <p className="text-slate-500 text-[11px]">
-                {order.fulfillmentType === 'pickup'
-                  ? 'Counter Pickup at Partner Store'
-                  : formatAddress(order.deliveryAddress)}
+                {isPickupOrder ? 'Collect it yourself from the store counter' : formatAddress(order.deliveryAddress)}
               </p>
             </div>
           </div>
+
+          {/* Where to collect a pickup order, with directions and a phone number */}
+          {isPickupOrder && (
+            <div className="pt-2 border-t border-slate-100 space-y-2">
+              {storeAddressText ? (
+                <div className="flex items-start gap-2.5">
+                  <span className="material-symbols-outlined text-primary text-[20px] shrink-0 mt-0.5">pin_drop</span>
+                  <div className="min-w-0">
+                    <p className="font-bold text-slate-800">
+                      {isDelivered ? 'Collected From' : 'Store Address'}
+                    </p>
+                    <p className="text-slate-600 text-[11.5px] leading-snug">{storeAddressText}</p>
+                    {order.storeLocation?.hours && (
+                      <p className="text-slate-400 text-[10.5px] mt-0.5">Open {order.storeLocation.hours}</p>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <p className="text-[11px] text-slate-400">
+                  Store address unavailable — please call the store for directions.
+                </p>
+              )}
+
+              <div className={`flex gap-2 ${!directionsUrl && !order.storeLocation?.phone ? 'hidden' : ''}`}>
+                {directionsUrl && (
+                  <a
+                    href={directionsUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex-1 py-2.5 rounded-xl btn-primary-gradient text-white font-bold text-[12px] flex items-center justify-center gap-1.5 active:scale-95 transition-all"
+                  >
+                    <span className="material-symbols-outlined text-[16px]">directions</span>
+                    <span>Get Directions</span>
+                  </a>
+                )}
+                {order.storeLocation?.phone && (
+                  <a
+                    href={`tel:${order.storeLocation.phone}`}
+                    className="flex-1 py-2.5 rounded-xl bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 font-bold text-[12px] flex items-center justify-center gap-1.5 active:scale-95 transition-all"
+                  >
+                    <span className="material-symbols-outlined text-[16px]">call</span>
+                    <span>Call Store</span>
+                  </a>
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Purchased Items List & Bill Summary */}
@@ -916,6 +1024,17 @@ export default function OrderTrackingScreen() {
 
         {/* Action Buttons */}
         <div className="space-y-2 pt-2">
+          {/* Cancel is offered right here, so the customer does not have to go
+              back to the orders list to stop an order they are watching. */}
+          {canCancelOrder && (
+            <button
+              onClick={() => setShowCancel(true)}
+              className="w-full py-3 rounded-2xl bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 font-bold text-[13px] cursor-pointer active:scale-95 transition-all flex items-center justify-center gap-2"
+            >
+              <span className="material-symbols-outlined text-[18px]">cancel</span>
+              <span>Cancel Order</span>
+            </button>
+          )}
           <button
             onClick={() => navigate('/orders')}
             className="w-full py-3.5 rounded-2xl btn-primary-gradient text-white font-bold text-[13px] shadow-md shadow-primary/25 cursor-pointer active:scale-95 transition-all flex items-center justify-center gap-2"
@@ -940,6 +1059,15 @@ export default function OrderTrackingScreen() {
       </main>
 
       {showLiveMap && <LiveOrderTrackingModal order={order} onClose={() => setShowLiveMap(false)} />}
+      {showCancel && (
+        <CancelOrderDialog
+          order={order}
+          onClose={() => setShowCancel(false)}
+          onCancelled={() =>
+            setOrder((prev) => (prev ? { ...prev, orderStatus: 'CANCELLED', cancelledAt: new Date().toISOString() } : prev))
+          }
+        />
+      )}
       <BottomNavBar />
     </div>
   );

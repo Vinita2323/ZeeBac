@@ -1282,8 +1282,11 @@ export default function DashboardPage() {
                     </div>
                   )}
 
-                  {/* Store Pickup OTP (Zomato Partner Handover Code) */}
-                  {(order.orderStatus === 'CONFIRMED' || order.orderStatus === 'PREPARING' || order.orderStatus === 'READY_FOR_PICKUP' || order.orderStatus === 'RIDER_ASSIGNED') && (
+                  {/* Rider handover code — delivery orders only. A self-pickup
+                      order has no rider; the customer's own code is verified at
+                      the counter instead. */}
+                  {order.fulfillmentType !== 'pickup' &&
+                    (order.orderStatus === 'CONFIRMED' || order.orderStatus === 'PREPARING' || order.orderStatus === 'READY_FOR_PICKUP' || order.orderStatus === 'RIDER_ASSIGNED') && (
                     <div className="bg-amber-50/80 border border-amber-300 rounded-xl px-3 py-2 flex items-center justify-between shadow-2xs">
                       <div className="flex items-center gap-2">
                         <span className="material-symbols-outlined text-[18px] text-amber-700">key</span>

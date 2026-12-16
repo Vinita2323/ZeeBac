@@ -16,6 +16,9 @@ dependencies:
   flutter_inappwebview: ^6.1.5
   # Hardware-backed Keystore / Keychain secure token storage
   flutter_secure_storage: ^9.2.2
+  # Hands upi:// and other app links to the installed app. Without it the
+  # webview swallows them and UPI payment buttons silently do nothing.
+  url_launcher: ^6.3.0
 
 dev_dependencies:
   flutter_test:

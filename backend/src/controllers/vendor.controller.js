@@ -31,6 +31,7 @@ import {
 } from '../utils/documentValidators.js';
 import { ensureVendorWelcomeCoins } from '../utils/vendorWelcomeCoins.util.js';
 import { isZeroCoinGateEnabled, syncVendorCoinBalance } from '../utils/vendorCoinSync.util.js';
+import { getSellerBalance } from '../utils/sellerSettlement.util.js';
 import logger from '../utils/logger.js';
 import { sendOtpSms } from '../utils/sms.util.js';
 import { verifyOtpOnly } from './auth.controller.js';
@@ -458,7 +459,7 @@ const getOrCreateWallet = async (ownerId, ownerType, zeebacId) => {
   let wallet = await Wallet.findOne({ ownerId, ownerType });
   if (!wallet) {
     // New vendor wallets start empty with coin buckets enforced.
-    wallet = await Wallet.create({ ownerId, ownerType, ownerZeebacId: zeebacId, ...(ownerType === 'Vendor' ? { bucketsVersion: 1 } : {}) });
+    wallet = await Wallet.create({ ownerId, ownerType, ownerZeebacId: zeebacId, ...(ownerType === 'Vendor' ? { bucketsVersion: 2, welcomeCoins: 0, purchasedPoints: 0, earnedCoins: 0, cashEarnings: 0 } : {}) });
   }
   return wallet;
 };
@@ -1775,6 +1776,26 @@ export const applyProductClearanceDiscount = async (req, res) => {
 };
 
 /**
+ * Normalize the return-policy fields coming off the product form. A product is
+ * returnable only when the seller says so; the window falls back to the admin
+ * default when the seller names none.
+ */
+const parseReturnPolicyInput = (body = {}, existing = {}) => {
+  const isReturnable =
+    body.isReturnable === undefined
+      ? existing.isReturnable === true
+      : body.isReturnable === 'true' || body.isReturnable === true || body.isReturnable === '1';
+
+  const rawWindow = body.returnWindowDays ?? existing.returnWindowDays;
+  const days = Number(rawWindow);
+  return {
+    isReturnable,
+    returnWindowDays: isReturnable && Number.isFinite(days) && days >= 0 ? Math.min(90, days) : null,
+    policyNote: String(body.returnPolicyNote ?? existing.policyNote ?? '').trim().slice(0, 300),
+  };
+};
+
+/**
  * Normalize the taxation fields coming off the product form (multipart, so
  * every value arrives as a string). Returns the Product.taxation subdoc plus
  * the canonical top-level `gst` rate the rest of the system already reads.
@@ -1916,6 +1937,7 @@ export const createProduct = async (req, res) => {
         const parsed = parseTaxationInput({ ...req.body, gst });
         return { gst: parsed.gst, taxation: parsed.taxation };
       })(),
+      returnPolicy: parseReturnPolicyInput(req.body),
       expiryDate,
       batchNumber: batchNumber ? String(batchNumber).trim() : undefined,
       brand: brand || brandName,
@@ -1977,6 +1999,16 @@ export const updateProduct = async (req, res) => {
     if (updates.discountPrice !== undefined) product.discountPrice = Number(updates.discountPrice);
     if (updates.mrp !== undefined) product.mrp = Number(updates.mrp);
     if (updates.wholesalePrice !== undefined) product.wholesalePrice = Number(updates.wholesalePrice);
+    // Return policy: returnable yes/no, window in days, customer-facing note
+    if (
+      updates.isReturnable !== undefined ||
+      updates.returnWindowDays !== undefined ||
+      updates.returnPolicyNote !== undefined
+    ) {
+      const existingPolicy = product.returnPolicy?.toObject?.() || product.returnPolicy || {};
+      product.returnPolicy = parseReturnPolicyInput(updates, existingPolicy);
+    }
+
     // GST / taxation: rate, HSN, flat-vs-percentage, inclusive pricing and cess
     if (
       updates.gst !== undefined || updates.gstApplicable !== undefined ||
@@ -2678,6 +2710,73 @@ export const getVendorWallet = async (req, res) => {
     }
     const topupRequests = await PointsTopupRequest.find({ ownerType: 'Vendor', ownerId: vendor._id }).sort({ createdAt: -1 }).limit(10).lean();
 
+    // Real money owed by admin for platform orders. Separate from the wallet's
+    // own cashEarnings, which is money the seller already holds from direct
+    // QR / B2B payments — the two are different pots and must not be summed
+    // into one "earnings" figure.
+    let sellerLedger = { available: 0, onHold: 0, reservedForRequests: 0, withdrawable: 0 };
+    try {
+      sellerLedger = await getSellerBalance(vendor._id);
+    } catch (balErr) {
+      logger.warn(`[wallet] seller balance unavailable for ${vendor._id}: ${balErr.message}`);
+    }
+
+    // One clearly-labelled block per category, so nothing has to be inferred by
+    // the client. Every figure here is already rounded to paise.
+    const walletSummary = {
+      totalBalance: coins.balance,
+      bucketed: coins.bucketed,
+      // Flags a wallet whose balance disagrees with its buckets: unmigrated or
+      // corrupted. The UI must warn rather than show a confidently wrong split.
+      needsMigration: coins.bucketed && !coins.invariantOk,
+      coins: {
+        welcome: {
+          amount: coins.welcomeCoins ?? 0,
+          grantedTotal: vendor.welcomeCoinsGranted ? Number(vendor.welcomeCoinsAmount || 0) : 0,
+          usableForCashback: true,
+          withdrawable: false,
+          note: 'One-time promotional coins from Zeebac. Spent first, never withdrawable.',
+        },
+        purchased: {
+          amount: coins.purchasedCoins ?? 0,
+          usableForCashback: true,
+          withdrawable: true,
+          note: 'Coins you bought. Usable for cashback, and withdrawable to your bank.',
+        },
+        earned: {
+          amount: coins.earnedCoins ?? 0,
+          usableForCashback: true,
+          withdrawable: false,
+          note: 'Coins customers spent at your store. Usable for cashback, never withdrawable.',
+        },
+      },
+      // The single number that decides whether cashback can be issued.
+      cashbackFund: {
+        amount: coins.cashbackFund,
+        nonWithdrawable: coins.nonWithdrawableCoins,
+        note: 'Welcome + earned + purchased coins. This funds customer cashback.',
+      },
+      cashEarnings: {
+        // Money already in the seller's hands.
+        received: {
+          amount: coins.cashEarnings ?? 0,
+          withdrawable: true,
+          note: 'Money received directly from customers (QR) and other merchants.',
+        },
+        // Money admin owes for platform orders.
+        owedByZeebac: {
+          available: sellerLedger.available,
+          onHold: sellerLedger.onHold,
+          reservedForRequests: sellerLedger.reservedForRequests,
+          withdrawable: sellerLedger.withdrawable,
+          note: 'COD earnings stay on hold until admin confirms the cash was collected.',
+        },
+        // What the seller could actually take out today, across both pots.
+        totalWithdrawable: Math.round(((coins.cashEarnings || 0) + (sellerLedger.withdrawable || 0)) * 100) / 100,
+        totalNonWithdrawable: Math.round(((coins.nonWithdrawableCoins || 0) + (sellerLedger.onHold || 0)) * 100) / 100,
+      },
+    };
+
     const upiId = vendor.bankDetails?.upiId || vendor.upiId || '';
 
     res.status(200).json({
@@ -2691,6 +2790,9 @@ export const getVendorWallet = async (req, res) => {
         purchasedPoints,
         redeemedPoints,
         coins,
+        // Five clearly-separated categories for the redesigned wallet screen.
+        walletSummary,
+        sellerLedger,
         topupRequests,
         upiId,
         ledger,
