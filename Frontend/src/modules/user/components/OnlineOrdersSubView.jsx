@@ -4,6 +4,11 @@ import { useNavigate } from 'react-router-dom';
 import { OrderAPI } from '../../../services/api';
 import useCartStore from '../../../store/useCartStore';
 import CancelOrderDialog, { mayShowCancel } from './CancelOrderDialog';
+import {
+  getReturnStatusMeta,
+  isOrderOnReturn,
+  shouldShowReturnStatusOnOrderCard,
+} from '../../../utils/returnStatus';
 
 const UNPAID_METHODS = ['ONLINE', 'RAZORPAY', 'UPI', 'UPI_INTENT'];
 
@@ -348,9 +353,10 @@ export default function OnlineOrdersSubView({ onBack, t = (k, d) => d || k }) {
       if (isAwaitingPayment(o)) return false;
 
       // 1. Tab filter
+      const hasActiveReturn = isOrderOnReturn(o);
       const isDelivered = o.orderStatus === 'DELIVERED';
       const isCancelled = o.orderStatus === 'CANCELLED';
-      const isActive = !isDelivered && !isCancelled;
+      const isActive = (!isDelivered && !isCancelled) || hasActiveReturn;
       const isPickup = o.fulfillmentType === 'pickup';
 
       if (activeTab === 'active' && !isActive) return false;
@@ -374,7 +380,11 @@ export default function OnlineOrdersSubView({ onBack, t = (k, d) => d || k }) {
   // Active Orders count badge — unpaid checkouts are not orders, so they are
   // not counted here either.
   const activeCount = useMemo(() => {
-    return orders.filter((o) => !['DELIVERED', 'CANCELLED'].includes(o.orderStatus) && !isAwaitingPayment(o)).length;
+    return orders.filter(
+      (o) =>
+        (!['DELIVERED', 'CANCELLED'].includes(o.orderStatus) || isOrderOnReturn(o)) &&
+        !isAwaitingPayment(o)
+    ).length;
   }, [orders]);
 
   // Format concise single-line items summary for compact order cards
@@ -567,7 +577,9 @@ export default function OnlineOrdersSubView({ onBack, t = (k, d) => d || k }) {
             {filteredOrders.map((order) => {
               const isDelivered = order.orderStatus === 'DELIVERED';
               const isCancelled = order.orderStatus === 'CANCELLED';
-              const isActive = !isDelivered && !isCancelled;
+              const hasActiveReturn = isOrderOnReturn(order);
+              const showReturnStatus = shouldShowReturnStatusOnOrderCard(order.returnSummary);
+              const isActive = (!isDelivered && !isCancelled) || hasActiveReturn;
               const isPickup = order.fulfillmentType === 'pickup';
               const isScheduled = order.deliverySchedule?.deliveryType === 'SCHEDULED';
               const canRateVendor = order.orderStatus !== 'PLACED' && !isCancelled;
@@ -596,6 +608,11 @@ export default function OnlineOrdersSubView({ onBack, t = (k, d) => d || k }) {
                 statusBadgeClass = 'bg-emerald-50 text-emerald-800 border-emerald-300';
                 statusIcon = 'electric_moped';
                 statusText = 'Out for Delivery';
+              } else if (isDelivered && showReturnStatus) {
+                const returnMeta = getReturnStatusMeta(order.returnSummary?.lastStatus);
+                statusBadgeClass = returnMeta.badgeClass;
+                statusIcon = returnMeta.icon;
+                statusText = returnMeta.shortLabel;
               } else if (isDelivered) {
                 statusBadgeClass = 'bg-emerald-50 text-emerald-800 border-emerald-200';
                 statusIcon = 'verified';
@@ -715,7 +732,13 @@ export default function OnlineOrdersSubView({ onBack, t = (k, d) => d || k }) {
                       onClick={() => navigate(`/orders/${order.orderId}`)}
                       className="text-[11px] font-bold text-purple-700 hover:underline flex items-center gap-0.5 cursor-pointer min-w-0"
                     >
-                      <span className="truncate">{isActive ? 'Track Order' : 'View Details'}</span>
+                      <span className="truncate">
+                        {hasActiveReturn
+                          ? 'Track Return'
+                          : !isDelivered && !isCancelled
+                          ? 'Track Order'
+                          : 'View Details'}
+                      </span>
                       <span className="material-symbols-outlined text-[14px] shrink-0">arrow_forward</span>
                     </button>
 

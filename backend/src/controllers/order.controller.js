@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import Order from '../models/Order.js';
+import ReturnRequest from '../models/ReturnRequest.js';
 import Product from '../models/Product.js';
 import Vendor from '../models/Vendor.js';
 import User from '../models/User.js';
@@ -1454,6 +1455,31 @@ export const getOrderById = async (req, res) => {
               : '',
         };
       }
+    }
+
+    if (
+      order.returnSummary?.hasReturn ||
+      order.returnSummary?.activeReturnId ||
+      order.returnSummary?.lastStatus
+    ) {
+      const returns = await ReturnRequest.find({ orderId: rawOrder._id }).sort({ createdAt: -1 });
+      const sanitizeReturnForCaller = (ret) => {
+        const r = ret?.toObject ? ret.toObject() : { ...ret };
+        if (isOwner && !isVendor && !isAdmin && !isRider && r.pickup) {
+          r.pickup = { ...r.pickup };
+          delete r.pickup.sellerOtp;
+          if (r.pickupMode === 'RIDER' && r.status !== 'RIDER_ASSIGNED') {
+            delete r.pickup.customerOtp;
+          }
+        }
+        return r;
+      };
+      const sanitized = returns.map(sanitizeReturnForCaller);
+      order.returnRequests = sanitized;
+      order.latestReturn =
+        sanitized.find((r) => !['COMPLETED', 'REJECTED', 'CANCELLED'].includes(r.status)) ||
+        sanitized[0] ||
+        null;
     }
 
     res.status(200).json({ success: true, data: order });

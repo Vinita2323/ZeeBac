@@ -2,12 +2,15 @@ import express from 'express';
 import {
   getOrderReturnEligibility,
   createReturnRequest,
+  uploadReturnProofImages,
   getMyReturns,
   getReturnById,
   cancelReturnRequest,
   verifyReturnPickupFee,
+  getReturnPickupFeeCheckout,
   switchReturnToStore,
   listReturns,
+  getReturnRiders,
   approveReturn,
   rejectReturn,
   assignReturnRider,
@@ -19,15 +22,18 @@ import {
   processReturnRefund,
 } from '../controllers/return.controller.js';
 import { protect, requireRole } from '../middlewares/auth.middleware.js';
+import { upload } from '../middlewares/multer.middleware.js';
 
 const router = express.Router();
 
 // ── Customer ──
+router.post('/upload-proof', protect, requireRole('customer'), upload.array('returnProof', 3), uploadReturnProofImages);
 router.get('/order/:orderId/eligibility', protect, requireRole('customer'), getOrderReturnEligibility);
 router.post('/order/:orderId', protect, requireRole('customer'), createReturnRequest);
 router.get('/my', protect, requireRole('customer'), getMyReturns);
 router.patch('/:returnId/cancel', protect, requireRole('customer'), cancelReturnRequest);
 // Home-pickup charge: confirm payment, or drop it and go to the store instead.
+router.get('/:returnId/pickup-fee/checkout', protect, requireRole('customer'), getReturnPickupFeeCheckout);
 router.post('/:returnId/pickup-fee/verify', protect, requireRole('customer'), verifyReturnPickupFee);
 router.patch('/:returnId/switch-to-store', protect, requireRole('customer'), switchReturnToStore);
 
@@ -37,6 +43,7 @@ router.post('/:returnId/rider/pickup', protect, requireRole('delivery_partner'),
 router.post('/:returnId/rider/handover', protect, requireRole('delivery_partner'), riderHandoverReturn);
 
 // ── Seller / Admin ──
+router.get('/riders', protect, requireRole('vendor', 'admin'), getReturnRiders);
 router.get('/', protect, requireRole('vendor', 'admin'), listReturns);
 router.patch('/:returnId/approve', protect, requireRole('vendor', 'admin'), approveReturn);
 router.patch('/:returnId/reject', protect, requireRole('vendor', 'admin'), rejectReturn);

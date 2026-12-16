@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
-import { OrderAPI } from '../../../services/api';
+import { OrderAPI, getMediaUrl } from '../../../services/api';
 import { getSocket } from '../../../services/socket';
 import {
   formatOrderTime,
@@ -15,6 +15,8 @@ import { formatDisplayAddress } from '../../../utils/addressUtils';
 import LiveOrderTrackingModal from '../../../components/common/LiveOrderTrackingModal';
 import DarkStorePickerModal from '../../../components/vendor/DarkStorePickerModal';
 import StoreBillingModal from '../../../components/vendor/StoreBillingModal';
+import { ReturnDetailModal } from '../../../components/common/ReturnManagementBoard';
+import { getReturnStatusMeta } from '../../../utils/returnStatus';
 
 export default function VendorOrderDetailPage() {
   const { orderId } = useParams();
@@ -35,6 +37,7 @@ export default function VendorOrderDetailPage() {
   const [pickupCode, setPickupCode] = useState('');
   const [pickupCodeError, setPickupCodeError] = useState('');
   const [viewReceiptUrl, setViewReceiptUrl] = useState(null);
+  const [activeReturnModal, setActiveReturnModal] = useState(null);
 
   // Prep time modal
   const [prepModalOpen, setPrepModalOpen] = useState(false);
@@ -486,6 +489,58 @@ export default function VendorOrderDetailPage() {
           </div>
         </div>
       </div>
+
+      {/* ── CUSTOMER RETURN REQUEST BANNER (when order has return activity) ── */}
+      {order.latestReturn && (() => {
+        const ret = order.latestReturn;
+        const retMeta = getReturnStatusMeta(ret.status, {
+          pickupMode: ret.pickupMode,
+          pickupFeeStatus: ret.pickupFee?.status,
+        });
+        return (
+          <div className="bg-amber-50/80 border-2 border-amber-300 rounded-2xl p-4 space-y-2.5">
+            <div className="flex items-start justify-between gap-3 flex-wrap">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-black border ${retMeta.badgeClass}`}>
+                    <span className="material-symbols-outlined text-[13px]">{retMeta.icon}</span>
+                    <span>{retMeta.label}</span>
+                  </span>
+                  <span className="font-mono font-black text-[12px] text-slate-700">#{ret.returnId}</span>
+                </div>
+                <p className="text-[12px] font-bold text-slate-800">
+                  {ret.items?.length || 0} item(s) • {ret.pickupMode === 'IN_STORE' ? 'Store Drop-off' : 'Rider Home Pickup'} • Refund ₹{ret.refund?.totalAmount ?? 0}
+                </p>
+                {ret.pickup?.sellerOtp && ['RIDER_ASSIGNED', 'PICKED_UP'].includes(ret.status) && (
+                  <p className="text-[11.5px] font-bold text-indigo-800">
+                    Seller Handover OTP for Rider: <span className="font-mono font-black tracking-widest bg-white px-2 py-0.5 rounded border border-indigo-200">{ret.pickup.sellerOtp}</span>
+                  </p>
+                )}
+                {Array.isArray(ret.images) && ret.images.length > 0 && (
+                  <div className="flex items-center gap-1.5 flex-wrap pt-1">
+                    {ret.images.slice(0, 3).map((img, idx) => (
+                      <img
+                        key={idx}
+                        src={getMediaUrl(img)}
+                        alt={`Return proof ${idx + 1}`}
+                        onClick={() => setActiveReturnModal(ret)}
+                        className="w-11 h-11 rounded-lg object-cover border border-amber-300 bg-white cursor-pointer"
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveReturnModal(ret)}
+                className="px-3.5 py-2 rounded-xl bg-purple-700 hover:bg-purple-800 text-white font-black text-[12px] cursor-pointer shrink-0"
+              >
+                View &amp; Manage Return
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ── SELF PICKUP: what the store does next ── */}
       {isPickupOrder && !isDelivered && !isCancelled && (
@@ -1477,6 +1532,25 @@ export default function VendorOrderDetailPage() {
           </form>
         </div>,
         document.body
+      )}
+      {activeReturnModal && (
+        <ReturnDetailModal
+          ret={activeReturnModal}
+          role="vendor"
+          onClose={() => setActiveReturnModal(null)}
+          onUpdated={async (updated) => {
+            if (updated) setActiveReturnModal(updated);
+            try {
+              const fresh = await OrderAPI.getOrderById(orderId);
+              if (fresh?.success && fresh.data) {
+                setOrder(fresh.data);
+                if (fresh.data.latestReturn) setActiveReturnModal(fresh.data.latestReturn);
+              }
+            } catch {
+              // ignore transient reload failure
+            }
+          }}
+        />
       )}
     </div>
   );

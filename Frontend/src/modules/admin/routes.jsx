@@ -9,6 +9,7 @@ import VendorApplicationDetailPage from './pages/VendorApplicationDetailPage';
 import DeliveryPartnersPage from './pages/DeliveryPartnersPage';
 import DeliveryOperationsPage from './pages/DeliveryOperationsPage';
 import AdminOrdersPage from './pages/AdminOrdersPage';
+import AdminReturnsPage from './pages/AdminReturnsPage';
 import RiderSettlementsPage from './pages/RiderSettlementsPage';
 import RiderCashLedgerPage from './pages/RiderCashLedgerPage';
 import RiderEarningsPage from './pages/RiderEarningsPage';
@@ -51,6 +52,7 @@ export default function AdminRoutes() {
         <Route path="/rider-cash-ledger" element={<RiderCashLedgerPage />} />
         <Route path="/rider-earnings" element={<RiderEarningsPage />} />
         <Route path="/orders" element={<AdminOrdersPage />} />
+        <Route path="/returns" element={<AdminReturnsPage />} />
         <Route path="/delivery-operations" element={<DeliveryOperationsPage />} />
         <Route path="/subscriptions" element={<SubscriptionPlansPage />} />
         <Route path="/transactions" element={<TransactionsPage />} />

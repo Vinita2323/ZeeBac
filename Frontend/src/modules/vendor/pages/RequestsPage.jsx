@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { VendorAPI, OrderAPI } from '../../../services/api';
+import ReturnManagementBoard from '../../../components/common/ReturnManagementBoard';
+import { getReturnStatusMeta, shouldShowReturnStatusOnOrderCard } from '../../../utils/returnStatus';
 import { getSocket } from '../../../services/socket';
 import useLanguageStore from '../../../store/useLanguageStore';
 import {
@@ -480,7 +482,7 @@ export default function RequestsPage() {
 
         {/* Filter Pills (Screen 4 Design) */}
         <div className="flex items-center gap-2 overflow-x-auto hide-scrollbar pt-1 pb-0.5">
-          {['All', 'Pending', 'Processing', 'Delivered', 'In-Store Claims'].map((f) => {
+          {['All', 'Pending', 'Processing', 'Delivered', 'Returns', 'In-Store Claims'].map((f) => {
             const isSelected = selectedStatusFilter === f;
             return (
               <button
@@ -488,6 +490,7 @@ export default function RequestsPage() {
                 onClick={() => {
                   setSelectedStatusFilter(f);
                   if (f === 'In-Store Claims') setActiveTab('claims');
+                  else if (f === 'Returns') setActiveTab('returns');
                   else setActiveTab('orders');
                 }}
                 className={`px-4 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
@@ -595,9 +598,21 @@ export default function RequestsPage() {
                           <p className="text-[10.5px] text-slate-400 font-medium mt-0.5">{formatOrderTime(order.createdAt)}</p>
                         )}
                       </div>
-                      <span className={`shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-black uppercase tracking-wide ${meta.cls}`}>
-                        <span className="material-symbols-outlined text-[13px]">{meta.icon}</span>
-                        <span>{meta.label}</span>
+                      <span className={`shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-black uppercase tracking-wide ${
+                        isDelivered && shouldShowReturnStatusOnOrderCard(order.returnSummary)
+                          ? getReturnStatusMeta(order.returnSummary?.lastStatus).badgeClass
+                          : meta.cls
+                      }`}>
+                        <span className="material-symbols-outlined text-[13px]">
+                          {isDelivered && shouldShowReturnStatusOnOrderCard(order.returnSummary)
+                            ? getReturnStatusMeta(order.returnSummary?.lastStatus).icon
+                            : meta.icon}
+                        </span>
+                        <span>
+                          {isDelivered && shouldShowReturnStatusOnOrderCard(order.returnSummary)
+                            ? getReturnStatusMeta(order.returnSummary?.lastStatus).shortLabel
+                            : meta.label}
+                        </span>
                       </span>
                     </div>
 
@@ -942,6 +957,8 @@ export default function RequestsPage() {
                                 ? '🚨 Rider At Store'
                                 : order.orderStatus === 'OUT_FOR_DELIVERY'
                                 ? '🛵 Out for Delivery'
+                                : order.orderStatus === 'DELIVERED' && shouldShowReturnStatusOnOrderCard(order.returnSummary)
+                                ? getReturnStatusMeta(order.returnSummary?.lastStatus).shortLabel
                                 : statusBadgeText}
                             </span>
                             {order.estimatedPrepTime &&
@@ -1012,6 +1029,18 @@ export default function RequestsPage() {
             </div>
             <span className="material-symbols-outlined text-slate-400 text-[20px]">chevron_right</span>
           </button>
+        </div>
+      )}
+
+      {/* ───────────────────────────────────────────────────────────── */}
+      {/* TAB 1.5: CUSTOMER RETURNS */}
+      {/* ───────────────────────────────────────────────────────────── */}
+      {activeTab === 'returns' && (
+        <div className="px-1 sm:px-2 pb-[100px] lg:pb-6">
+          <ReturnManagementBoard
+            role="vendor"
+            onNavigateOrder={(code) => navigate(`/vendor/orders/${code}`)}
+          />
         </div>
       )}
 

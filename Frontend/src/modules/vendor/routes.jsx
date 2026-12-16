@@ -21,6 +21,7 @@ import ProductsPage from './pages/ProductsPage';
 import InventoryPage from './pages/InventoryPage';
 import RequestsPage from './pages/RequestsPage';
 import VendorOrderDetailPage from './pages/VendorOrderDetailPage';
+import VendorReturnsPage from './pages/VendorReturnsPage';
 import SupportPage from './pages/SupportPage';
 import VendorSubscriptionPage from './pages/VendorSubscriptionPage';
 import VendorLoanPage from './pages/VendorLoanPage';
@@ -88,6 +89,7 @@ export default function VendorRoutes() {
             <Route path="requests/:orderId" element={<VendorOrderDetailPage />} />
             <Route path="orders" element={<RequestsPage />} />
             <Route path="orders/:orderId" element={<VendorOrderDetailPage />} />
+            <Route path="returns" element={<VendorReturnsPage />} />
             <Route path="storefront" element={<StorefrontPage />} />
             <Route path="products" element={<ProductsPage />} />
             <Route path="inventory" element={<InventoryPage />} />

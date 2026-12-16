@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { DeliveryAPI } from '../../../services/api';
+import { DeliveryAPI, OrderAPI, getMediaUrl } from '../../../services/api';
 import useDeliveryStore from '../../../store/useDeliveryStore';
 import DeliveryTopBar from '../components/DeliveryTopBar';
 import OrderItemRow from '../components/OrderItemRow';
@@ -68,6 +68,9 @@ export default function DeliveryDashboardScreen() {
 
   const [activeOrder, setActiveOrder] = useState(null);
   const [availableOrders, setAvailableOrders] = useState([]);
+  const [assignedReturns, setAssignedReturns] = useState([]);
+  const [returnOtpMap, setReturnOtpMap] = useState({});
+  const [busyReturnId, setBusyReturnId] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [isTogglingOnline, setIsTogglingOnline] = useState(false);
   const [actionLoadingId, setActionLoadingId] = useState(null);
@@ -240,7 +243,13 @@ export default function DeliveryDashboardScreen() {
   // Fetch orders and active state
   const fetchDashboardData = useCallback(async () => {
     try {
-      const res = await DeliveryAPI.getOrders();
+      const [res, retRes] = await Promise.all([
+        DeliveryAPI.getOrders(),
+        OrderAPI.getRiderReturns().catch(() => null),
+      ]);
+      if (retRes?.success && Array.isArray(retRes.data)) {
+        setAssignedReturns(retRes.data);
+      }
       if (res.success && res.data) {
         setActiveOrder(res.data.activeOrder || null);
         const incomingList = res.data.availableOrders || [];
@@ -1394,6 +1403,216 @@ export default function DeliveryDashboardScreen() {
           })()}
 
           {/* ═══════════════════════════════════════════════════════════════
+              ASSIGNED RETURN PICKUPS (2-Step Customer -> Store Handover)
+          ═══════════════════════════════════════════════════════════════ */}
+          {assignedReturns.length > 0 && (
+            <div className="space-y-3 pt-1">
+              <div className="flex items-center justify-between px-1">
+                <div className="flex items-center gap-2">
+                  <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-ping" />
+                  <h3 className="font-display font-black text-sm text-slate-900">
+                    Assigned Return Pickups ({assignedReturns.length})
+                  </h3>
+                </div>
+                <span className="text-[10.5px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200">
+                  Reverse Pickup
+                </span>
+              </div>
+
+              {assignedReturns.map((ret) => {
+                const isAtCustomerLeg = ret.status === 'RIDER_ASSIGNED';
+                const customerPickupAddr = formatAddress(ret.pickupAddress) || 'Customer address';
+                const storeReturnAddr = formatAddress(ret.returnLocation) || ret.storeName || 'Partner Store';
+                const otpVal = returnOtpMap[ret.returnId] || '';
+                const isBusy = busyReturnId === ret.returnId;
+
+                const handleReturnStepSubmit = async () => {
+                  if (!otpVal.trim() || isBusy) return;
+                  setBusyReturnId(ret.returnId);
+                  try {
+                    const res = isAtCustomerLeg
+                      ? await OrderAPI.riderPickupReturn(ret.returnId, { otp: otpVal.trim() })
+                      : await OrderAPI.riderHandoverReturn(ret.returnId, { otp: otpVal.trim() });
+                    if (res?.success) {
+                      toast.success(res.message || (isAtCustomerLeg ? 'Return collected!' : 'Return handed over to store!'));
+                      setReturnOtpMap((prev) => ({ ...prev, [ret.returnId]: '' }));
+                      fetchDashboardData();
+                    } else {
+                      toast.error(res?.message || 'OTP verification failed');
+                    }
+                  } catch (err) {
+                    toast.error(err.response?.data?.message || 'OTP verification failed');
+                  } finally {
+                    setBusyReturnId('');
+                  }
+                };
+
+                return (
+                  <div
+                    key={ret.returnId}
+                    className="bg-white rounded-3xl border-2 border-amber-400 shadow-lg overflow-hidden"
+                  >
+                    <div className="bg-slate-900 text-white px-4 py-3 flex items-center justify-between gap-2">
+                      <div>
+                        <span className="text-[10px] font-black uppercase tracking-wider text-amber-400 block">
+                          {isAtCustomerLeg
+                            ? 'Step 1 of 2: Collect from Customer'
+                            : 'Step 2 of 2: Hand Over to Store'}
+                        </span>
+                        <span className="font-mono font-black text-xs text-white">
+                          #{ret.returnId} • Order #{ret.orderCode}
+                        </span>
+                      </div>
+                      <span className="px-2.5 py-1 rounded-full bg-emerald-500 text-white font-display font-black text-xs shrink-0">
+                        +₹{ret.riderEarning || 0}
+                      </span>
+                    </div>
+
+                    <div className="p-4 space-y-3">
+                      {isAtCustomerLeg ? (
+                        <div className="bg-amber-50/80 border border-amber-200 rounded-2xl p-3 space-y-2">
+                          <p className="text-[10px] font-black uppercase tracking-wider text-amber-800">
+                            Collect Return From Customer
+                          </p>
+                          <p className="font-bold text-sm text-slate-900">{ret.customerName || 'Customer'}</p>
+                          <p className="text-xs text-slate-600 leading-snug">{customerPickupAddr}</p>
+                          <div className="flex gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => openMaps(customerPickupAddr, ret.customerName || 'Customer')}
+                              className="flex-1 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs flex items-center justify-center gap-1 cursor-pointer"
+                            >
+                              <span className="material-symbols-outlined text-[15px]">navigation</span>
+                              <span>Navigate</span>
+                            </button>
+                            {ret.customerPhone && (
+                              <a
+                                href={`tel:${ret.customerPhone}`}
+                                className="px-3.5 py-2 rounded-xl bg-white border border-amber-300 text-amber-900 font-bold text-xs flex items-center gap-1"
+                              >
+                                <span className="material-symbols-outlined text-[15px]">call</span>
+                                <span>Call</span>
+                              </a>
+                            )}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="bg-purple-50/80 border border-purple-200 rounded-2xl p-3 space-y-2">
+                          <p className="text-[10px] font-black uppercase tracking-wider text-purple-800">
+                            Return Parcel To Store
+                          </p>
+                          <p className="font-bold text-sm text-slate-900">{ret.storeName || 'Partner Store'}</p>
+                          <p className="text-xs text-slate-600 leading-snug">{storeReturnAddr}</p>
+                          <div className="flex gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => openMaps(storeReturnAddr, ret.storeName || 'Store')}
+                              className="flex-1 py-2 rounded-xl bg-purple-700 hover:bg-purple-800 text-white font-bold text-xs flex items-center justify-center gap-1 cursor-pointer"
+                            >
+                              <span className="material-symbols-outlined text-[15px]">navigation</span>
+                              <span>Navigate to Store</span>
+                            </button>
+                            {ret.returnLocation?.phone && (
+                              <a
+                                href={`tel:${ret.returnLocation.phone}`}
+                                className="px-3.5 py-2 rounded-xl bg-white border border-purple-300 text-purple-900 font-bold text-xs flex items-center gap-1"
+                              >
+                                <span className="material-symbols-outlined text-[15px]">call</span>
+                                <span>Call Store</span>
+                              </a>
+                            )}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Items & Proof Cross-Check */}
+                      <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-2">
+                        <div className="flex items-center justify-between text-[10.5px]">
+                          <span className="font-black uppercase tracking-wider text-slate-500">
+                            Items to Collect ({ret.items?.length || 0})
+                          </span>
+                          <span className="font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded">
+                            {String(ret.reason || '').replace(/_/g, ' ')}
+                          </span>
+                        </div>
+                        {ret.reasonNote && (
+                          <p className="text-[11px] text-slate-600 italic">&ldquo;{ret.reasonNote}&rdquo;</p>
+                        )}
+                        <div className="space-y-1.5">
+                          {(ret.items || []).map((it, i) => (
+                            <div key={i} className="flex items-center gap-2 text-xs">
+                              {it.productImage && (
+                                <img
+                                  src={getMediaUrl(it.productImage)}
+                                  alt={it.name}
+                                  className="w-8 h-8 rounded-lg object-cover border border-slate-200 shrink-0"
+                                />
+                              )}
+                              <span className="font-bold text-slate-800 truncate">
+                                {it.quantity}× {it.name}
+                                {it.variant ? ` (${it.variant})` : ''}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                        {Array.isArray(ret.customerImages) && ret.customerImages.length > 0 && (
+                          <div className="flex items-center gap-1.5 pt-1">
+                            {ret.customerImages.map((img, i) => (
+                              <a
+                                key={i}
+                                href={getMediaUrl(img)}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="w-11 h-11 rounded-lg overflow-hidden border border-slate-200"
+                              >
+                                <img src={getMediaUrl(img)} alt="Customer proof" className="w-full h-full object-cover" />
+                              </a>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* OTP Verification Input */}
+                      <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-2">
+                        <p className="text-[11px] font-black text-slate-800">
+                          {isAtCustomerLeg
+                            ? 'Ask Customer for 4-Digit Return Pickup OTP'
+                            : 'Ask Store for 4-Digit Seller Handover OTP'}
+                        </p>
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={6}
+                            value={otpVal}
+                            onChange={(e) =>
+                              setReturnOtpMap((prev) => ({ ...prev, [ret.returnId]: e.target.value }))
+                            }
+                            placeholder="Enter OTP"
+                            className="flex-1 px-3 py-2.5 rounded-xl border border-slate-300 bg-white font-mono font-black text-sm tracking-widest"
+                          />
+                          <button
+                            type="button"
+                            disabled={isBusy || !otpVal.trim()}
+                            onClick={handleReturnStepSubmit}
+                            className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs cursor-pointer disabled:opacity-40 shrink-0"
+                          >
+                            {isBusy
+                              ? 'Verifying…'
+                              : isAtCustomerLeg
+                              ? 'Verify & Pick Up'
+                              : 'Verify & Hand Over'}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* ═══════════════════════════════════════════════════════════════
               AVAILABLE NEARBY ORDERS (Zomato Privacy: Customer Masked)
           ═══════════════════════════════════════════════════════════════ */}
           {availableOrders.length > 0 && !activeOrder && (
@@ -1477,7 +1696,7 @@ export default function DeliveryDashboardScreen() {
           )}
 
           {/* When Online but no orders */}
-          {isOnline && !activeOrder && availableOrders.length === 0 && (
+          {isOnline && !activeOrder && availableOrders.length === 0 && assignedReturns.length === 0 && (
             <div className="bg-white rounded-3xl p-6 text-center border border-slate-200 space-y-2">
               <div className="w-12 h-12 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto">
                 <span className="material-symbols-outlined text-[24px] animate-spin">radar</span>

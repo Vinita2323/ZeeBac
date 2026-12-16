@@ -64,3 +64,54 @@ export async function openOrderRazorpayCheckout(rzp, { onVerified, onPending, on
   instance.open();
   return true;
 }
+
+/**
+ * Opens Razorpay checkout for a return pickup fee and verifies it with the backend.
+ */
+export async function openReturnPickupFeeCheckout(
+  { returnId, razorpayOrderId, amount, currency = 'INR', keyId },
+  { onVerified, onPending, onLoadFailed, onPaymentFailed, onDismiss } = {}
+) {
+  const loaded = await loadRazorpayScript();
+  if (!loaded) {
+    if (onLoadFailed) onLoadFailed();
+    else alert('Could not load Razorpay checkout. You can retry from the return card.');
+    return false;
+  }
+
+  const rzpKey = keyId || import.meta.env.VITE_RAZORPAY_KEY_ID;
+  const instance = new window.Razorpay({
+    key: rzpKey,
+    order_id: razorpayOrderId,
+    amount: Math.round((Number(amount) || 0) * 100),
+    currency,
+    name: 'ZeeBac',
+    description: `Return Pickup Fee (${returnId})`,
+    theme: { color: '#6d28d9' },
+    modal: {
+      ondismiss: () => {
+        if (onDismiss) onDismiss();
+      },
+    },
+    handler: async (response) => {
+      try {
+        const res = await OrderAPI.verifyReturnPickupFee(returnId, response);
+        if (res?.success && onVerified) {
+          onVerified(res.data);
+        }
+      } catch (err) {
+        console.warn('Return pickup fee verification pending', err);
+        if (onPending) onPending(err);
+      }
+    },
+  });
+
+  instance.on('payment.failed', (resp) => {
+    const msg = resp?.error?.description || 'Pickup fee payment failed. You can retry from the return card.';
+    if (onPaymentFailed) onPaymentFailed(msg, resp);
+    else alert(msg);
+  });
+
+  instance.open();
+  return true;
+}

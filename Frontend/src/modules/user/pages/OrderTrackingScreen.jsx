@@ -14,7 +14,13 @@ import LiveOrderTrackingModal from '../../../components/common/LiveOrderTracking
 import BottomNavBar from '../components/common/BottomNavBar';
 import CancelOrderDialog, { mayShowCancel } from '../components/CancelOrderDialog';
 import ReturnRequestModal from '../components/ReturnRequestModal';
+import ReturnStatusCard from '../components/ReturnStatusCard';
 import OrderInvoiceModal from '../components/OrderInvoiceModal';
+import {
+  isActiveReturnStatus,
+  isOrderOnReturn,
+  shouldShowReturnStatusOnOrderCard,
+} from '../../../utils/returnStatus';
 
 const formatAddress = (addr) => {
   if (!addr) return '';
@@ -96,6 +102,19 @@ export default function OrderTrackingScreen() {
     };
   }, [orderId]);
 
+  const refreshOrder = async () => {
+    if (!orderId) return;
+    try {
+      const res = await OrderAPI.getOrderById(orderId);
+      if (res?.success && res.data) {
+        setOrder(res.data);
+        setLoadError('');
+      }
+    } catch {
+      // ignore transient refresh failure; polling will retry
+    }
+  };
+
   const launchRazorpay = async (rzp) => {
     await openOrderRazorpayCheckout(rzp, {
       onVerified: (updatedOrder) => {
@@ -138,10 +157,13 @@ export default function OrderTrackingScreen() {
   };
 
   // Real-time socket updates + polling fallback for this order
+  const hasActiveReturnForPolling =
+    isOrderOnReturn(order) || isActiveReturnStatus(order?.latestReturn?.status);
+
   useEffect(() => {
     const activeId = order?.orderId || orderId;
     if (!activeId) return;
-    if (order && ['DELIVERED', 'CANCELLED'].includes(order.orderStatus)) return;
+    if (order && ['DELIVERED', 'CANCELLED'].includes(order.orderStatus) && !hasActiveReturnForPolling) return;
 
     let socket;
     try {
@@ -264,7 +286,12 @@ export default function OrderTrackingScreen() {
         const res = await OrderAPI.getOrderById(activeId);
         if (res.success && res.data) {
           setOrder(res.data);
-          if (res.data.orderStatus === 'DELIVERED' || res.data.orderStatus === 'CANCELLED') {
+          const stillHasActiveReturn =
+            isOrderOnReturn(res.data) || isActiveReturnStatus(res.data.latestReturn?.status);
+          if (
+            (res.data.orderStatus === 'DELIVERED' || res.data.orderStatus === 'CANCELLED') &&
+            !stillHasActiveReturn
+          ) {
             clearInterval(interval);
           }
         }
@@ -282,7 +309,7 @@ export default function OrderTrackingScreen() {
       }
       clearInterval(interval);
     };
-  }, [order?.orderId, order?._id, order?.orderStatus, orderId, walletBalance, updateBalance]);
+  }, [order?.orderId, order?._id, order?.orderStatus, hasActiveReturnForPolling, orderId, walletBalance, updateBalance]);
 
   if (isLoading) {
     return (
@@ -353,6 +380,16 @@ export default function OrderTrackingScreen() {
 
   const isDelivered = order.orderStatus === 'DELIVERED';
   const isCancelled = order.orderStatus === 'CANCELLED';
+  const latestReturn =
+    order.latestReturn ||
+    (shouldShowReturnStatusOnOrderCard(order.returnSummary)
+      ? {
+          status: order.returnSummary.lastStatus,
+          refund: { totalAmount: order.returnSummary.returnedAmount },
+        }
+      : null);
+  const hasActiveReturn = isOrderOnReturn(order) || isActiveReturnStatus(latestReturn?.status);
+  const showTopReturnCard = Boolean(latestReturn && latestReturn.status !== 'CANCELLED');
   // Cancelling is offered until a rider has the parcel. The dialog re-checks
   // with the server, which also enforces the restaurant-only-before-accept rule.
   const canCancelOrder = mayShowCancel(order) && !isDelivered && !isCancelled;
@@ -445,7 +482,13 @@ export default function OrderTrackingScreen() {
           <span>All Orders</span>
         </button>
         <h1 className="font-display font-black text-[16.5px] text-slate-900">
-          {isDelivered
+          {hasActiveReturn
+            ? 'Return in Progress'
+            : showTopReturnCard && latestReturn?.status === 'COMPLETED'
+            ? 'Return Completed'
+            : showTopReturnCard && latestReturn?.status === 'REJECTED'
+            ? 'Return Rejected'
+            : isDelivered
             ? 'Order Delivered'
             : isCancelled
             ? 'Order Cancelled'
@@ -461,6 +504,10 @@ export default function OrderTrackingScreen() {
       </header>
 
       <main className="flex-1 app-container px-4 py-6 space-y-4 text-left">
+        {showTopReturnCard && (
+          <ReturnStatusCard returnRequest={latestReturn} order={order} onRefresh={refreshOrder} />
+        )}
+
         {/* Status Progress Card */}
         <div
           className={`rounded-3xl p-5 border shadow-md space-y-4 transition-all ${
@@ -1038,13 +1085,13 @@ export default function OrderTrackingScreen() {
             <span className="material-symbols-outlined text-[18px]">receipt_long</span>
             <span>View Tax Invoice / Bill</span>
           </button>
-          {isDelivered && (
+          {isDelivered && !hasActiveReturn && (
             <button
               onClick={() => setShowReturn(true)}
               className="w-full py-3 rounded-2xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-bold text-[13px] cursor-pointer active:scale-95 transition-all flex items-center justify-center gap-2"
             >
               <span className="material-symbols-outlined text-[18px]">assignment_return</span>
-              <span>{order.returnSummary?.activeReturnId ? 'Return in progress' : 'Return an item'}</span>
+              <span>Return an item</span>
             </button>
           )}
           {/* Cancel is offered right here, so the customer does not have to go
@@ -1089,7 +1136,10 @@ export default function OrderTrackingScreen() {
         <ReturnRequestModal
           order={order}
           onClose={() => setShowReturn(false)}
-          onCreated={() => setShowReturn(false)}
+          onCreated={() => {
+            setShowReturn(false);
+            refreshOrder();
+          }}
         />
       )}
       {showCancel && (

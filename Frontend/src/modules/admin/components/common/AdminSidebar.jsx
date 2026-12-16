@@ -46,6 +46,7 @@ export default function AdminSidebar({ isCollapsed, onToggleCollapse, onMobileCl
       ],
     },
     { label: 'Orders', icon: 'shopping_bag', path: '/admin/orders' },
+    { label: 'Returns & Refunds', icon: 'assignment_return', path: '/admin/returns' },
     { label: 'Live Deliveries', icon: 'route', path: '/admin/delivery-operations' },
     { label: 'Subscription Plans', icon: 'card_membership', path: '/admin/subscriptions' },
     { label: 'Supply Chain & B2B', icon: 'hub', path: '/admin/supply-chain' },

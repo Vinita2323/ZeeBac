@@ -43,6 +43,7 @@ import { runInTransaction, reverseOrderCredit } from '../utils/sellerSettlement.
 import { initiateOrderRefund, createRazorpayCheckoutOrder } from '../utils/orderPayment.util.js';
 import { getRazorpayInstance, verifyRazorpaySignature } from '../utils/razorpay.util.js';
 import { notifyRider } from '../utils/riderNotify.util.js';
+import { sendNotification } from '../services/notification.service.js';
 import logger from '../utils/logger.js';
 
 const otp = () => String(Math.floor(1000 + Math.random() * 9000));
@@ -164,14 +165,56 @@ export const getOrderReturnEligibility = async (req, res) => {
   }
 };
 
+/** Upload 1–3 return item proof images (Cloudinary via multer middleware). */
+export const uploadReturnProofImages = async (req, res) => {
+  try {
+    const files = Array.isArray(req.files) ? req.files : [];
+    if (files.length === 0) {
+      return fail(res, 400, 'Please upload at least 1 proof image', 'RETURN_PROOF_REQUIRED');
+    }
+    if (files.length > 3) {
+      return fail(res, 400, 'You can upload up to 3 proof images', 'TOO_MANY_PROOF_IMAGES');
+    }
+    const urls = files
+      .map((f) => {
+        if (f.url) return f.url;
+        if (f.filename?.startsWith('http')) return f.filename;
+        if (f.path) {
+          const clean = String(f.path).replace(/\\/g, '/');
+          return clean.startsWith('/') ? clean : `/${clean}`;
+        }
+        return f.filename ? `/uploads/temp/${f.filename}` : '';
+      })
+      .filter(Boolean);
+
+    if (urls.length === 0) {
+      return fail(res, 500, 'Failed to obtain proof image URLs');
+    }
+    return res.json({ success: true, data: { urls } });
+  } catch (error) {
+    logger.error(`uploadReturnProofImages error: ${error.message}`);
+    return res.status(500).json({ success: false, message: 'Failed to upload proof images' });
+  }
+};
+
 /** Raise a return for one or more delivered lines. */
 export const createReturnRequest = async (req, res) => {
   try {
     const { orderId } = req.params;
-    const { items = [], reason, reasonNote = '', images = [], payoutDestination, pickupMode: modeInput } = req.body || {};
+    const { items = [], reason, reasonNote = '', images, payoutDestination, pickupMode: modeInput } = req.body || {};
 
     if (!Array.isArray(items) || items.length === 0) return fail(res, 400, 'Select at least one item to return');
     if (!reason) return fail(res, 400, 'Select a reason for the return');
+
+    const cleanImages = Array.isArray(images)
+      ? images.map((u) => String(u || '').trim()).filter(Boolean)
+      : [];
+    if (images !== undefined && cleanImages.length === 0) {
+      return fail(res, 400, 'Upload at least 1 proof image of the return item', 'RETURN_PROOF_REQUIRED');
+    }
+    if (cleanImages.length > 3) {
+      return fail(res, 400, 'You can upload up to 3 proof images', 'TOO_MANY_PROOF_IMAGES');
+    }
     // Never defaulted: a wrong guess here either charges someone a pickup fee
     // they did not ask for, or sends them to a shop when they wanted collection.
     const pickupMode = normalizeReturnPickupMode(modeInput);
@@ -231,7 +274,7 @@ export const createReturnRequest = async (req, res) => {
       items: refund.lines,
       reason,
       reasonNote: String(reasonNote).slice(0, 500),
-      images: Array.isArray(images) ? images.slice(0, 5) : [],
+      images: cleanImages.slice(0, 3),
       status: 'REQUESTED',
       // Frozen now: a later change to the admin fee must not touch this one.
       pickupMode,
@@ -281,7 +324,12 @@ export const createReturnRequest = async (req, res) => {
         });
         doc.pickupFee.razorpayOrderId = rzpOrder.id;
         await doc.save();
-        pickupFeeCheckout = { razorpayOrderId: rzpOrder.id, amount: pickupFeeAmount, currency: 'INR' };
+        pickupFeeCheckout = {
+          razorpayOrderId: rzpOrder.id,
+          amount: pickupFeeAmount,
+          currency: 'INR',
+          keyId: process.env.RAZORPAY_KEY_ID,
+        };
       } catch (err) {
         // The return itself is valid; only the checkout failed. Let the customer
         // retry payment, or switch to a free store drop-off, rather than losing it.
@@ -293,7 +341,7 @@ export const createReturnRequest = async (req, res) => {
       success: true,
       message:
         pickupFeeAmount > 0
-          ? `Return request raised. Pay the ₹${pickupFeeAmount} pickup charge to confirm collection.`
+          ? `Return request submitted. Once approved by the store or admin, pay the ₹${pickupFeeAmount} pickup charge for rider collection.`
           : 'Return request submitted. Bring the item to the store once it is approved.',
       data: doc,
       pickupFeeCheckout,
@@ -304,10 +352,22 @@ export const createReturnRequest = async (req, res) => {
   }
 };
 
+const sanitizeReturnForCustomer = (ret) => {
+  const r = ret?.toObject ? ret.toObject() : { ...ret };
+  if (r.pickup) {
+    r.pickup = { ...r.pickup };
+    delete r.pickup.sellerOtp;
+    if (r.pickupMode === 'RIDER' && r.status !== 'RIDER_ASSIGNED') {
+      delete r.pickup.customerOtp;
+    }
+  }
+  return r;
+};
+
 export const getMyReturns = async (req, res) => {
   try {
     const rows = await ReturnRequest.find({ customerId: req.user.id }).sort({ createdAt: -1 }).limit(100);
-    res.json({ success: true, data: rows });
+    res.json({ success: true, data: rows.map(sanitizeReturnForCustomer) });
   } catch (error) {
     logger.error(`getMyReturns error: ${error.message}`);
     res.status(500).json({ success: false, message: 'Server Error' });
@@ -317,14 +377,55 @@ export const getMyReturns = async (req, res) => {
 export const getReturnById = async (req, res) => {
   try {
     const query = { returnId: req.params.returnId };
-    if (req.user.role === 'user') query.customerId = req.user.id;
+    const isCustomer = ['customer', 'user'].includes(req.user.role);
+    if (isCustomer) query.customerId = req.user.id;
     if (req.user.role === 'vendor') query.vendorId = req.user.id;
     const doc = await ReturnRequest.findOne(query);
     if (!doc) return fail(res, 404, 'Return request not found');
-    res.json({ success: true, data: doc });
+    res.json({ success: true, data: isCustomer ? sanitizeReturnForCustomer(doc) : doc });
   } catch (error) {
     logger.error(`getReturnById error: ${error.message}`);
     res.status(500).json({ success: false, message: 'Server Error' });
+  }
+};
+
+export const getReturnPickupFeeCheckout = async (req, res) => {
+  try {
+    const doc = await ReturnRequest.findOne({ returnId: req.params.returnId, customerId: req.user.id });
+    if (!doc) return fail(res, 404, 'Return request not found');
+    if (doc.pickupMode !== 'RIDER' || Number(doc.pickupFee?.amount || 0) <= 0) {
+      return fail(res, 400, 'This return has no home pickup fee', 'NO_PICKUP_FEE');
+    }
+    if (doc.pickupFee?.status === 'PAID') {
+      return fail(res, 400, 'Pickup fee is already paid', 'ALREADY_PAID');
+    }
+
+    let rzpOrderId = doc.pickupFee?.razorpayOrderId;
+    if (!rzpOrderId) {
+      const rzpOrder = await createRazorpayCheckoutOrder({
+        orderId: doc.returnId,
+        amount: doc.pickupFee.amount,
+        vendorId: doc.vendorId,
+        customerId: doc.customerId,
+      });
+      rzpOrderId = rzpOrder.id;
+      doc.pickupFee.razorpayOrderId = rzpOrderId;
+      await doc.save();
+    }
+
+    res.json({
+      success: true,
+      data: {
+        returnId: doc.returnId,
+        razorpayOrderId: rzpOrderId,
+        amount: doc.pickupFee.amount,
+        currency: 'INR',
+        keyId: process.env.RAZORPAY_KEY_ID,
+      },
+    });
+  } catch (error) {
+    logger.error(`getReturnPickupFeeCheckout error: ${error.message}`);
+    res.status(error.status || 500).json({ success: false, message: error.message || 'Server Error' });
   }
 };
 
@@ -411,7 +512,14 @@ export const verifyReturnPickupFee = async (req, res) => {
     });
     await doc.save();
 
-    res.json({ success: true, message: 'Pickup charge paid. The store will review your return.', data: doc });
+    res.json({
+      success: true,
+      message:
+        doc.status === 'APPROVED'
+          ? 'Pickup charge paid. A rider will be assigned shortly.'
+          : 'Pickup charge paid. The store will review your return.',
+      data: doc,
+    });
   } catch (error) {
     logger.error(`verifyReturnPickupFee error: ${error.message}`);
     res.status(error.status || 500).json({
@@ -433,8 +541,8 @@ export const switchReturnToStore = async (req, res) => {
     if (doc.pickupMode === 'IN_STORE') {
       return res.json({ success: true, message: 'This is already a store return', data: doc });
     }
-    if (doc.status !== 'REQUESTED') {
-      return fail(res, 400, 'This return has already been reviewed and cannot be changed', 'RETURN_ALREADY_REVIEWED');
+    if (!['REQUESTED', 'APPROVED'].includes(doc.status)) {
+      return fail(res, 400, 'This return can no longer be switched to store drop-off', 'RETURN_ALREADY_IN_TRANSIT');
     }
     if (doc.pickupFee.status === 'PAID') {
       return fail(res, 400, 'The pickup charge is already paid, so a rider will collect it', 'PICKUP_FEE_PAID');
@@ -472,15 +580,31 @@ export const listReturns = async (req, res) => {
     const query = {};
     if (req.user.role === 'vendor') query.vendorId = req.user.id;
     if (req.query.status && req.query.status !== 'All') query.status = req.query.status;
-    // A home pickup the customer has not paid for is not yet a real request —
-    // keep it out of the seller's queue until the charge clears. Admin sees all.
-    if (req.user.role === 'vendor') {
-      query.$or = [{ pickupMode: 'IN_STORE' }, { 'pickupFee.status': 'PAID' }];
-    }
-    const rows = await ReturnRequest.find(query).sort({ createdAt: -1 }).limit(200);
+    const rows = await ReturnRequest.find(query)
+      .populate('orderId', 'deliveryAddress paymentMethod')
+      .sort({ createdAt: -1 })
+      .limit(200);
     res.json({ success: true, data: rows });
   } catch (error) {
     logger.error(`listReturns error: ${error.message}`);
+    res.status(500).json({ success: false, message: 'Server Error' });
+  }
+};
+
+/** Approved active riders available for return pickup assignment (vendor & admin). */
+export const getReturnRiders = async (req, res) => {
+  try {
+    const riders = await DeliveryPartner.find({
+      applicationStatus: 'APPROVED',
+      isSuspended: { $ne: true },
+    })
+      .select('name fullName phone riderId vehicleType vehicleNo isOnline status')
+      .sort({ isOnline: -1, name: 1 })
+      .limit(100)
+      .lean();
+    res.json({ success: true, data: riders });
+  } catch (error) {
+    logger.error(`getReturnRiders error: ${error.message}`);
     res.status(500).json({ success: false, message: 'Server Error' });
   }
 };
@@ -495,14 +619,6 @@ export const approveReturn = async (req, res) => {
   try {
     const doc = await loadForReview(req);
     if (!doc) return fail(res, 404, 'Return request not found');
-    if (!pickupFeeSettled(doc)) {
-      return fail(
-        res,
-        400,
-        'The customer has not paid the home pickup charge yet, so this return cannot be approved.',
-        'PICKUP_FEE_UNPAID'
-      );
-    }
 
     transition(doc, 'APPROVED', { by: actorRole(req), byId: req.user.id, note: req.body?.note });
     doc.review = {
@@ -511,21 +627,52 @@ export const approveReturn = async (req, res) => {
       decidedAt: new Date(),
       note: String(req.body?.note || '').slice(0, 500),
     };
-    // Minted now so both sides see the code the moment the return is approved.
-    // RIDER mode uses both legs; IN_STORE uses only customerOtp, read out by the
-    // customer at the counter, because there is no rider leg to verify.
-    doc.pickup.customerOtp = doc.pickup.customerOtp || otp();
-    if (doc.pickupMode !== 'IN_STORE') {
-      doc.pickup.sellerOtp = doc.pickup.sellerOtp || otp();
+    // For IN_STORE returns there is no rider, so mint the counter handover code now.
+    // For RIDER returns, keep OTPs hidden/unminted until a rider is actually assigned.
+    if (doc.pickupMode === 'IN_STORE') {
+      doc.pickup.customerOtp = doc.pickup.customerOtp || otp();
     }
     await doc.save();
     await syncOrderSummary(doc);
+
+    // Notify customer via in-app + FCM push notification (especially when delivery charge payment is due).
+    try {
+      const customer = await User.findById(doc.customerId).select('fcmTokens preferences').lean();
+      const needsPickupFee = doc.pickupMode === 'RIDER' && !pickupFeeSettled(doc) && Number(doc.pickupFee?.amount || 0) > 0;
+      const feeAmt = r2(doc.pickupFee?.amount || 0);
+
+      sendNotification({
+        recipientId: doc.customerId,
+        recipientType: 'customer',
+        fcmTokens: customer?.fcmTokens || [],
+        recipientPreferences: customer?.preferences,
+        type: 'approval',
+        icon: 'assignment_return',
+        title: needsPickupFee ? 'Return Approved — Pay Delivery Charge' : 'Return Request Approved!',
+        message: needsPickupFee
+          ? `Your return #${doc.returnId} for Order #${doc.orderCode} is approved. Please pay the ₹${feeAmt} pickup delivery charge so a rider can be assigned.`
+          : doc.pickupMode === 'IN_STORE'
+          ? `Your return #${doc.returnId} for Order #${doc.orderCode} is approved. Visit ${doc.storeName || 'the store'} with code ${doc.pickup.customerOtp} to return the item.`
+          : `Your return #${doc.returnId} for Order #${doc.orderCode} is approved. A rider will be assigned shortly.`,
+        referenceId: doc.orderId,
+        referenceType: 'Order',
+        url: `/orders/${doc.orderCode}`,
+        data: {
+          orderId: String(doc.orderCode),
+          returnId: String(doc.returnId),
+          role: 'customer',
+        },
+        bypassPreferences: needsPickupFee,
+      }).catch(() => {});
+    } catch (_) {}
 
     res.json({
       success: true,
       message:
         doc.pickupMode === 'IN_STORE'
           ? 'Return approved. The customer will bring the item to your store.'
+          : !pickupFeeSettled(doc)
+          ? 'Return approved. Waiting for the customer to pay the pickup charge before assigning a rider.'
           : 'Return approved. Assign a rider to collect it.',
       data: doc,
     });
@@ -672,7 +819,9 @@ export const getRiderReturns = async (req, res) => {
     const rows = await ReturnRequest.find({
       'pickup.riderId': req.user.id,
       status: { $in: ['RIDER_ASSIGNED', 'PICKED_UP'] },
-    }).sort({ createdAt: -1 });
+    })
+      .populate('orderId', 'deliveryAddress')
+      .sort({ createdAt: -1 });
 
     const data = rows.map((d) => ({
       returnId: d.returnId,
@@ -681,6 +830,8 @@ export const getRiderReturns = async (req, res) => {
       storeName: d.storeName,
       customerName: d.customerName,
       customerPhone: d.customerPhone,
+      pickupAddress: d.orderId?.deliveryAddress || null,
+      returnLocation: d.returnLocation || null,
       reason: d.reason,
       reasonNote: d.reasonNote,
       // Cross-check: the catalogue photo vs what the customer actually sent.

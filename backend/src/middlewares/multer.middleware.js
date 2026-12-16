@@ -66,6 +66,7 @@ const FOLDER_MAP = {
   brandLogo: 'products',
   pickupProof: 'pickup_proofs',
   pickupProofImage: 'pickup_proofs',
+  returnProof: 'return_proofs',
   aadhaarPan: 'documents',
   gstCertificate: 'documents',
   shopLicense: 'documents',

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'react-hot-toast';
 import { AdminAPI } from '../../../services/api';
 import AdminOrderDetailModal, { getAdminOrderStageMeta } from '../components/AdminOrderDetailModal';
+import { getReturnStatusMeta, shouldShowReturnStatusOnOrderCard } from '../../../utils/returnStatus';
 
 const money = (n) =>
   `₹${Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -303,9 +304,21 @@ export default function AdminOrdersPage() {
                       </td>
 
                       <td className="py-3 px-3 align-middle whitespace-nowrap">
-                        <span className={`px-2.5 py-1 rounded-full text-[10.5px] font-bold ${stage.cls}`}>
-                          {stage.label}
-                        </span>
+                        {ord.orderStatus === 'DELIVERED' && shouldShowReturnStatusOnOrderCard(ord.returnSummary) ? (
+                          (() => {
+                            const retMeta = getReturnStatusMeta(ord.returnSummary?.lastStatus);
+                            return (
+                              <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10.5px] font-bold border ${retMeta.badgeClass}`}>
+                                <span className="material-symbols-outlined text-[12px]">{retMeta.icon}</span>
+                                <span>{retMeta.shortLabel}</span>
+                              </span>
+                            );
+                          })()
+                        ) : (
+                          <span className={`px-2.5 py-1 rounded-full text-[10.5px] font-bold ${stage.cls}`}>
+                            {stage.label}
+                          </span>
+                        )}
                         {stage.isProcessing && ord.estimatedPrepTime && (
                           <p className="text-[10px] text-indigo-700 font-bold mt-0.5">
                             Prep ~{ord.estimatedPrepTime}m {ord.riderDetails?.name ? `• ${ord.riderDetails.name}` : ''}

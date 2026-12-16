@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from 'react-hot-toast';
 import { OrderAPI, getMediaUrl } from '../../../services/api';
@@ -54,6 +54,8 @@ export default function ReturnRequestModal({ order, onClose, onCreated }) {
   const [picked, setPicked] = useState({});
   const [reason, setReason] = useState('');
   const [note, setNote] = useState('');
+  const [proofFiles, setProofFiles] = useState([]);
+  const proofFilesRef = useRef([]);
   const [pickupMode, setPickupMode] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -111,21 +113,91 @@ export default function ReturnRequestModal({ order, onClose, onCreated }) {
     setPicked((prev) => ({ ...prev, [line.index]: capped }));
   };
 
+  useEffect(() => {
+    proofFilesRef.current = proofFiles;
+  }, [proofFiles]);
+
+  useEffect(() => {
+    return () => {
+      proofFilesRef.current.forEach((p) => {
+        if (p.previewUrl) URL.revokeObjectURL(p.previewUrl);
+      });
+    };
+  }, []);
+
+  const handleProofFilesChange = (e) => {
+    const incoming = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (incoming.length === 0) return;
+
+    const validImages = incoming.filter((f) => f.type?.startsWith('image/'));
+    if (validImages.length !== incoming.length) {
+      toast.error('Only image files (JPG, PNG, WEBP) are allowed.');
+    }
+    if (validImages.length === 0) return;
+
+    const remainingSlots = 3 - proofFiles.length;
+    if (remainingSlots <= 0) {
+      toast.error('You can upload a maximum of 3 proof images.');
+      return;
+    }
+
+    const accepted = validImages.slice(0, remainingSlots);
+    if (validImages.length > remainingSlots) {
+      toast.error('Maximum 3 proof images allowed.');
+    }
+
+    setProofFiles((prev) => [
+      ...prev,
+      ...accepted.map((file) => ({
+        file,
+        previewUrl: URL.createObjectURL(file),
+      })),
+    ]);
+  };
+
+  const removeProofFile = (idx) => {
+    setProofFiles((prev) => {
+      const target = prev[idx];
+      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((_, i) => i !== idx);
+    });
+  };
+
   const canSubmit =
-    !openReturn && selectedItems.length > 0 && Boolean(reason) && Boolean(pickupMode) && !isSubmitting;
+    !openReturn &&
+    selectedItems.length > 0 &&
+    Boolean(reason) &&
+    proofFiles.length >= 1 &&
+    proofFiles.length <= 3 &&
+    Boolean(pickupMode) &&
+    !isSubmitting;
 
   const handleSubmit = async () => {
     if (!canSubmit) return;
     setIsSubmitting(true);
     try {
+      const uploadRes = await OrderAPI.uploadReturnProofImages(proofFiles.map((p) => p.file));
+      const uploadedUrls = uploadRes?.data?.urls || [];
+      if (!uploadRes?.success || uploadedUrls.length === 0) {
+        toast.error(uploadRes?.message || 'Could not upload proof images.');
+        return;
+      }
+
       const res = await OrderAPI.createReturn(orderId, {
         items: selectedItems,
         reason,
         reasonNote: note.trim(),
+        images: uploadedUrls,
         pickupMode,
       });
       if (res?.success) {
-        toast.success(res.message || 'Return requested. The store will review it.');
+        toast.success(
+          res.message ||
+            (pickupMode === 'RIDER' && pickupFee > 0
+              ? 'Return request submitted. Pay the pickup charge once approved.'
+              : 'Return requested. The store or admin will review it.')
+        );
         onCreated?.(res.data);
         onClose?.();
       } else {
@@ -328,6 +400,60 @@ export default function ReturnRequestModal({ order, onClose, onCreated }) {
                 />
               </div>
 
+              {/* ── Proof Images (1 to 3 required) ── */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <p className="text-[11px] font-black uppercase tracking-wider text-slate-500">
+                    Proof photos of item <span className="text-rose-600">*</span>
+                  </p>
+                  <span className="text-[11px] font-bold text-slate-500">
+                    {proofFiles.length}/3 uploaded (min 1)
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  {proofFiles.map((item, idx) => (
+                    <div
+                      key={item.previewUrl}
+                      className="relative aspect-square rounded-2xl overflow-hidden border border-slate-200 bg-slate-50"
+                    >
+                      <img
+                        src={item.previewUrl}
+                        alt={`Proof ${idx + 1}`}
+                        className="w-full h-full object-cover"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => removeProofFile(idx)}
+                        className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/70 text-white flex items-center justify-center cursor-pointer hover:bg-black"
+                        title="Remove photo"
+                      >
+                        <span className="material-symbols-outlined text-[14px]">close</span>
+                      </button>
+                    </div>
+                  ))}
+
+                  {proofFiles.length < 3 && (
+                    <label className="aspect-square rounded-2xl border-2 border-dashed border-purple-300 bg-purple-50/50 hover:bg-purple-50 flex flex-col items-center justify-center gap-1 text-purple-700 cursor-pointer transition-colors p-2 text-center">
+                      <span className="material-symbols-outlined text-[24px]">add_a_photo</span>
+                      <span className="text-[10.5px] font-black leading-tight">
+                        {proofFiles.length === 0 ? 'Add Photo' : 'Add More'}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp,image/jpg"
+                        multiple
+                        onChange={handleProofFilesChange}
+                        className="hidden"
+                      />
+                    </label>
+                  )}
+                </div>
+                <p className="text-[10.5px] text-slate-500">
+                  Upload 1 to 3 clear photos showing the item or issue for store &amp; admin verification.
+                </p>
+              </div>
+
               {/* ── How it comes back. Never preselected: one option costs money. ── */}
               <div className="space-y-2">
                 <p className="text-[11px] font-black uppercase tracking-wider text-slate-500">
@@ -397,8 +523,8 @@ export default function ReturnRequestModal({ order, onClose, onCreated }) {
                 <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-1">
                   {pickupFee > 0 && (
                     <p className="text-[11.5px] text-amber-900 font-semibold leading-snug">
-                      A pickup charge of {rupees(pickupFee)} is payable now for home collection. Choose
-                      “Return at store” to avoid it.
+                      Once your return is approved, a pickup charge of {rupees(pickupFee)} will be payable
+                      before a rider is assigned. Choose “Return at store” to avoid it.
                     </p>
                   )}
                   {Number(eligibility.platformFeeRetained) > 0 && (
@@ -423,11 +549,13 @@ export default function ReturnRequestModal({ order, onClose, onCreated }) {
               className="w-full py-3.5 rounded-2xl bg-purple-700 hover:bg-purple-800 text-white font-display font-black text-[14px] shadow-lg shadow-purple-600/25 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed active:scale-95 transition-all"
             >
               {isSubmitting
-                ? 'Sending…'
+                ? 'Uploading & Sending…'
                 : selectedItems.length === 0
                 ? 'Choose what to return'
                 : !reason
                 ? 'Choose a reason'
+                : proofFiles.length === 0
+                ? 'Upload at least 1 proof photo'
                 : !pickupMode
                 ? 'Choose how to return it'
                 : 'Request return'}

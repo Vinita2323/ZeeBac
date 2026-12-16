@@ -57,6 +57,7 @@ export default function VendorSidebar({ onClose, isCollapsed, onToggleCollapse }
       path: '/vendor/orders', keywords: 'order delivery rider request',
       badge: isWholesaleMerchant ? 'B2B' : 'Live',
     },
+    { label: 'Returns', icon: 'assignment_return', path: '/vendor/returns', keywords: 'return refund quality check' },
     { label: 'Merchant Payment', icon: 'swap_horiz', path: '/vendor/merchant-payment', badge: 'B2B' },
     { label: 'Subscription', icon: 'card_membership', path: '/vendor/subscription', keywords: 'plan upgrade' },
     { label: 'Transactions', icon: 'sync_alt', path: '/vendor/transactions', keywords: 'payments history cashback' },

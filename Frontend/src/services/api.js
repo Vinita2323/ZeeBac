@@ -1440,12 +1440,25 @@ export const OrderAPI = {
   // ── Returns ──
   // Customer
   getReturnEligibility: async (orderId) => (await apiClient.get(`/returns/order/${orderId}/eligibility`)).data,
+  uploadReturnProofImages: async (files) => {
+    const formData = new FormData();
+    (files || []).slice(0, 3).forEach((file) => {
+      formData.append('returnProof', file);
+    });
+    return (
+      await apiClient.post('/returns/upload-proof', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      })
+    ).data;
+  },
   createReturn: async (orderId, payload) => (await apiClient.post(`/returns/order/${orderId}`, payload)).data,
   getMyReturns: async () => (await apiClient.get('/returns/my')).data,
   getReturnById: async (returnId) => (await apiClient.get(`/returns/${returnId}`)).data,
   cancelReturn: async (returnId, reason) => (await apiClient.patch(`/returns/${returnId}/cancel`, { reason })).data,
   // Home pickup is chargeable: createReturn returns a pickupFeeCheckout for the
   // Razorpay sheet, and this confirms it once the customer has paid.
+  getReturnPickupFeeCheckout: async (returnId) =>
+    (await apiClient.get(`/returns/${returnId}/pickup-fee/checkout`)).data,
   verifyReturnPickupFee: async (returnId, payload) =>
     (await apiClient.post(`/returns/${returnId}/pickup-fee/verify`, payload)).data,
   // Abandon an unpaid pickup charge and drop the item at the store for free.
@@ -1453,6 +1466,7 @@ export const OrderAPI = {
     (await apiClient.patch(`/returns/${returnId}/switch-to-store`)).data,
   // Seller / admin
   listReturns: async (params = {}) => (await apiClient.get('/returns', { params })).data,
+  getReturnRiders: async () => (await apiClient.get('/returns/riders')).data,
   approveReturn: async (returnId, note) => (await apiClient.patch(`/returns/${returnId}/approve`, { note })).data,
   rejectReturn: async (returnId, reason) => (await apiClient.patch(`/returns/${returnId}/reject`, { reason })).data,
   assignReturnRider: async (returnId, riderId) =>

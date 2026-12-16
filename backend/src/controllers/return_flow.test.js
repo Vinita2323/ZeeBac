@@ -25,6 +25,7 @@ import {
   processReturnRefund,
 } from './return.controller.js';
 import { cancelOrderByCustomer } from './order.controller.js';
+import { sendNotification } from '../services/notification.service.js';
 
 // Mutable so individual tests can drive signature checks and payment state.
 const rzpState = { signatureValid: true, paymentStatus: 'captured', paymentAmount: 4900 };
@@ -496,27 +497,49 @@ describe('The customer chooses how to send it back', () => {
     expect(store.pickupFee).toMatchObject({ amount: 0, status: 'NOT_APPLICABLE' });
   });
 
-  it('holds an unpaid home pickup out of the seller queue and blocks approval', async () => {
+  it('surfaces unpaid home pickup to vendor, allows approval first, and blocks rider assignment until customer pays pickup fee', async () => {
     const { vendor, customer, order } = await setup();
     const doc = await raise(customer, order, 'RIDER');
+    const rider = await DeliveryPartner.create({
+      name: 'Post Approval Rider',
+      riderId: `ZBR-PA${Date.now().toString().slice(-6)}`,
+      phone: `91${Math.floor(10000000 + Math.random() * 89999999)}`,
+    });
 
+    // Vendor sees the return request immediately alongside admin.
     let res = makeRes();
     await listReturns(asVendor(vendor), res);
-    expect(body(res).data).toHaveLength(0);
-
-    res = makeRes();
-    await approveReturn(asVendor(vendor, { returnId: doc.returnId }), res);
-    expect(res.status).toHaveBeenCalledWith(400);
-    expect(body(res).code).toBe('PICKUP_FEE_UNPAID');
-
-    // Once paid, it surfaces and can be approved as normal.
-    await payPickupFee(customer, doc.returnId);
-    res = makeRes();
-    await listReturns(asVendor(vendor), res);
     expect(body(res).data).toHaveLength(1);
+
+    // Vendor (or admin) can approve before the pickup fee is paid.
+    sendNotification.mockClear();
     res = makeRes();
     await approveReturn(asVendor(vendor, { returnId: doc.returnId }), res);
     expect(body(res).data.status).toBe('APPROVED');
+    // For RIDER mode, OTP is not revealed until a rider is actually assigned.
+    expect(body(res).data.pickup?.customerOtp).toBeFalsy();
+    // Customer receives a push notification to pay the pickup delivery charge.
+    expect(sendNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        recipientId: customer._id,
+        recipientType: 'customer',
+        type: 'approval',
+        message: expect.stringMatching(/pickup delivery charge/i),
+      })
+    );
+
+    // Assigning a rider stays blocked until the customer pays the pickup fee.
+    res = makeRes();
+    await assignReturnRider(asVendor(vendor, { returnId: doc.returnId }, { riderId: rider._id }), res);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(body(res).code).toBe('PICKUP_FEE_UNPAID');
+
+    // Once the customer pays after approval, rider assignment succeeds and mints OTP.
+    await payPickupFee(customer, doc.returnId);
+    res = makeRes();
+    await assignReturnRider(asVendor(vendor, { returnId: doc.returnId }, { riderId: rider._id }), res);
+    expect(body(res).data.status).toBe('RIDER_ASSIGNED');
+    expect(body(res).data.pickup?.customerOtp).toMatch(/^\d{4}$/);
   });
 
   it('will not take a pickup payment that is short of the fee', async () => {
@@ -684,5 +707,60 @@ describe('The platform fee is never refunded', () => {
     expect(refund.deliveryRefund).toBe(0);
     expect(refund.platformFeeRetained).toBe(20);
     expect(refund.totalAmount).toBe(472);
+  });
+});
+
+describe('Return proof images (min 1, max 3)', () => {
+  it('rejects empty proof images array or more than 3 proof images, and shows 1-3 images to vendor/admin', async () => {
+    const { vendor, customer, order } = await setup();
+
+    const emptyRes = makeRes();
+    await createReturnRequest(
+      asCustomer(customer, { orderId: order.orderId }, {
+        items: [{ index: 0, quantity: 1 }],
+        pickupMode: 'IN_STORE',
+        reason: 'DAMAGED',
+        images: [],
+      }),
+      emptyRes
+    );
+    expect(emptyRes.status).toHaveBeenCalledWith(400);
+    expect(body(emptyRes).code).toBe('RETURN_PROOF_REQUIRED');
+
+    const tooManyRes = makeRes();
+    await createReturnRequest(
+      asCustomer(customer, { orderId: order.orderId }, {
+        items: [{ index: 0, quantity: 1 }],
+        pickupMode: 'IN_STORE',
+        reason: 'DAMAGED',
+        images: ['https://cdn.example.com/1.jpg', 'https://cdn.example.com/2.jpg', 'https://cdn.example.com/3.jpg', 'https://cdn.example.com/4.jpg'],
+      }),
+      tooManyRes
+    );
+    expect(tooManyRes.status).toHaveBeenCalledWith(400);
+    expect(body(tooManyRes).code).toBe('TOO_MANY_PROOF_IMAGES');
+
+    const okRes = makeRes();
+    await createReturnRequest(
+      asCustomer(customer, { orderId: order.orderId }, {
+        items: [{ index: 0, quantity: 1 }],
+        pickupMode: 'IN_STORE',
+        reason: 'DAMAGED',
+        images: ['https://cdn.example.com/1.jpg', 'https://cdn.example.com/2.jpg'],
+      }),
+      okRes
+    );
+    expect(okRes.status).toHaveBeenCalledWith(201);
+    expect(body(okRes).data.images).toEqual([
+      'https://cdn.example.com/1.jpg',
+      'https://cdn.example.com/2.jpg',
+    ]);
+
+    const vendorListRes = makeRes();
+    await listReturns(asVendor(vendor), vendorListRes);
+    expect(body(vendorListRes).data[0].images).toEqual([
+      'https://cdn.example.com/1.jpg',
+      'https://cdn.example.com/2.jpg',
+    ]);
   });
 });
