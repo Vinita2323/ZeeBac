@@ -57,8 +57,41 @@
         ]
       }
     </script>
+    <!-- Warm up the font origins before the stylesheets are requested. Without
+         these, a slow network pays DNS + TLS to two Google hosts *before* any
+         font CSS arrives, which is what made the UI look unstyled on refresh. -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+
     <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500&family=Quicksand:wght@500;700&display=swap" rel="stylesheet"/>
-    <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
+    <!-- display=block (not swap) for the icon font: with swap the browser paints
+         the ligature *text* ("arrow_back", "home") in a fallback font until the
+         icon font lands, which wrecks every layout on a slow connection. -->
+    <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet"/>
+
+    <!-- Inline, so it runs with no network dependency: flag the document once the
+         icon font is usable. index.css keeps icon glyphs invisible until then, so
+         raw ligature words are never painted. The timeout guarantees icons show
+         even if the font request fails outright. -->
+    <script>
+      (function () {
+        var done = false;
+        function ready() {
+          if (done) return;
+          done = true;
+          document.documentElement.classList.add('fonts-ready');
+        }
+        setTimeout(ready, 3000);
+        if (document.fonts && document.fonts.load) {
+          document.fonts
+            .load("24px 'Material Symbols Outlined'")
+            .then(ready)
+            .catch(ready);
+        } else {
+          ready();
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

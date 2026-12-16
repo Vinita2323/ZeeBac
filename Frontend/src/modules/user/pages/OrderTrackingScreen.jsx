@@ -13,6 +13,8 @@ import StoreUpiPaymentCard from '../components/StoreUpiPaymentCard';
 import LiveOrderTrackingModal from '../../../components/common/LiveOrderTrackingModal';
 import BottomNavBar from '../components/common/BottomNavBar';
 import CancelOrderDialog, { mayShowCancel } from '../components/CancelOrderDialog';
+import ReturnRequestModal from '../components/ReturnRequestModal';
+import OrderInvoiceModal from '../components/OrderInvoiceModal';
 
 const formatAddress = (addr) => {
   if (!addr) return '';
@@ -35,6 +37,7 @@ export default function OrderTrackingScreen() {
   const navigate = useNavigate();
   const location = useLocation();
 
+  const currentUser = useAuthStore((state) => state.currentUser) || {};
   const rawWalletBalance = useAuthStore((state) => state.walletBalance) || 0;
   const walletBalance = Math.round((Number(rawWalletBalance) || 0) * 100) / 100;
   const updateBalance = useAuthStore((state) => state.updateBalance);
@@ -48,6 +51,8 @@ export default function OrderTrackingScreen() {
   const [pendingRazorpay, setPendingRazorpay] = useState(() => location.state?.pendingRazorpay || null);
   const [showLiveMap, setShowLiveMap] = useState(false);
   const [showCancel, setShowCancel] = useState(false);
+  const [showReturn, setShowReturn] = useState(false);
+  const [showInvoice, setShowInvoice] = useState(false);
   // Ticks so the live ETA counts down between GPS pushes.
   const [, setEtaTick] = useState(0);
 
@@ -1024,6 +1029,24 @@ export default function OrderTrackingScreen() {
 
         {/* Action Buttons */}
         <div className="space-y-2 pt-2">
+          {/* The orders list only summarises an order, so the tax invoice and the
+              return flow are offered here, on the order's own page. */}
+          <button
+            onClick={() => setShowInvoice(true)}
+            className="w-full py-3 rounded-2xl bg-white hover:bg-purple-50 text-purple-700 border border-purple-200 font-bold text-[13px] cursor-pointer active:scale-95 transition-all flex items-center justify-center gap-2"
+          >
+            <span className="material-symbols-outlined text-[18px]">receipt_long</span>
+            <span>View Tax Invoice / Bill</span>
+          </button>
+          {isDelivered && (
+            <button
+              onClick={() => setShowReturn(true)}
+              className="w-full py-3 rounded-2xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-bold text-[13px] cursor-pointer active:scale-95 transition-all flex items-center justify-center gap-2"
+            >
+              <span className="material-symbols-outlined text-[18px]">assignment_return</span>
+              <span>{order.returnSummary?.activeReturnId ? 'Return in progress' : 'Return an item'}</span>
+            </button>
+          )}
           {/* Cancel is offered right here, so the customer does not have to go
               back to the orders list to stop an order they are watching. */}
           {canCancelOrder && (
@@ -1059,6 +1082,16 @@ export default function OrderTrackingScreen() {
       </main>
 
       {showLiveMap && <LiveOrderTrackingModal order={order} onClose={() => setShowLiveMap(false)} />}
+      {showInvoice && (
+        <OrderInvoiceModal order={order} customer={currentUser} onClose={() => setShowInvoice(false)} />
+      )}
+      {showReturn && (
+        <ReturnRequestModal
+          order={order}
+          onClose={() => setShowReturn(false)}
+          onCreated={() => setShowReturn(false)}
+        />
+      )}
       {showCancel && (
         <CancelOrderDialog
           order={order}

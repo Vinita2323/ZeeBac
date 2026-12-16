@@ -5,6 +5,7 @@ import useAuthStore from '../../../store/useAuthStore';
 import useLanguageStore from '../../../store/useLanguageStore';
 import NotificationItemCard from '../../../components/common/NotificationItemCard';
 import { safeNavigateBack } from '../../../utils/navigationUtils';
+import { resolveVendorNotificationTarget } from '../../../utils/notificationTarget';
 
 export default function NotificationsPage() {
   const navigate = useNavigate();
@@ -92,7 +93,11 @@ export default function NotificationsPage() {
               key={notif._id}
               notif={notif}
               onMarkAsRead={markAsRead}
-              onCardClick={(n) => n.data?.url && n.data.url.startsWith('/') && navigate(n.data.url)}
+              to={resolveVendorNotificationTarget(notif)}
+              onCardClick={(n) => {
+                const target = resolveVendorNotificationTarget(n);
+                if (target) navigate(target);
+              }}
             />
           ))
         )}

@@ -26,7 +26,14 @@ export const canCustomerCancel = (order, vendor) =>
 export const resolveReturnWindowDays = (product, rewardConfig) => {
   const policy = product?.returnPolicy || {};
   if (policy.isReturnable !== true) return 0;
-  const own = Number(policy.returnWindowDays);
+  // `returnWindowDays` defaults to null, meaning "use the admin default".
+  // Number(null) is 0, so the old check treated that as a deliberate zero-day
+  // window and every product with the default came back returnable for no days
+  // at all — the return screen then said the window had closed on day one.
+  // Only a value the seller actually set counts as their own window.
+  const raw = policy.returnWindowDays;
+  const hasOwnWindow = raw !== null && raw !== undefined && raw !== '';
+  const own = hasOwnWindow ? Number(raw) : NaN;
   if (Number.isFinite(own) && own >= 0) return own;
   const fallback = Number(rewardConfig?.defaultReturnWindowDays);
   return Number.isFinite(fallback) && fallback >= 0 ? fallback : 7;

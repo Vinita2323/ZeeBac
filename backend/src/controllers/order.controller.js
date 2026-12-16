@@ -10,7 +10,13 @@ import DeliveryPayoutConfig from '../models/DeliveryPayoutConfig.js';
 import { emitNewDeliveryOrderToOnlineRiders } from '../utils/riderPresence.util.js';
 import Review from '../models/Review.js';
 import DeliveryPartner from '../models/DeliveryPartner.js';
-import { calculateDeliveryPayout, estimateDistanceKm } from '../utils/deliveryPayout.util.js';
+import { calculateDeliveryPayout } from '../utils/deliveryPayout.util.js';
+import { normalizeCoordinates, distanceKmBetween } from '../utils/geo.util.js';
+import {
+  findForeignOrderItems,
+  findForeignItemsOnOrder,
+  describeForeignItems,
+} from '../utils/orderVendorIntegrity.util.js';
 import { creditWallet, debitWallet, InsufficientBalanceError } from '../utils/wallet.util.js';
 import {
   getVendorRedemptionCapacity,
@@ -95,6 +101,9 @@ export const createOrder = async (req, res) => {
       fulfillmentType = 'delivery',
       deliverySchedule,
       deliveryAddress,
+      // Where the parcel is actually going. Sent by the cart so the trip is
+      // measured against this order's address, not the customer's last GPS fix.
+      deliveryCoordinates,
       orderNotes,
       paymentMethod = 'UPI_INTENT',
       redeemPoints = 0,
@@ -161,6 +170,31 @@ export const createOrder = async (req, res) => {
       : [];
     const productMap = new Map();
     dbProducts.forEach((p) => productMap.set(p._id.toString(), p));
+
+    // ── The basket and the shop must agree ──
+    //
+    // `vendorZeebacId` arrives from the client and was trusted outright. When a
+    // cart lost its vendor the app sent a hardcoded placeholder id, and the
+    // order was filed against whichever real shop happened to own it — so the
+    // seller whose product was bought never saw the order, and an unrelated
+    // seller received one they could not fulfil.
+    //
+    // A catalogue product knows who sells it, so that is the authority here.
+    // Items with no catalogue match (manual/off-catalogue lines) cannot be
+    // checked and are left alone; the check only fires on a definite conflict.
+    const foreignProducts = findForeignOrderItems(dbProducts, vendor._id);
+    if (foreignProducts.length > 0) {
+      logger.warn(
+        `[createOrder] Rejected: ${foreignProducts.length} item(s) are not sold by ${vendor.storeName} (${vendor.zeebacId}). ` +
+          `Client sent vendorZeebacId=${cleanZeebacId}. Offending products: ${describeForeignItems(foreignProducts)}`
+      );
+      return res.status(400).json({
+        success: false,
+        code: 'VENDOR_ITEM_MISMATCH',
+        message:
+          'Your basket contains items from a different store. Please reopen the store and add the items again.',
+      });
+    }
 
     for (const item of items) {
       const rawId = (item.productId || item._id || item.id || '').toString().trim();
@@ -508,6 +542,21 @@ export const createOrder = async (req, res) => {
         });
       }
 
+      // ── Resolve the two real endpoints of this trip ──
+      // The order has to carry its own coordinates. Previously nothing wrote
+      // them, so the tracking map had no idea where the shop was and invented a
+      // default city, and the trip distance was measured against the customer's
+      // *profile* GPS — wherever their phone last reported from — instead of the
+      // address this order is actually going to.
+      const pickupPoint = normalizeCoordinates(vendor.location);
+
+      // Most specific wins: coordinates sent with this checkout, then the chosen
+      // saved address, then the customer's profile location as a last resort.
+      const deliveryPoint =
+        normalizeCoordinates(deliveryCoordinates) ||
+        (typeof deliveryAddress === 'object' ? normalizeCoordinates(deliveryAddress) : null) ||
+        normalizeCoordinates(customer.location);
+
       // ── Calculate Dynamic Distance-Based Rider Payout ──
       let orderDistanceKm = 2.0;
       let payoutBreakdown = {
@@ -523,15 +572,26 @@ export const createOrder = async (req, res) => {
       };
 
       try {
-        const vendorCoords = vendor.location?.coordinates;
-        const customerCoords = customer.location?.coordinates;
-        orderDistanceKm = estimateDistanceKm({
-          vendorCoords,
-          customerCoords,
-          fallbackKm: 2.0,
-        });
-
         const payoutConfig = await DeliveryPayoutConfig.getEffectiveConfig();
+        const measured = distanceKmBetween(pickupPoint, deliveryPoint);
+
+        // A delivery cannot plausibly be further than the configured service
+        // radius. Beyond it the coordinates are wrong, not the trip — and
+        // paying a rider per km on a bad number produced five-figure payouts.
+        const maxPlausibleKm = Number(payoutConfig?.maxDeliveryRadiusKm || 20) * 2;
+
+        if (measured === null) {
+          logger.warn(
+            `[createOrder] No usable coordinates for ${orderId} (pickup=${JSON.stringify(pickupPoint)}, drop=${JSON.stringify(deliveryPoint)}). Using ${orderDistanceKm} km fallback.`
+          );
+        } else if (measured > maxPlausibleKm) {
+          logger.warn(
+            `[createOrder] Implausible trip distance ${measured} km for ${orderId} (limit ${maxPlausibleKm} km). Coordinates look wrong; using ${orderDistanceKm} km fallback.`
+          );
+        } else {
+          orderDistanceKm = Math.max(0.5, measured);
+        }
+
         payoutBreakdown = calculateDeliveryPayout(orderDistanceKm, payoutConfig);
       } catch (payoutErr) {
         logger.warn(`[createOrder] Error calculating dynamic delivery payout: ${payoutErr.message}`);
@@ -605,6 +665,14 @@ export const createOrder = async (req, res) => {
           deliveryOtp,
           pickupOtp,
         },
+        // Frozen onto the order so the live map, the rider's distance and any
+        // later recalculation all read the same two points.
+        pickupCoordinates: pickupPoint
+          ? { latitude: pickupPoint.lat, longitude: pickupPoint.lng }
+          : undefined,
+        deliveryCoordinates: deliveryPoint
+          ? { latitude: deliveryPoint.lat, longitude: deliveryPoint.lng }
+          : undefined,
         deliveryDistanceKm: payoutBreakdown.distanceKm,
         deliveryPayout: payoutBreakdown.totalPayout,
         deliveryPayoutBreakdown: payoutBreakdown,
@@ -666,28 +734,9 @@ export const createOrder = async (req, res) => {
         };
         getIO().to(`vendor_${vendor._id}`).emit('order:new', vendorPayload);
         getIO().to(`vendor:${vendor._id}`).emit('order:new', vendorPayload);
-        if (fulfillmentType === 'delivery') {
-          const orderWithVendor = {
-            ...(createdOrder.toObject ? createdOrder.toObject() : createdOrder),
-            vendor: {
-              _id: vendor._id,
-              storeName: vendor.storeName,
-              phone: vendor.phone,
-              address: vendor.address,
-              location: vendor.location,
-              storeLogo: vendor.storeLogo || vendor.profilePic,
-              city: vendor.address?.city || vendor.location?.city || 'Indore',
-            },
-          };
-          emitNewDeliveryOrderToOnlineRiders({
-            order: orderWithVendor,
-            orderId,
-            storeName: vendor.storeName,
-            payout: createdOrder.deliveryPayout || 40,
-            distanceKm: createdOrder.deliveryDistanceKm || 2.0,
-            message: `New delivery order #${orderId} from ${vendor.storeName}!`,
-          });
-        }
+        // Deliberately NOT alerting riders here. A brand-new order is PLACED and the
+        // store has not accepted it yet; riders are called in from updateOrderStatus
+        // once the seller moves it to CONFIRMED / PREPARING / READY_FOR_PICKUP.
       } catch (ioErr) {
         logger.warn(`createOrder socket emit skipped: ${ioErr.message}`);
       }
@@ -702,6 +751,10 @@ export const createOrder = async (req, res) => {
         message: `Order #${orderId} of ₹${totalGrossAmount} placed by ${customer.name}.`,
         referenceId: createdOrder._id,
         referenceType: 'Order',
+        // Tapping the notification (in-app or from the phone's shade) opens
+        // this exact order instead of dropping the seller on a generic list.
+        url: `/vendor/orders/${orderId}`,
+        data: { orderId: String(orderId), role: 'vendor' },
       }).catch(() => {});
     } else {
       logger.info(
@@ -830,7 +883,8 @@ export const verifyOrderUpiPayment = async (req, res) => {
         paymentStatus: 'PAID',
         order,
       });
-      if (order.fulfillmentType === 'delivery') {
+      // Payment clearing does not summon a rider: only the store accepting does.
+      if (order.fulfillmentType === 'delivery' && ['CONFIRMED', 'PREPARING', 'READY_FOR_PICKUP'].includes(order.orderStatus)) {
         const vendorDoc = await Vendor.findById(order.vendorId)
           .select('storeName phone address location storeLogo city')
           .lean();
@@ -859,6 +913,10 @@ export const verifyOrderUpiPayment = async (req, res) => {
       message: `Payment of ₹${order.finalPayableAmount} verified for Order #${order.orderId}. Please accept and prepare.`,
       referenceId: order._id,
       referenceType: 'Order',
+      // Without an explicit url the service worker sends `type: 'credit'`
+      // notifications to /vendor/wallet, which is wrong for an order.
+      url: `/vendor/orders/${order.orderId}`,
+      data: { orderId: String(order.orderId), role: 'vendor' },
     }).catch(() => {});
 
     logger.info(`[Order] Payment confirmed: ${order.orderId} via UPI`);
@@ -1058,15 +1116,43 @@ export const updateOrderStatus = async (req, res) => {
         if (!order.riderDetails) order.riderDetails = {};
         order.riderDetails.deliveredAt = new Date();
 
-        // 2. Coins: cashback from the store's coin wallet to the customer (stops at zero coins),
-        //    and redeemed points credited to this store's earned coins. Idempotent.
-        await settleDeliveredOrderCoins(order, { session });
+        // ── Last line of defence before any money moves ──
+        //
+        // Every step below is keyed on `order.vendorId`: cashback is debited
+        // from that store's coin wallet, the sale proceeds are credited to it,
+        // and the order counts against its subscription quota (which can levy
+        // an extra charge). If the order is filed against a shop that does not
+        // sell these items, all three would hit the wrong merchant.
+        //
+        // Creation now rejects such an order outright, so reaching here means
+        // something upstream is wrong. The delivery is still completed — the
+        // customer has their goods and the rider must be able to close the job
+        // — but the money is held and the order is flagged, because a wrong
+        // debit is far harder to undo than a delayed settlement.
+        const foreignOnDelivery = await findForeignItemsOnOrder(order, { session });
+        if (foreignOnDelivery.length > 0) {
+          logger.error(
+            `[updateOrderStatus] SETTLEMENT HELD for ${order.orderId}: items not sold by vendor ${order.vendorId} — ` +
+              `${describeForeignItems(foreignOnDelivery)}. Delivery completed; cashback, seller credit and ` +
+              `order-quota charges were NOT applied. Needs manual review.`
+          );
+          order.settlementHold = {
+            held: true,
+            reason: 'VENDOR_ITEM_MISMATCH',
+            detail: describeForeignItems(foreignOnDelivery),
+            heldAt: new Date(),
+          };
+        } else {
+          // 2. Coins: cashback from the store's coin wallet to the customer (stops at zero coins),
+          //    and redeemed points credited to this store's earned coins. Idempotent.
+          await settleDeliveredOrderCoins(order, { session });
 
-        // 3. Centralized settlement: credit seller's share (online → available, COD → on hold)
-        await creditSellerForDeliveredOrder(order, { session });
+          // 3. Centralized settlement: credit seller's share (online → available, COD → on hold)
+          await creditSellerForDeliveredOrder(order, { session });
 
-        // 4. Subscription order quota: count this completed order; deduct extra charge if over the free limit
-        await recordCompletedOrderUsage(order, { session });
+          // 4. Subscription order quota: count this completed order; deduct extra charge if over the free limit
+          await recordCompletedOrderUsage(order, { session });
+        }
 
         await order.save({ session });
       });
@@ -1111,6 +1197,8 @@ export const updateOrderStatus = async (req, res) => {
         message: `Order #${order.orderId} completed. ${(order.cashbackIssued ?? order.totalCashbackPoints)} points deducted from your cashback reserve.`,
         referenceId: order._id,
         referenceType: 'Order',
+        url: `/vendor/orders/${order.orderId}`,
+        data: { orderId: String(order.orderId), role: 'vendor' },
       }).catch(() => {});
 
       logger.info(`[Order] Delivered: ${order.orderId} | Points Settled: ${(order.cashbackIssued ?? order.totalCashbackPoints)}`);

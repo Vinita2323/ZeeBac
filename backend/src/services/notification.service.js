@@ -79,6 +79,12 @@ export const sendNotification = async ({
         .filter(([, v]) => v !== undefined && v !== null)
         .map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)])
     );
+    // The in-app row has to carry `url` as well, not just the FCM push. The
+    // notification list reads `notif.data.url` to decide where a tap goes, so a
+    // `url` that only reached `pushData` made the in-app notification dead
+    // while the phone-shade version of the very same alert deep-linked fine.
+    const storedData = url ? { ...data, url } : data;
+
     // 1. Save to MongoDB (In-App history)
     const notification = await Notification.create({
       recipientId,
@@ -89,7 +95,7 @@ export const sendNotification = async ({
       icon,
       referenceId,
       referenceType,
-      data,
+      data: storedData,
     });
 
     // 2. Push the notification over the live socket connection so the

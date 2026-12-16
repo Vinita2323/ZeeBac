@@ -353,3 +353,66 @@ export const formatOrderTime = (dateStr) => {
   if (diffHours < 24) return `${timeStr} (${diffHours}h ago)`;
   return `${d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })} ${timeStr}`;
 };
+
+// ─── Customer: "order placed" celebration ──────────────────────────────────
+// A short rising arpeggio (C5–E5–G5–C6) with a soft pad underneath, rather
+// than the single blip of playNotificationChime('success'). Each note is its
+// own oscillator so they overlap and ring out like a jingle.
+export const playOrderPlacedJingle = () => {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const notes = [
+      { freq: 523.25, at: 0.0 },   // C5
+      { freq: 659.25, at: 0.11 },  // E5
+      { freq: 783.99, at: 0.22 },  // G5
+      { freq: 1046.5, at: 0.34 },  // C6
+    ];
+
+    notes.forEach(({ freq, at }) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now + at);
+      // Quick attack, long tail, so the notes bloom into each other.
+      gain.gain.setValueAtTime(0.0001, now + at);
+      gain.gain.exponentialRampToValueAtTime(0.22, now + at + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + at + 0.7);
+      osc.start(now + at);
+      osc.stop(now + at + 0.75);
+    });
+
+    // Warm sine pad so the arpeggio does not sound thin on phone speakers.
+    const pad = ctx.createOscillator();
+    const padGain = ctx.createGain();
+    pad.connect(padGain);
+    padGain.connect(ctx.destination);
+    pad.type = 'sine';
+    pad.frequency.setValueAtTime(261.63, now); // C4
+    padGain.gain.setValueAtTime(0.0001, now);
+    padGain.gain.exponentialRampToValueAtTime(0.09, now + 0.08);
+    padGain.gain.exponentialRampToValueAtTime(0.0001, now + 1.1);
+    pad.start(now);
+    pad.stop(now + 1.15);
+  } catch (err) {
+    console.warn('Order placed jingle error:', err);
+  }
+};
+
+// Full "order placed" alert: jingle, then a short spoken confirmation.
+export const playOrderPlacedCelebration = ({ storeName = '', speak = true } = {}) => {
+  try {
+    playOrderPlacedJingle();
+    if (!speak) return;
+    const msg = storeName
+      ? `Order placed successfully at ${storeName}!`
+      : 'Order placed successfully!';
+    speakVoice(msg, 900, 'en-IN');
+  } catch (err) {
+    console.warn('Order placed celebration error:', err);
+  }
+};

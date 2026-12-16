@@ -21,17 +21,24 @@ const sanitizeRiderForStorage = (rider) => {
   };
 };
 
+const readPersistedRider = () => {
+  try {
+    const stored = localStorage.getItem(DELIVERY_RIDER_KEY);
+    return stored ? JSON.parse(stored) : null;
+  } catch {
+    return null;
+  }
+};
+
+// Read once at module load so `rider` and `isOnline` cannot disagree on boot.
+// Without this the UI showed Offline after every refresh even though the
+// server still had the rider online, which also froze GPS/heartbeat effects.
+const persistedRider = readPersistedRider();
+
 export const useDeliveryStore = create((set, get) => ({
-  rider: (() => {
-    try {
-      const stored = localStorage.getItem(DELIVERY_RIDER_KEY);
-      return stored ? JSON.parse(stored) : null;
-    } catch {
-      return null;
-    }
-  })(),
+  rider: persistedRider,
   token: localStorage.getItem(DELIVERY_TOKEN_KEY) || null,
-  isOnline: false,
+  isOnline: !!persistedRider?.isOnline,
   activeOrder: null,
   availableOrders: [],
 

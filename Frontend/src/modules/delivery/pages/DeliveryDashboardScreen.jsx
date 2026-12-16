@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { DeliveryAPI } from '../../../services/api';
 import useDeliveryStore from '../../../store/useDeliveryStore';
 import DeliveryTopBar from '../components/DeliveryTopBar';
+import OrderItemRow from '../components/OrderItemRow';
 import { toast } from 'react-hot-toast';
 import { getSocket } from '../../../services/socket';
 import {
@@ -953,6 +954,8 @@ export default function DeliveryDashboardScreen() {
           {activeOrder && (() => {
             const status = activeOrder.orderStatus;
             const itemsList = Array.isArray(activeOrder.items) ? activeOrder.items : [];
+            // Lines vs units: 2 lines can still be 7 physical packs to carry.
+            const totalUnits = itemsList.reduce((sum, itm) => sum + (Number(itm.quantity) || 1), 0);
             const isCod =
               activeOrder.paymentMethod === 'CASH' ||
               activeOrder.paymentMethod === 'COD' ||
@@ -1043,15 +1046,13 @@ export default function DeliveryDashboardScreen() {
 
                       {/* Items Preview */}
                       <div className="bg-slate-50 rounded-2xl p-3 border border-slate-200">
-                        <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 block mb-1">
-                          Items to Collect ({itemsList.length})
+                        <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 block mb-2">
+                          Items to Collect ({itemsList.length}
+                          {totalUnits !== itemsList.length ? ` · ${totalUnits} units` : ''})
                         </span>
-                        <div className="space-y-1">
+                        <div className="space-y-2">
                           {itemsList.map((itm, i) => (
-                            <div key={i} className="text-xs font-semibold text-slate-800 flex justify-between">
-                              <span>• {itm.name || itm.title}</span>
-                              <span className="font-mono font-bold">×{itm.quantity || 1}</span>
-                            </div>
+                            <OrderItemRow key={itm._id || i} item={itm} />
                           ))}
                         </div>
                       </div>
@@ -1090,29 +1091,17 @@ export default function DeliveryDashboardScreen() {
                           Tick each item as you pack it into your delivery bag:
                         </p>
 
-                        <div className="mt-2.5 space-y-1.5">
-                          {itemsList.map((itm, i) => {
-                            const isChecked = Boolean(checkedItems[i]);
-                            return (
-                              <label
-                                key={i}
-                                className={`flex items-center gap-2.5 p-2 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
-                                  isChecked ? 'bg-amber-100 text-amber-950 line-through' : 'bg-white text-slate-800'
-                                }`}
-                              >
-                                <input
-                                  type="checkbox"
-                                  checked={isChecked}
-                                  onChange={() =>
-                                    setCheckedItems((prev) => ({ ...prev, [i]: !prev[i] }))
-                                  }
-                                  className="w-4 h-4 rounded text-amber-600 accent-amber-600"
-                                />
-                                <span className="flex-1">{itm.name || itm.title}</span>
-                                <span className="font-mono">×{itm.quantity || 1}</span>
-                              </label>
-                            );
-                          })}
+                        <div className="mt-2.5 space-y-2">
+                          {itemsList.map((itm, i) => (
+                            <OrderItemRow
+                              key={itm._id || i}
+                              item={itm}
+                              checked={Boolean(checkedItems[i])}
+                              onToggle={() =>
+                                setCheckedItems((prev) => ({ ...prev, [i]: !prev[i] }))
+                              }
+                            />
+                          ))}
                         </div>
                       </div>
 
@@ -1153,7 +1142,9 @@ export default function DeliveryDashboardScreen() {
                         </div>
 
                         <p className="text-[10.5px] text-slate-400 font-medium">
-                          (Testing fallback: 1234 or code shown on store dashboard)
+                          {import.meta.env.PROD
+                            ? 'Ask the store for the code shown on their dashboard'
+                            : '(Dev only — 1234 also works, or the code on the store dashboard)'}
                         </p>
                       </div>
 
@@ -1276,7 +1267,9 @@ export default function DeliveryDashboardScreen() {
                         </div>
                       )}
 
-                      {/* Customer not reachable / refused → return order */}
+                      {/* Rider could not complete the handover (customer absent,
+                          unreachable or refusing) → parcel goes back to the seller.
+                          This is NOT a customer product return. */}
                       {!returnSheetOpen ? (
                         <button
                           type="button"
@@ -1284,11 +1277,11 @@ export default function DeliveryDashboardScreen() {
                           className="w-full py-2.5 rounded-xl border border-red-300 bg-red-50 text-red-700 font-bold text-xs flex items-center justify-center gap-1.5 active:scale-95 cursor-pointer"
                         >
                           <span className="material-symbols-outlined text-[16px]">assignment_return</span>
-                          <span>Can't deliver? Return order</span>
+                          <span>Unable to deliver this order</span>
                         </button>
                       ) : (
                         <div className="p-3.5 rounded-2xl border-2 border-red-200 bg-red-50/60 space-y-2.5 text-left">
-                          <p className="font-black text-sm text-slate-900">Why can't you deliver?</p>
+                          <p className="font-black text-sm text-slate-900">Why were you unable to deliver?</p>
                           <div className="space-y-1.5">
                             {RETURN_REASONS.map((r) => (
                               <button
@@ -1311,7 +1304,7 @@ export default function DeliveryDashboardScreen() {
                             className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:border-red-400"
                           />
                           <p className="text-[11px] text-slate-600">
-                            You still get paid for this trip. Take the package back to the store.
+                            You still get paid for this trip. Take the parcel back to the store and hand it to the seller.
                           </p>
                           <div className="flex gap-2">
                             <button
@@ -1327,7 +1320,7 @@ export default function DeliveryDashboardScreen() {
                               disabled={!returnReasonCode || actionLoadingId === activeOrder._id}
                               className="flex-1 py-2.5 rounded-xl bg-red-600 text-white font-bold text-xs cursor-pointer disabled:opacity-50"
                             >
-                              {actionLoadingId === activeOrder._id ? 'Saving…' : 'Confirm return'}
+                              {actionLoadingId === activeOrder._id ? 'Saving…' : 'Take parcel back to store'}
                             </button>
                           </div>
                         </div>
@@ -1370,7 +1363,9 @@ export default function DeliveryDashboardScreen() {
                         </div>
 
                         <p className="text-[10.5px] text-slate-400 font-medium">
-                          (Testing fallback: 1234 or code shown on customer app)
+                          {import.meta.env.PROD
+                            ? "Ask the customer for the code on their order screen"
+                            : '(Dev only — 1234 also works, or the code on the customer app)'}
                         </p>
                       </div>
 

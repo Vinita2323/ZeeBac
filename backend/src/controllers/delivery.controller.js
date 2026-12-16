@@ -29,6 +29,72 @@ import { LATE_CANCEL_STAGES } from '../utils/pointsPolicy.util.js';
 import { getIO } from '../socket/index.js';
 import { haversineDistanceMeters } from '../utils/geo.util.js';
 import { enrichOrderItems } from '../utils/orderItemEnricher.util.js';
+import { distanceKmBetween } from '../utils/geo.util.js';
+
+// Handover codes: a fixed test code is accepted outside production only, so
+// local and staging runs stay easy to drive while live orders cannot be closed
+// without the real code from the store or the customer.
+const TEST_OTP = '1234';
+const ALLOW_TEST_OTP = process.env.NODE_ENV !== 'production';
+
+// Product fields a rider needs to identify an item at the pickup counter.
+const RIDER_ITEM_POPULATE = 'image images sku unit variant brandName';
+
+/**
+ * The trip distance a rider should be shown and paid for.
+ *
+ * Orders written before the checkout stored its own coordinates carry a
+ * distance measured against the customer's profile GPS, which could be in
+ * another state — that is where "Drop ~1098 km" and its matching five-figure
+ * payout came from. Prefer recomputing from the order's own two points, and
+ * refuse any figure beyond the service radius rather than passing it on.
+ */
+const resolveTripDistanceKm = (ord, payoutConfig, fallbackKm = 2.0) => {
+  const maxPlausibleKm = Number(payoutConfig?.maxDeliveryRadiusKm || 20) * 2;
+
+  const recomputed = distanceKmBetween(
+    ord?.pickupCoordinates || ord?.vendorId?.location,
+    ord?.deliveryCoordinates
+  );
+  if (recomputed !== null && recomputed <= maxPlausibleKm) {
+    return Math.max(0.5, recomputed);
+  }
+
+  const stored = Number(ord?.deliveryDistanceKm);
+  if (Number.isFinite(stored) && stored > 0 && stored <= maxPlausibleKm) {
+    return stored;
+  }
+
+  if (Number.isFinite(stored) && stored > maxPlausibleKm) {
+    logger.warn(
+      `[delivery] Order ${ord?.orderId} has an implausible stored distance of ${stored} km (limit ${maxPlausibleKm}); showing ${fallbackKm} km instead.`
+    );
+  }
+  return fallbackKm;
+};
+
+/**
+ * Shapes an order for a rider response with its line items enriched.
+ *
+ * Every endpoint the dashboard calls feeds `setActiveOrder(res.data.order)`
+ * directly, so an un-enriched reply here wipes out the product images the
+ * initial fetch had already resolved. Enriching on the way out keeps the
+ * active order complete no matter which call last touched it.
+ */
+const riderOrderResponse = async (order) => {
+  if (!order) return order;
+  try {
+    if (typeof order.populate === 'function') {
+      await order.populate({ path: 'items.productId', select: RIDER_ITEM_POPULATE });
+    }
+  } catch (populateErr) {
+    // A missing product reference must never fail a status update mid-delivery.
+    logger.warn(`riderOrderResponse: item populate skipped (${populateErr.message})`);
+  }
+  const obj = typeof order.toObject === 'function' ? order.toObject() : { ...order };
+  obj.items = Array.isArray(obj.items) ? enrichOrderItems(obj.items) : [];
+  return obj;
+};
 import { restoreAccount, anonymiseRider } from '../utils/accountDeletion.util.js';
 import { verifyOtpOnly } from './auth.controller.js';
 
@@ -802,6 +868,7 @@ export const getDeliveryOrders = async (req, res) => {
     if (rider.activeOrderId) {
       activeOrder = await Order.findById(rider.activeOrderId)
         .populate('vendorId', 'storeName phone address location storeLogo city')
+        .populate('items.productId', RIDER_ITEM_POPULATE)
         .lean();
 
       if (activeOrder && ['DELIVERED', 'CANCELLED', 'FAILED_DELIVERY'].includes(activeOrder.orderStatus)) {
@@ -814,6 +881,11 @@ export const getDeliveryOrders = async (req, res) => {
           await Order.updateOne({ _id: activeOrder._id }, { $set: { 'riderDetails.riderId': rider._id } });
         }
         activeOrder.vendor = activeOrder.vendorId;
+        // The rider has to recognise each product at the counter, so the lines
+        // carry image, variant and sku — same shape the vendor and admin get.
+        activeOrder.items = Array.isArray(activeOrder.items)
+          ? enrichOrderItems(activeOrder.items)
+          : [];
         const vendorCoords = activeOrder.vendorId?.location?.coordinates;
         if (riderLat && riderLng && Array.isArray(vendorCoords) && vendorCoords.length === 2) {
           const m = haversineDistanceMeters([riderLng, riderLat], vendorCoords);
@@ -821,8 +893,9 @@ export const getDeliveryOrders = async (req, res) => {
           activeOrder.pickupDistanceMeters = m;
         }
 
-        if (!activeOrder.deliveryPayout || activeOrder.deliveryPayout <= 0) {
-          const payoutInfo = calculateDeliveryPayout(activeOrder.deliveryDistanceKm || 2.0, payoutConfig);
+        const activeTripKm = resolveTripDistanceKm(activeOrder, payoutConfig);
+        if (!activeOrder.deliveryPayout || activeOrder.deliveryPayout <= 0 || activeTripKm !== activeOrder.deliveryDistanceKm) {
+          const payoutInfo = calculateDeliveryPayout(activeTripKm, payoutConfig);
           activeOrder.deliveryPayout = payoutInfo.totalPayout;
           activeOrder.deliveryDistanceKm = payoutInfo.distanceKm;
           activeOrder.deliveryPayoutBreakdown = payoutInfo;
@@ -846,8 +919,9 @@ export const getDeliveryOrders = async (req, res) => {
         _id: { $nin: rider.rejectedOrders || [] },
         // COD / points orders, or online orders whose payment has been received
         $nor: [{ paymentMethod: { $in: ['ONLINE', 'RAZORPAY', 'UPI_INTENT'] }, paymentStatus: { $ne: 'PAID' } }],
+        // PLACED is deliberately absent: the store has not accepted the order yet.
+        // Riders only see it once the seller confirms it.
         $or: [
-          { orderStatus: 'PLACED', 'riderDetails.name': { $in: [null, ''] } },
           { orderStatus: 'CONFIRMED', 'riderDetails.name': { $in: [null, ''] } },
           { orderStatus: 'PREPARING', 'riderDetails.name': { $in: [null, ''] } },
           { orderStatus: 'READY_FOR_PICKUP', 'riderDetails.name': { $in: [null, ''] } },
@@ -879,6 +953,7 @@ export const getDeliveryOrders = async (req, res) => {
         ],
       })
         .populate('vendorId', 'storeName phone address location storeLogo city')
+        .populate('items.productId', RIDER_ITEM_POPULATE)
         .sort({ createdAt: -1 })
         .limit(30)
         .lean();
@@ -887,6 +962,7 @@ export const getDeliveryOrders = async (req, res) => {
 
       availableOrders = rawOrders
         .map((ord) => {
+          ord.items = Array.isArray(ord.items) ? enrichOrderItems(ord.items) : [];
           let pickupDistanceMeters = null;
           let pickupDistanceKm = null;
           const vendorCoords = ord.vendorId?.location?.coordinates;
@@ -904,8 +980,17 @@ export const getDeliveryOrders = async (req, res) => {
           }
 
           let deliveryPayout = ord.deliveryPayout;
-          let deliveryDistanceKm = ord.deliveryDistanceKm || 2.0;
+          const trustedDistanceKm = resolveTripDistanceKm(ord, payoutConfig);
+          let deliveryDistanceKm = trustedDistanceKm;
           let deliveryPayoutBreakdown = ord.deliveryPayoutBreakdown;
+
+          // A payout derived from a bad distance has to be rebuilt too,
+          // otherwise the card still advertises the five-figure number.
+          if (trustedDistanceKm !== ord.deliveryDistanceKm) {
+            const corrected = calculateDeliveryPayout(trustedDistanceKm, payoutConfig);
+            deliveryPayout = corrected.totalPayout;
+            deliveryPayoutBreakdown = corrected;
+          }
 
           if (!deliveryPayout || deliveryPayout <= 0) {
             const payoutInfo = calculateDeliveryPayout(deliveryDistanceKm, payoutConfig);
@@ -1062,11 +1147,13 @@ export const acceptDeliveryOrder = async (req, res) => {
       });
     }
 
-    // Atomic race-condition protection: find order only if riderDetails is empty
+    // Atomic race-condition protection: find order only if riderDetails is empty.
+    // PLACED is excluded on purpose — accepting one would overwrite the order with
+    // RIDER_ASSIGNED and skip the store's own acceptance entirely.
     const order = await Order.findOne({
       _id: id,
       fulfillmentType: 'delivery',
-      orderStatus: { $in: ['CONFIRMED', 'PREPARING', 'READY_FOR_PICKUP', 'PLACED'] },
+      orderStatus: { $in: ['CONFIRMED', 'PREPARING', 'READY_FOR_PICKUP'] },
       $or: [
         { 'riderDetails.name': { $in: [null, ''] } },
         { 'riderDetails.phone': { $in: [null, ''] } },
@@ -1074,6 +1161,15 @@ export const acceptDeliveryOrder = async (req, res) => {
     });
 
     if (!order) {
+      // Tell the rider which of the two it is, instead of always blaming a race.
+      const stillPending = await Order.exists({ _id: id, orderStatus: 'PLACED' });
+      if (stillPending) {
+        return res.status(409).json({
+          success: false,
+          code: 'STORE_NOT_ACCEPTED',
+          message: 'The store has not accepted this order yet. It will be offered again once they confirm it.',
+        });
+      }
       return res.status(409).json({
         success: false,
         message: 'This order was just accepted by another partner or is no longer available.',
@@ -1134,7 +1230,11 @@ export const acceptDeliveryOrder = async (req, res) => {
 
     const populatedOrder = await Order.findById(order._id)
       .populate('vendorId', 'storeName phone address location storeLogo city')
+      .populate('items.productId', RIDER_ITEM_POPULATE)
       .lean();
+    if (Array.isArray(populatedOrder?.items)) {
+      populatedOrder.items = enrichOrderItems(populatedOrder.items);
+    }
 
     return res.status(200).json({
       success: true,
@@ -1346,6 +1446,8 @@ export const updateDeliveryOrderStatus = async (req, res) => {
           message: returningPayload.message,
           referenceId: order._id,
           referenceType: 'Order',
+          url: `/vendor/orders/${order.orderId}`,
+          data: { orderId: String(order.orderId), role: 'vendor' },
         }).catch(() => {});
         sendNotification({
           recipientId: order.customerId,
@@ -1398,7 +1500,7 @@ export const updateDeliveryOrderStatus = async (req, res) => {
       return res.status(200).json({
         success: true,
         message: 'Marked arrived at store. Collect the order package.',
-        data: { order },
+        data: { order: await riderOrderResponse(order) },
       });
     }
 
@@ -1415,12 +1517,23 @@ export const updateDeliveryOrderStatus = async (req, res) => {
       }
 
       if (enteredPickupOtp) {
-        // Allow exact match, test default '1234', or last 4 digits of orderId
-        const last4Digits = String(order.orderId || '').replace(/\D/g, '').slice(-4);
+        // The code the store holds is the only thing proving this rider was
+        // handed the parcel. '1234' was accepted for every order in every
+        // environment, and the last 4 digits of the order id — which the rider
+        // can read off their own screen — were accepted too, so the check could
+        // always be satisfied without the store saying anything.
+        //
+        // Now: the stored code, and nothing else. The order-id fallback stays
+        // ONLY for legacy orders that never had a code generated, because for
+        // those it is genuinely what the store is shown. The test code works
+        // outside production only.
+        const legacyPickupCode = expectedPickupOtp
+          ? ''
+          : String(order.orderId || '').replace(/\D/g, '').slice(-4);
         const isOtpValid =
-          enteredPickupOtp === '1234' ||
           (expectedPickupOtp && enteredPickupOtp === expectedPickupOtp) ||
-          (last4Digits && enteredPickupOtp === last4Digits);
+          (legacyPickupCode && enteredPickupOtp === legacyPickupCode) ||
+          (ALLOW_TEST_OTP && enteredPickupOtp === TEST_OTP);
 
         if (!isOtpValid) {
           return res.status(400).json({
@@ -1477,7 +1590,7 @@ export const updateDeliveryOrderStatus = async (req, res) => {
       return res.status(200).json({
         success: true,
         message: 'Pickup OTP verified successfully! Order is out for delivery to customer.',
-        data: { order },
+        data: { order: await riderOrderResponse(order) },
       });
     }
 
@@ -1506,7 +1619,7 @@ export const updateDeliveryOrderStatus = async (req, res) => {
       return res.status(200).json({
         success: true,
         message: 'Arrived at customer location. Request the 4-digit Delivery OTP.',
-        data: { order },
+        data: { order: await riderOrderResponse(order) },
       });
     }
 
@@ -1514,12 +1627,21 @@ export const updateDeliveryOrderStatus = async (req, res) => {
     if (status === 'DELIVERED') {
       const enteredDeliveryOtp = String(deliveryOtp || req.body?.deliveryOtp || '').trim();
       const expectedDeliveryOtp = String(order.riderDetails?.deliveryOtp || order.deliveryOtp || '').trim();
-      const last4Digits = String(order.orderId || '').replace(/\D/g, '').slice(-4);
+
+      // This code is the customer's proof that they received the parcel, and
+      // for a COD order it is what closes out the cash. Accepting '1234' — or
+      // the order id's own last 4 digits, which the rider can see — let any
+      // rider mark any order delivered without ever meeting the customer.
+      // The order-id fallback survives only for legacy orders with no stored
+      // code, since that is what those customers are shown.
+      const legacyDeliveryCode = expectedDeliveryOtp
+        ? ''
+        : String(order.orderId || '').replace(/\D/g, '').slice(-4);
 
       const isDeliveryOtpValid =
-        enteredDeliveryOtp === '1234' ||
         (expectedDeliveryOtp && enteredDeliveryOtp === expectedDeliveryOtp) ||
-        (last4Digits && enteredDeliveryOtp === last4Digits);
+        (legacyDeliveryCode && enteredDeliveryOtp === legacyDeliveryCode) ||
+        (ALLOW_TEST_OTP && enteredDeliveryOtp === TEST_OTP);
 
       if (!isDeliveryOtpValid) {
         return res.status(400).json({
@@ -2279,6 +2401,15 @@ export const adminAssignDeliveryOrder = async (req, res) => {
     }
     if (order.fulfillmentType !== 'delivery' || ['DELIVERED', 'CANCELLED', 'FAILED_DELIVERY'].includes(order.orderStatus)) {
       return res.status(400).json({ success: false, message: `Order is ${order.orderStatus} and cannot be assigned` });
+    }
+    // Assigning a rider writes RIDER_ASSIGNED, which would erase the store's pending
+    // acceptance. The store has to confirm the order first, even for an admin assignment.
+    if (order.orderStatus === 'PLACED') {
+      return res.status(400).json({
+        success: false,
+        code: 'STORE_NOT_ACCEPTED',
+        message: 'The store has not accepted this order yet. Confirm it on the store\'s behalf first, then assign a rider.',
+      });
     }
     if (['ONLINE', 'RAZORPAY', 'UPI_INTENT'].includes(order.paymentMethod) && order.paymentStatus !== 'PAID') {
       return res.status(400).json({ success: false, code: 'PAYMENT_PENDING', message: 'Online payment for this order has not been received yet.' });

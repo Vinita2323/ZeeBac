@@ -54,7 +54,27 @@ export const sweepInactiveRiders = async (now = new Date()) => {
   const stale = await DeliveryPartner.find(filter).select('_id').lean();
   if (!stale.length) return 0;
 
-  const ids = stale.map((r) => r._id);
+  // A rider whose app is open keeps a live socket in their own room. Treat that as
+  // presence: the orders poll only runs on the dashboard, so a rider sitting on the
+  // profile or earnings screen used to be switched offline without doing anything.
+  const connectedIds = new Set();
+  try {
+    const rooms = getIO().sockets.adapter.rooms;
+    for (const r of stale) {
+      if (rooms.get(`rider_${r._id}`)?.size) connectedIds.add(String(r._id));
+    }
+  } catch {
+    /* socket not initialised (tests) */
+  }
+  if (connectedIds.size) {
+    await DeliveryPartner.updateMany(
+      { _id: { $in: [...connectedIds] } },
+      { $set: { lastSeenAt: now } }
+    ).catch(() => {});
+  }
+
+  const ids = stale.filter((r) => !connectedIds.has(String(r._id))).map((r) => r._id);
+  if (!ids.length) return 0;
   await DeliveryPartner.updateMany({ _id: { $in: ids }, ...filter }, { $set: { isOnline: false, status: 'OFFLINE' } });
 
   try {

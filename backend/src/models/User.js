@@ -115,6 +115,16 @@ const userSchema = new mongoose.Schema(
           default: '',
           trim: true,
         },
+        // The real point for this address. Kept per-address because a customer
+        // orders to home, work and a friend's flat from one account — pinning
+        // the trip to the profile's single GPS fix put deliveries in the wrong
+        // city entirely.
+        latitude: {
+          type: Number,
+        },
+        longitude: {
+          type: Number,
+        },
         isDefault: {
           type: Boolean,
           default: false,

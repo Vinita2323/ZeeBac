@@ -2,10 +2,8 @@ import { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { OrderAPI } from '../../../services/api';
-import useAuthStore from '../../../store/useAuthStore';
 import useCartStore from '../../../store/useCartStore';
 import CancelOrderDialog, { mayShowCancel } from './CancelOrderDialog';
-import { getOrderGstBreakdown, getOrderGstLabel } from '../../../utils/orderGst';
 
 const UNPAID_METHODS = ['ONLINE', 'RAZORPAY', 'UPI', 'UPI_INTENT'];
 
@@ -38,14 +36,12 @@ const FEEDBACK_TAG_ICONS = {
 
 export default function OnlineOrdersSubView({ onBack, t = (k, d) => d || k }) {
   const navigate = useNavigate();
-  const currentUser = useAuthStore((state) => state.currentUser) || {};
   const addItem = useCartStore((state) => state.addItem);
 
   const [orders, setOrders] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('all'); // 'all' | 'active' | 'delivered' | 'pickup' | 'cancelled'
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedOrderForInvoice, setSelectedOrderForInvoice] = useState(null);
   const [trackingOrder, setTrackingOrder] = useState(null);
   // The order whose cancel dialog is open, or null. The dialog itself loads the
   // preview and performs the cancellation — see CancelOrderDialog.
@@ -307,22 +303,38 @@ export default function OnlineOrdersSubView({ onBack, t = (k, d) => d || k }) {
   // Reorder Items
   const handleReorder = (order) => {
     if (!order.items || order.items.length === 0) return;
+
+    // The store must be the SECOND argument. This used to nest a `vendor` key
+    // inside the product object, which addItem ignores — so every reorder built
+    // a cart with no vendor, and checkout then fell back to a hardcoded store
+    // id and filed the order against the wrong seller.
+    const reorderVendor = {
+      _id: typeof order.vendorId === 'object' ? order.vendorId?._id : order.vendorId,
+      zeebacId: order.vendorZeebacId,
+      storeName: order.storeName,
+      cashbackRate: order.cashbackRate,
+    };
+
+    if (!reorderVendor._id && !reorderVendor.zeebacId) {
+      alert('We could not identify the store for this order, so it cannot be reordered.');
+      return;
+    }
+
     order.items.forEach((item) => {
       const prodId = (typeof item.productId === 'object' ? item.productId?._id : item.productId) || item._id;
-      addItem({
-        _id: prodId,
-        id: prodId,
-        name: item.name,
-        price: item.price,
-        image: item.image,
-        sku: item.sku || '',
-        variant: item.variant || '',
-        cashbackPercentage: item.cashbackPercentage,
-        vendor: {
-          zeebacId: order.vendorZeebacId,
-          storeName: order.storeName,
+      addItem(
+        {
+          _id: prodId,
+          id: prodId,
+          name: item.name,
+          price: item.price,
+          image: item.image,
+          sku: item.sku || '',
+          variant: item.variant || '',
+          cashbackPercentage: item.cashbackPercentage,
         },
-      });
+        reorderVendor
+      );
     });
     navigate('/cart');
   };
@@ -558,18 +570,7 @@ export default function OnlineOrdersSubView({ onBack, t = (k, d) => d || k }) {
               const isActive = !isDelivered && !isCancelled;
               const isPickup = order.fulfillmentType === 'pickup';
               const isScheduled = order.deliverySchedule?.deliveryType === 'SCHEDULED';
-              const riderHasOrder = ['RIDER_ASSIGNED', 'ARRIVED_AT_PICKUP', 'PICKED_UP', 'OUT_FOR_DELIVERY', 'ARRIVED_AT_CUSTOMER'].includes(
-                order.orderStatus
-              );
-              const readyAtCounter = ['READY_FOR_PICKUP', 'PICKED_UP'].includes(order.orderStatus);
-              // The handover code appears only when there is someone to hand it to.
-              const hasOtp =
-                Boolean(order.riderDetails?.deliveryOtp) && isActive && (isPickup ? readyAtCounter : riderHasOrder);
-              const rider = !isPickup && riderHasOrder && order.riderDetails?.name ? order.riderDetails : null;
-              const canLiveTrack = ['RIDER_ASSIGNED', 'ARRIVED_AT_PICKUP', 'OUT_FOR_DELIVERY', 'ARRIVED_AT_CUSTOMER'].includes(order.orderStatus);
-
               const canRateVendor = order.orderStatus !== 'PLACED' && !isCancelled;
-              const canRateRider = isDelivered && !isPickup;
 
               let statusBadgeClass = 'bg-slate-100 text-slate-700 border-slate-200';
               let statusIcon = 'schedule';
@@ -590,7 +591,7 @@ export default function OnlineOrdersSubView({ onBack, t = (k, d) => d || k }) {
               } else if (order.orderStatus === 'RIDER_ASSIGNED' || order.orderStatus === 'ARRIVED_AT_PICKUP') {
                 statusBadgeClass = 'bg-blue-50 text-blue-800 border-blue-200';
                 statusIcon = 'two_wheeler';
-                statusText = order.riderDetails?.name ? `Rider: ${order.riderDetails.name}` : 'Rider Assigned';
+                statusText = 'Rider Assigned';
               } else if (order.orderStatus === 'OUT_FOR_DELIVERY' || order.orderStatus === 'PICKED_UP' || order.orderStatus === 'ARRIVED_AT_CUSTOMER') {
                 statusBadgeClass = 'bg-emerald-50 text-emerald-800 border-emerald-300';
                 statusIcon = 'electric_moped';
@@ -689,27 +690,9 @@ export default function OnlineOrdersSubView({ onBack, t = (k, d) => d || k }) {
                         {isPickup ? 'Pickup' : 'Delivery'} • {order.paymentMethod}
                       </span>
 
-                      {rider && (
-                        <span className="text-[10px] font-bold bg-blue-50 text-blue-800 border border-blue-200 px-1.5 py-0.5 rounded-md inline-flex items-center gap-1">
-                          <span className="material-symbols-outlined text-[12px]">two_wheeler</span>
-                          <span>{rider.name}</span>
-                          {rider.phone && (
-                            <a
-                              href={`tel:${rider.phone}`}
-                              onClick={(e) => e.stopPropagation()}
-                              className="font-mono underline decoration-dotted"
-                            >
-                              {rider.phone}
-                            </a>
-                          )}
-                        </span>
-                      )}
-
-                      {hasOtp && (
-                        <span className="text-[10px] font-mono font-black bg-purple-700 text-white px-2 py-0.5 rounded-md tracking-wider">
-                          {isPickup ? 'Pickup Code' : 'Share OTP'} {order.riderDetails.deliveryOtp}
-                        </span>
-                      )}
+                      {/* Rider name, phone and the handover OTP deliberately live on the
+                          order's own tracking page: repeating them here duplicated the
+                          status pill and made every card a wall of tags. */}
 
                       {isScheduled && (
                         <span className="text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 px-1.5 py-0.5 rounded-md">
@@ -719,20 +702,31 @@ export default function OnlineOrdersSubView({ onBack, t = (k, d) => d || k }) {
                     </div>
                   </div>
 
-                  {/* Compact Footer Actions */}
+                  {/* Compact Footer Actions
+                      Kept deliberately thin: this list is a summary. Live map, rider
+                      details, the handover OTP, the tax invoice and the return flow all
+                      belong to the order's own tracking page, reached by tapping the card. */}
                   <div
                     onClick={(e) => e.stopPropagation()}
-                    className="px-3 py-2 bg-slate-50/80 border-t border-slate-100 flex items-center justify-between gap-1.5"
+                    className="px-3 py-2 bg-slate-50/80 border-t border-slate-100 flex items-center justify-between gap-2"
                   >
-                    <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                      {canLiveTrack && (
+                    <button
+                      type="button"
+                      onClick={() => navigate(`/orders/${order.orderId}`)}
+                      className="text-[11px] font-bold text-purple-700 hover:underline flex items-center gap-0.5 cursor-pointer min-w-0"
+                    >
+                      <span className="truncate">{isActive ? 'Track Order' : 'View Details'}</span>
+                      <span className="material-symbols-outlined text-[14px] shrink-0">arrow_forward</span>
+                    </button>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {mayShowCancel(order) && (
                         <button
                           type="button"
-                          onClick={() => setTrackingOrder(order)}
-                          className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10.5px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                          onClick={() => setCancelOrderTarget(order)}
+                          className="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 text-[10.5px] font-bold cursor-pointer transition-colors"
                         >
-                          <span className="material-symbols-outlined text-[13px]">two_wheeler</span>
-                          <span>Live Map</span>
+                          Cancel
                         </button>
                       )}
 
@@ -751,54 +745,6 @@ export default function OnlineOrdersSubView({ onBack, t = (k, d) => d || k }) {
                         </button>
                       )}
 
-                      {canRateRider && (
-                        <button
-                          type="button"
-                          onClick={() => handleOpenFeedback(order, 'rider')}
-                          className={`px-2 py-1 rounded-lg text-[10.5px] font-bold flex items-center gap-1 border cursor-pointer transition-colors ${
-                            order.riderFeedback?.rating
-                              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                              : 'bg-white border-indigo-200 text-indigo-700 hover:bg-indigo-50'
-                          }`}
-                        >
-                          <span className="material-symbols-outlined text-[12px]">two_wheeler</span>
-                          <span>{order.riderFeedback?.rating ? `${order.riderFeedback.rating}/5` : 'Rider'}</span>
-                        </button>
-                      )}
-
-                      {!canLiveTrack && !canRateVendor && !canRateRider && (
-                        <button
-                          type="button"
-                          onClick={() => navigate(`/orders/${order.orderId}`)}
-                          className="text-[11px] font-bold text-purple-700 hover:underline flex items-center gap-0.5 cursor-pointer"
-                        >
-                          <span>Track Order</span>
-                          <span className="material-symbols-outlined text-[14px]">arrow_forward</span>
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {mayShowCancel(order) && (
-                        <button
-                          type="button"
-                          onClick={() => setCancelOrderTarget(order)}
-                          className="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 text-[10.5px] font-bold cursor-pointer transition-colors"
-                        >
-                          Cancel
-                        </button>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={() => setSelectedOrderForInvoice(order)}
-                        className="px-2.5 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-700 text-[10.5px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
-                        title="View Tax Invoice"
-                      >
-                        <span className="material-symbols-outlined text-[13px]">receipt_long</span>
-                        <span>Bill</span>
-                      </button>
-
                       <button
                         type="button"
                         onClick={() => handleReorder(order)}
@@ -815,159 +761,6 @@ export default function OnlineOrdersSubView({ onBack, t = (k, d) => d || k }) {
           </div>
         )}
       </main>
-
-      {/* ── Order Tax Invoice / Receipt Modal ── */}
-      {selectedOrderForInvoice && createPortal(
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 animate-fadeIn">
-          <div className="bg-white rounded-3xl max-w-sm w-full p-5 shadow-2xl border border-slate-100 space-y-4 max-h-[90vh] overflow-y-auto">
-            {/* Modal Header */}
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-1.5 text-purple-700 font-display font-black text-sm">
-                <span className="material-symbols-outlined text-[18px]">receipt_long</span>
-                <span>Tax Invoice / Bill</span>
-              </div>
-              <button
-                onClick={() => setSelectedOrderForInvoice(null)}
-                className="w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-500 cursor-pointer"
-              >
-                <span className="material-symbols-outlined text-[20px]">close</span>
-              </button>
-            </div>
-
-            {/* Receipt Body (Matching Zeebac Tax Invoice Template) */}
-            <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3 text-xs">
-              <div className="text-center space-y-0.5 border-b border-dashed border-slate-300 pb-3">
-                <h3 className="font-display font-black text-base text-slate-900">
-                  {selectedOrderForInvoice.storeName}
-                </h3>
-                <p className="text-[11px] text-slate-500">
-                  Zeebac Store ID: {selectedOrderForInvoice.vendorZeebacId || 'ZBV-STORE'}
-                </p>
-                <p className="text-[10px] text-slate-400">Verified Merchant Store</p>
-              </div>
-
-              <div className="space-y-1 text-slate-600 text-[11px]">
-                <div className="flex justify-between">
-                  <span>Bill / Order No:</span>
-                  <span className="font-mono font-bold text-slate-900">#{selectedOrderForInvoice.orderId}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>Date & Time:</span>
-                  <span>{formatDateTime(selectedOrderForInvoice.createdAt)}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>Customer:</span>
-                  <span className="font-bold">{selectedOrderForInvoice.customerName || currentUser?.name || 'Customer'}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>Customer ID:</span>
-                  <span className="font-mono font-bold">{currentUser?.zeebacId || 'ZBC-CUSTOMER'}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>Payment Mode:</span>
-                  <span className="font-bold">{selectedOrderForInvoice.paymentMethod}</span>
-                </div>
-                {selectedOrderForInvoice.deliverySchedule?.deliveryType === 'SCHEDULED' && (
-                  <div className="flex justify-between text-amber-800 font-bold">
-                    <span>Scheduled Delivery:</span>
-                    <span>{selectedOrderForInvoice.deliverySchedule.scheduledDate}</span>
-                  </div>
-                )}
-              </div>
-
-              {/* Items Table */}
-              <div className="border-t border-b border-dashed border-slate-300 py-2.5 space-y-1.5">
-                <div className="flex justify-between font-black text-[10.5px] text-slate-500 uppercase tracking-wider">
-                  <span>Item</span>
-                  <span>Qty</span>
-                  <span>Price</span>
-                  <span>Total</span>
-                </div>
-                {selectedOrderForInvoice.items?.map((it, idx) => (
-                  <div key={idx} className="flex justify-between text-[11.5px] text-slate-800">
-                    <span className="font-bold truncate max-w-[140px]">{it.name}</span>
-                    <span className="text-center">{it.quantity}</span>
-                    <span className="font-mono text-slate-600">₹{it.price}</span>
-                    <span className="font-mono font-bold text-slate-900">₹{it.price * it.quantity}</span>
-                  </div>
-                ))}
-              </div>
-
-              {/* Total & Cashback */}
-              <div className="space-y-1 text-[12px]">
-                {selectedOrderForInvoice.tipAmount > 0 && (
-                  <div className="flex justify-between text-purple-700 font-bold">
-                    <span>Delivery Partner Tip:</span>
-                    <span className="font-mono">₹{selectedOrderForInvoice.tipAmount}</span>
-                  </div>
-                )}
-                <div className="flex justify-between font-black text-slate-900 text-sm">
-                  <span>Grand Total:</span>
-                  <span className="font-mono text-purple-900">
-                    ₹{selectedOrderForInvoice.finalPayableAmount || selectedOrderForInvoice.totalAmount}
-                  </span>
-                </div>
-                {(() => {
-                  const gst = getOrderGstBreakdown(selectedOrderForInvoice);
-                  if (!(gst.total > 0)) {
-                    return (
-                      <div className="flex justify-between text-[10px] text-slate-400">
-                        <span>GST:</span>
-                        <span>Not applicable</span>
-                      </div>
-                    );
-                  }
-                  return (
-                    <div className="space-y-0.5 pt-0.5 border-t border-dashed border-slate-200">
-                      <div className="flex justify-between text-[10.5px] text-slate-500">
-                        <span>{getOrderGstLabel(selectedOrderForInvoice, 'GST')}:</span>
-                        <span className="font-mono">₹{gst.total}</span>
-                      </div>
-                      {gst.isMixed &&
-                        gst.slabs.map((slab) => (
-                          <div key={slab.rate} className="flex justify-between text-[10px] text-slate-400 pl-2">
-                            <span>GST {slab.rate}% on ₹{slab.taxableValue}</span>
-                            <span className="font-mono">₹{slab.tax}</span>
-                          </div>
-                        ))}
-                    </div>
-                  );
-                })()}
-
-                <div className="bg-purple-100 text-purple-900 rounded-xl p-2.5 text-center mt-2 space-y-0.5">
-                  <span className="font-black text-xs block">
-                    <span className="material-symbols-outlined text-[13px] align-middle">redeem</span> ZEEBAC INSTANT REWARD
-                  </span>
-                  <span className="font-mono font-black text-sm text-purple-700 block">
-                    +{selectedOrderForInvoice.totalCashbackPoints} Cashback Points
-                  </span>
-                  <span className="text-[10px] text-purple-800 font-medium block">
-                    Points Credited to Customer Wallet!
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {/* Actions */}
-            <div className="flex gap-2">
-              <button
-                onClick={() => window.print()}
-                className="flex-1 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs flex items-center justify-center gap-1 cursor-pointer transition-all shadow-xs"
-              >
-                <span className="material-symbols-outlined text-[16px]">print</span>
-                <span>Print Receipt</span>
-              </button>
-              <button
-                onClick={() => setSelectedOrderForInvoice(null)}
-                className="py-2.5 px-4 rounded-xl border border-slate-200 text-slate-700 font-bold text-xs cursor-pointer hover:bg-slate-50"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>,
-        document.body
-      )}
 
       {/* ── Order Feedback Modal ── */}
       {feedbackModal.isOpen && feedbackModal.order && createPortal(

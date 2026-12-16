@@ -143,6 +143,18 @@ export const computeDeliveryEta = ({
       ]
     : [roadDistanceKm(riderCoords, customerCoords)];
 
+  // With no measurable leg — the order has no store or drop coordinate — there
+  // is no honest ETA to give. Reporting one built only from the handover
+  // allowance would read as "arriving in 3 min" for a trip of unknown length.
+  if (legs.every((leg) => leg === null)) {
+    return {
+      hasFix, isStale, phase,
+      distanceKm: null, minutes: null,
+      etaLabel: '', distanceLabel: '', arrivalClock: '',
+      headline: goingToStore ? 'Rider is heading to the store' : 'Rider is on the way',
+    };
+  }
+
   const distanceKm = legs.reduce((sum, leg) => (leg === null ? sum : sum + leg), 0);
   // Distance left on the current leg — that is what the customer sees as "away".
   const legDistanceKm = legs[0];

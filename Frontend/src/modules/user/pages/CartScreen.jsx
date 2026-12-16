@@ -144,15 +144,20 @@ export default function CartScreen() {
   const [orderNotes, setOrderNotes] = useState('');
   const [selectedInstructionPill, setSelectedInstructionPill] = useState('');
 
-  // Effective vendor info
+  // Display-only placeholder for an empty/unresolved cart. It deliberately
+  // carries NO zeebacId: this object used to hold 'ZBV-1001', which is a real
+  // seed store, so any cart that lost its vendor silently checked out against
+  // that shop and the true seller never saw the order.
   const effectiveVendor = vendor || {
-    storeName: 'Sharma General Store',
+    storeName: 'Your store',
     cashbackRate: 5,
-    city: 'Lucknow',
-    address: 'Kirana • FMCG • Household, Hazratganj, Lucknow',
-    phone: '9876543210',
-    zeebacId: 'ZBV-1001',
+    city: '',
+    address: '',
+    phone: '',
   };
+
+  // Only a vendor the cart genuinely knows can receive an order.
+  const hasResolvedVendor = Boolean(vendor && (vendor.zeebacId || vendor._id));
 
   // Live store timing fetched from the server (the cart's vendor is a snapshot taken
   // when the item was added, so its hours can be stale after the vendor edits them).
@@ -700,18 +705,73 @@ export default function CartScreen() {
   // ─────────────────────────────────────────────────────────────
   // Core Checkout: End-to-End Direct UPI Intent & Points Handler
   // ─────────────────────────────────────────────────────────────
+  /**
+   * Hand the customer to the "order placed" celebration, which plays the
+   * confirmation sound and then forwards to live tracking by itself.
+   *
+   * Everything the tracking page expects is carried through untouched in
+   * `trackingState`, so nothing is lost by the extra hop.
+   */
   const navigateToOrderTracking = (order, extraState = {}) => {
-    navigate(`/orders/${order.orderId}`, {
+    navigate(`/order-placed/${order.orderId}`, {
       replace: true,
       state: {
-        initialOrder: order,
-        ...extraState,
+        order,
+        trackingState: {
+          initialOrder: order,
+          ...extraState,
+        },
       },
     });
   };
 
+  /**
+   * The drop point for this order, or null when it genuinely cannot be known.
+   *
+   * Returning null is deliberate: the server treats a missing point as unknown
+   * and falls back to a short default distance, which is far better than
+   * sending a wrong point and billing a rider for a cross-country trip.
+   */
+  const resolveDeliveryCoordinates = async () => {
+    // 1. A saved address that was pinned on a map already knows where it is.
+    const saved = selectedSavedAddress;
+    if (saved && Number.isFinite(Number(saved.latitude)) && Number.isFinite(Number(saved.longitude))) {
+      return { latitude: Number(saved.latitude), longitude: Number(saved.longitude) };
+    }
+
+    // 2. Otherwise ask the device, but never hold up checkout for it: a short
+    //    timeout and any failure simply means "unknown".
+    if (typeof navigator === 'undefined' || !navigator.geolocation) return null;
+    try {
+      const position = await new Promise((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(resolve, reject, {
+          timeout: 4000,
+          maximumAge: 120000,
+          enableHighAccuracy: false,
+        });
+      });
+      const { latitude, longitude } = position?.coords || {};
+      if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
+      // Null Island means the fix failed, not that the customer is at sea.
+      if (latitude === 0 && longitude === 0) return null;
+      return { latitude, longitude };
+    } catch {
+      return null;
+    }
+  };
+
   const handlePlaceOrder = async () => {
     if (items.length === 0 || isProcessing) return;
+
+    // Refuse rather than guess. A cart that has lost its vendor used to fall
+    // back to a hardcoded store id, which quietly sent the order to the wrong
+    // seller — the customer's items never reached the shop they bought from.
+    if (!hasResolvedVendor) {
+      alert(
+        'We could not tell which store this cart belongs to. Please open the store and add the items again.'
+      );
+      return;
+    }
 
     if (storeDeliveryConfig.minOrderAmount > 0 && itemTotal < storeDeliveryConfig.minOrderAmount) {
       alert(`Minimum order value for delivery from this store is ₹${storeDeliveryConfig.minOrderAmount}. Please add more items.`);
@@ -732,13 +792,18 @@ export default function CartScreen() {
       const combinedNotes = [selectedInstructionPill, orderNotes].filter(Boolean).join(' • ');
 
       const payload = {
-        vendorZeebacId: effectiveVendor.zeebacId || 'ZBV-1001',
+        vendorZeebacId: vendor?.zeebacId || vendor?._id,
         fulfillmentType,
         deliverySchedule: {
           deliveryType: !storeTimingInfo.isOpen ? 'SCHEDULED' : deliveryType,
           scheduledDate: deliveryType === 'SCHEDULED' || !storeTimingInfo.isOpen ? formattedScheduledDate : '',
           scheduledSlot: deliveryType === 'SCHEDULED' || !storeTimingInfo.isOpen ? formattedScheduledSlot : '',
         },
+        // Where this parcel is actually going. Without it the server fell back
+        // to the customer's profile GPS — their last login fix, often another
+        // city — which is what produced ~1000 km trips between a shop and a
+        // customer standing in it.
+        deliveryCoordinates: await resolveDeliveryCoordinates(),
         deliveryAddress: selectedSavedAddress
           ? `${selectedSavedAddress.houseNo}, ${selectedSavedAddress.street}${selectedSavedAddress.landmark ? `, Near ${selectedSavedAddress.landmark}` : ''}, ${selectedSavedAddress.city} - ${selectedSavedAddress.pincode} (${selectedSavedAddress.receiverName}, ${selectedSavedAddress.receiverPhone})`
           : deliveryAddress,

@@ -226,8 +226,18 @@ button:focus {
   box-shadow: none !important;
 }
 
+/* Reserve the icon's box but don't paint the ligature text until the icon font
+   is ready. `visibility: hidden` (not display:none / opacity) keeps the element
+   in layout, so nothing shifts when the glyphs appear. The `fonts-ready` class
+   is set by the inline script in index.html, with a 3s failsafe. */
+html:not(.fonts-ready) .material-symbols-outlined {
+  visibility: hidden;
+}
+
 .material-symbols-outlined {
   font-family: 'Material Symbols Outlined';
+  /* Match the Google Fonts `display=block` policy for any locally cached copy. */
+  font-display: block;
   font-weight: normal;
   font-style: normal;
   font-size: 24px;
@@ -569,5 +579,50 @@ input:-webkit-autofill:active {
   }
   .gst-print-page tr {
     break-inside: avoid;
+  }
+}
+
+/* ─── "Order placed" celebration (OrderPlacedScreen) ─────────────────────── */
+@keyframes order-confetti {
+  0% {
+    transform: translateY(0) translateX(0) rotate(var(--confetti-rotate, 0deg));
+    opacity: 0;
+  }
+  10% {
+    opacity: 0.95;
+  }
+  100% {
+    transform: translateY(105vh) translateX(var(--confetti-drift, 0px))
+      rotate(calc(var(--confetti-rotate, 0deg) + 540deg));
+    opacity: 0;
+  }
+}
+
+.animate-order-confetti {
+  animation-name: order-confetti;
+  animation-timing-function: cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  animation-fill-mode: forwards;
+}
+
+@keyframes order-ring {
+  0% {
+    transform: scale(0.55);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(1.6);
+    opacity: 0;
+  }
+}
+
+.animate-order-ring {
+  animation: order-ring 1.6s ease-out infinite;
+}
+
+/* Someone who asked the OS for less motion still gets the screen, just still. */
+@media (prefers-reduced-motion: reduce) {
+  .animate-order-confetti,
+  .animate-order-ring {
+    animation: none;
   }
 }

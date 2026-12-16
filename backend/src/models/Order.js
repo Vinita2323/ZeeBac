@@ -407,6 +407,16 @@ const orderSchema = new mongoose.Schema(
       index: true,
     },
 
+    // Set when delivery completed but the money was deliberately not moved,
+    // because the order's items are not sold by the vendor it is filed against.
+    // Needs a human decision: reassign the order, or refund and close it.
+    settlementHold: {
+      held: { type: Boolean, default: false },
+      reason: { type: String, default: '' },
+      detail: { type: String, default: '' },
+      heldAt: { type: Date },
+    },
+
     pickupCoordinates: {
       latitude: Number,
       longitude: Number,

@@ -99,30 +99,49 @@ export default function LiveOrderTrackingModal({ order, onClose }) {
   // noticed even while no new fix arrives.
   const [, setEtaTick] = useState(0);
 
-  // Compute Base Coordinates for Store and Customer
-  // Default fallback base is Lucknow Hazratganj / Indore Regal Square
-  const defaultBaseLat = 26.8467;
-  const defaultBaseLng = 80.9462;
+  // ── Real coordinates for the store and the drop ───────────────────────────
+  //
+  // This used to fall back to hardcoded Lucknow coordinates whenever the order
+  // carried no point of its own, so an Indore shop was drawn 700 km away in
+  // Lucknow with a customer pin invented 1.5 km beside it. A map that shows a
+  // confident, wrong location is worse than one that admits it does not know,
+  // so an unknown point is now null and the map is replaced by a plain notice.
+  //
+  // `??` rather than `||` throughout: longitude 0 is a real meridian, and `||`
+  // would discard it.
+  const toPoint = (lat, lng) => {
+    const la = Number(lat);
+    const ln = Number(lng);
+    if (!Number.isFinite(la) || !Number.isFinite(ln)) return null;
+    if (la < -90 || la > 90 || ln < -180 || ln > 180) return null;
+    // [0, 0] is the "no fix" sentinel, not a location off West Africa.
+    if (la === 0 && ln === 0) return null;
+    return [la, ln];
+  };
 
-  const storeLat =
-    currentOrder.vendorId?.location?.coordinates?.[1] ||
-    currentOrder.pickupCoordinates?.latitude ||
-    defaultBaseLat;
+  // The order's own frozen pickup point first; the vendor record only as backup.
+  const storePoint =
+    toPoint(
+      currentOrder.pickupCoordinates?.latitude,
+      currentOrder.pickupCoordinates?.longitude
+    ) ||
+    toPoint(
+      currentOrder.vendorId?.location?.coordinates?.[1],
+      currentOrder.vendorId?.location?.coordinates?.[0]
+    );
 
-  const storeLng =
-    currentOrder.vendorId?.location?.coordinates?.[0] ||
-    currentOrder.pickupCoordinates?.longitude ||
-    defaultBaseLng;
+  const customerPoint =
+    toPoint(
+      currentOrder.deliveryCoordinates?.latitude,
+      currentOrder.deliveryCoordinates?.longitude
+    ) ||
+    toPoint(
+      currentOrder.customerId?.location?.coordinates?.[1],
+      currentOrder.customerId?.location?.coordinates?.[0]
+    );
 
-  const customerLat =
-    currentOrder.deliveryCoordinates?.latitude ||
-    currentOrder.customerId?.location?.coordinates?.[1] ||
-    storeLat + 0.015;
-
-  const customerLng =
-    currentOrder.deliveryCoordinates?.longitude ||
-    currentOrder.customerId?.location?.coordinates?.[0] ||
-    storeLng + 0.022;
+  // There is something worth drawing as soon as any one real point exists.
+  const hasMappablePoint = Boolean(storePoint || customerPoint || riderCoords);
 
   // Seed the rider marker from the last fix the server persisted on the order.
   // If there is no fix we show nothing rather than an invented position — a
@@ -199,22 +218,17 @@ export default function LiveOrderTrackingModal({ order, onClose }) {
     };
   }, [currentOrder.orderId, currentOrder._id]);
 
-  // Compute bounding points for map view
-  const mapBounds = [
-    [storeLat, storeLng],
-    [customerLat, customerLng],
-    ...(riderCoords ? [riderCoords] : []),
-  ];
+  // Only real points go into the bounds, so the map never zooms out to fit an
+  // invented pin in another state.
+  const mapBounds = [storePoint, riderCoords, customerPoint].filter(Boolean);
 
-  // Route Polyline Points
-  const routePoints = [
-    [storeLat, storeLng],
-    ...(riderCoords ? [riderCoords] : []),
-    [customerLat, customerLng],
-  ];
+  // A route line needs two ends; with one known point there is nothing to draw.
+  const routePoints = [storePoint, riderCoords, customerPoint].filter(Boolean);
+  const showRoute = routePoints.length >= 2;
 
   const handleCopyOtp = () => {
-    const otp = currentOrder.riderDetails?.deliveryOtp || '1234';
+    const otp = currentOrder.riderDetails?.deliveryOtp || '';
+    if (!otp) return;
     navigator.clipboard.writeText(otp);
     setCopyFeedback(true);
     setTimeout(() => setCopyFeedback(false), 2000);
@@ -231,8 +245,8 @@ export default function LiveOrderTrackingModal({ order, onClose }) {
   // (new fix, status change, or the 15s tick above).
   const eta = computeDeliveryEta({
     riderCoords,
-    storeCoords: [storeLat, storeLng],
-    customerCoords: [customerLat, customerLng],
+    storeCoords: storePoint,
+    customerCoords: customerPoint,
     orderStatus: currentOrder.orderStatus,
     speedMps: riderSpeed,
     fixUpdatedAt,
@@ -310,8 +324,22 @@ export default function LiveOrderTrackingModal({ order, onClose }) {
 
         {/* ─── 2. LIVE INTERACTIVE LEAFLET MAP WITH LIVE MOVING RIDER ─── */}
         <div className="relative w-full h-[320px] sm:h-[340px] shrink-0 bg-slate-100 border-b border-slate-200">
+          {!hasMappablePoint ? (
+            // No real coordinate anywhere on this order. Say so plainly rather
+            // than drawing a default city and a made-up pin.
+            <div className="w-full h-full flex flex-col items-center justify-center gap-2 px-6 text-center bg-slate-50">
+              <span className="material-symbols-outlined text-[34px] text-slate-400">
+                location_off
+              </span>
+              <p className="text-[13px] font-bold text-slate-700">Live map unavailable</p>
+              <p className="text-[11.5px] text-slate-500 leading-snug max-w-[18rem]">
+                This order has no saved location for the store or the drop, so the route
+                cannot be shown. Your order status below is still live.
+              </p>
+            </div>
+          ) : (
           <MapContainer
-            center={riderCoords || [storeLat, storeLng]}
+            center={riderCoords || storePoint || customerPoint}
             zoom={14}
             className="w-full h-full z-0"
             zoomControl={false}
@@ -324,6 +352,7 @@ export default function LiveOrderTrackingModal({ order, onClose }) {
             <MapAutoFitter bounds={mapBounds} />
 
             {/* Route Polyline (Zomato-style solid blue path) */}
+            {showRoute && (
             <Polyline
               positions={routePoints}
               pathOptions={{
@@ -333,9 +362,11 @@ export default function LiveOrderTrackingModal({ order, onClose }) {
                 dashArray: currentOrder.orderStatus === 'OUT_FOR_DELIVERY' ? undefined : '6, 8',
               }}
             />
+            )}
 
             {/* Store Pin */}
-            <Marker position={[storeLat, storeLng]} icon={createStoreIcon(storeName)}>
+            {storePoint && (
+            <Marker position={storePoint} icon={createStoreIcon(storeName)}>
               <Popup>
                 <div className="text-xs font-sans text-center">
                   <strong>{storeName}</strong>
@@ -343,9 +374,11 @@ export default function LiveOrderTrackingModal({ order, onClose }) {
                 </div>
               </Popup>
             </Marker>
+            )}
 
             {/* Customer Home Pin */}
-            <Marker position={[customerLat, customerLng]} icon={createCustomerIcon()}>
+            {customerPoint && (
+            <Marker position={customerPoint} icon={createCustomerIcon()}>
               <Popup>
                 <div className="text-xs font-sans text-center">
                   <strong>Delivery Destination</strong>
@@ -353,6 +386,7 @@ export default function LiveOrderTrackingModal({ order, onClose }) {
                 </div>
               </Popup>
             </Marker>
+            )}
 
             {/* LIVE MOVING RIDER MARKER (Scooter Icon with animated radar) */}
             {riderCoords && (
@@ -367,6 +401,7 @@ export default function LiveOrderTrackingModal({ order, onClose }) {
               </Marker>
             )}
           </MapContainer>
+          )}
 
           {/* Map Overlay Badge */}
           <div className="absolute top-3 left-3 z-[400] bg-white/95 backdrop-blur-md px-3 py-1.5 rounded-full shadow-md border border-slate-200/80 flex items-center gap-2">
@@ -427,17 +462,20 @@ export default function LiveOrderTrackingModal({ order, onClose }) {
                 <span>Delivery Handover OTP</span>
               </span>
               <p className="text-2xl font-mono font-black tracking-widest text-amber-300">
-                {currentOrder.riderDetails?.deliveryOtp || String(currentOrder.orderId || '').replace(/\D/g, '').slice(-4) || '1234'}
+                {currentOrder.riderDetails?.deliveryOtp || '• • • •'}
               </p>
               <p className="text-[10.5px] text-purple-100">
-                Share this 4-digit code with {riderName} at the time of delivery.
+                {currentOrder.riderDetails?.deliveryOtp
+                  ? `Share this 4-digit code with ${riderName} at the time of delivery.`
+                  : 'Your code appears here once a rider is on the way.'}
               </p>
             </div>
 
             <button
               type="button"
               onClick={handleCopyOtp}
-              className="px-3.5 py-2 rounded-xl bg-white/20 hover:bg-white/30 text-white text-xs font-bold flex items-center gap-1 active:scale-95 transition-all cursor-pointer shadow-xs"
+              disabled={!currentOrder.riderDetails?.deliveryOtp}
+              className="px-3.5 py-2 rounded-xl bg-white/20 hover:bg-white/30 text-white text-xs font-bold flex items-center gap-1 active:scale-95 transition-all cursor-pointer shadow-xs disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <span className="material-symbols-outlined text-[16px]">content_copy</span>
               <span>{copyFeedback ? 'Copied!' : 'Copy'}</span>

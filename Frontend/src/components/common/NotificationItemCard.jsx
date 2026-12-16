@@ -49,8 +49,18 @@ const ADMIN_TYPE_STYLES = {
   PAYOUT_REQUEST: { icon: 'payments', color: '#d97706' },
 };
 
-export default function NotificationItemCard({ notif, onMarkAsRead, onCardClick }) {
+export default function NotificationItemCard({ notif, onMarkAsRead, onCardClick, to }) {
   if (!notif) return null;
+
+  // Cards 1 and 2 used to only mark-as-read and swallow the tap, so an order
+  // alert that happened to render as a "success" card was a dead end. Every
+  // card now runs the same handler; the parent decides if there is a target.
+  const hasLink = Boolean(to || notif.data?.url);
+
+  const handleCardActivate = () => {
+    if (!notif.isRead) onMarkAsRead?.(notif._id);
+    onCardClick?.(notif);
+  };
 
   // Extract amount
   const amountMatch = notif.title?.match(/₹([0-9,.]+)/) || notif.message?.match(/₹([0-9,.]+)/);
@@ -197,8 +207,8 @@ export default function NotificationItemCard({ notif, onMarkAsRead, onCardClick 
 
     return (
       <div
-        onClick={() => !notif.isRead && onMarkAsRead?.(notif._id)}
-        className={`bg-white rounded-2xl border-[1.5px] ${cardBorderColor} p-3.5 sm:p-4 shadow-[0_2px_12px_rgba(0,0,0,0.03)] transition-all text-left relative overflow-hidden`}
+        onClick={handleCardActivate}
+        className={`bg-white rounded-2xl border-[1.5px] ${cardBorderColor} p-3.5 sm:p-4 shadow-[0_2px_12px_rgba(0,0,0,0.03)] transition-all text-left relative overflow-hidden ${hasLink ? 'cursor-pointer hover:shadow-md' : ''}`}
       >
         <div className="flex items-start gap-3 sm:gap-3.5">
           {/* Left Thematic Badge Icon */}
@@ -260,8 +270,8 @@ export default function NotificationItemCard({ notif, onMarkAsRead, onCardClick 
     const billTotal = extractedAmount || '1000';
     return (
       <div
-        onClick={() => !notif.isRead && onMarkAsRead?.(notif._id)}
-        className="bg-white rounded-2xl border-[1.5px] border-[#ef4444] p-3.5 sm:p-4 shadow-[0_2px_12px_rgba(0,0,0,0.03)] transition-all text-left relative overflow-hidden"
+        onClick={handleCardActivate}
+        className={`bg-white rounded-2xl border-[1.5px] border-[#ef4444] p-3.5 sm:p-4 shadow-[0_2px_12px_rgba(0,0,0,0.03)] transition-all text-left relative overflow-hidden ${hasLink ? 'cursor-pointer hover:shadow-md' : ''}`}
       >
         <div className="flex items-start gap-3 sm:gap-3.5">
           {/* Left Red Badge Icon */}
@@ -339,15 +349,11 @@ export default function NotificationItemCard({ notif, onMarkAsRead, onCardClick 
   const adminStyle = ADMIN_TYPE_STYLES[notif.type];
   const accentColor = adminStyle?.color || '#7c3aed';
   const iconName = notif.icon || adminStyle?.icon || 'info';
-  const hasLink = Boolean(notif.data?.url);
   const isAdminType = Boolean(adminStyle);
 
   return (
     <div
-      onClick={() => {
-        if (!notif.isRead) onMarkAsRead?.(notif._id);
-        onCardClick?.(notif);
-      }}
+      onClick={handleCardActivate}
       className={`bg-white rounded-2xl border border-slate-100 shadow-[0_2px_10px_rgba(0,0,0,0.03)] p-3.5 sm:p-4 transition-all text-left relative ${hasLink ? 'cursor-pointer hover:shadow-md' : ''}`}
       style={{ borderLeft: `4px solid ${accentColor}` }}
     >

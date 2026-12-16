@@ -22,6 +22,7 @@ import BnplScreen from './pages/BnplScreen';
 import CartScreen from './pages/CartScreen';
 import OrdersScreen from './pages/OrdersScreen';
 import OrderTrackingScreen from './pages/OrderTrackingScreen';
+import OrderPlacedScreen from './pages/OrderPlacedScreen';
 import WishlistScreen from './pages/WishlistScreen';
 import ProtectedRoute from '../auth/components/ProtectedRoute';
 
@@ -58,6 +59,7 @@ export default function UserRoutes() {
         <Route path="/bnpl" element={<BnplScreen />} />
         <Route path="/cart" element={<CartScreen />} />
         <Route path="/orders" element={<OrdersScreen />} />
+        <Route path="/order-placed/:orderId" element={<OrderPlacedScreen />} />
         <Route path="/orders/:orderId" element={<OrderTrackingScreen />} />
         <Route path="/my-orders" element={<OrdersScreen />} />
         <Route path="/my-orders/:orderId" element={<OrderTrackingScreen />} />

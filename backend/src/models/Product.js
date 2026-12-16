@@ -127,11 +127,19 @@ const productSchema = new mongoose.Schema({
   },
   // ── Return policy, set by the seller on each product ──
   returnPolicy: {
-    // Whether this product can be returned at all. Perishables, personal-care
-    // and made-to-order items are normally not returnable.
+    // Whether this product can be returned at all.
+    //
+    // Defaults to true. This used to default to false, which meant a seller who
+    // never scrolled to this toggle shipped a product nobody could return — and
+    // since no seller ever did, the entire returns feature was unreachable for
+    // every customer. Returnable-by-default matches how marketplaces behave and
+    // makes the decision an explicit opt-out.
+    //
+    // Sellers should switch this OFF for perishables, personal-care and
+    // made-to-order items, which is a one-tap change on the product form.
     isReturnable: {
       type: Boolean,
-      default: false,
+      default: true,
     },
     // Days after DELIVERY during which the customer may raise a return.
     // Falls back to the admin default when not set.

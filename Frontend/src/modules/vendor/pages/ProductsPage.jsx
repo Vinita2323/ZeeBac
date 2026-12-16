@@ -41,6 +41,12 @@ export default function ProductsPage() {
   // Barcode Scanner Modal
   const [showBarcodeScanner, setShowBarcodeScanner] = useState(false);
 
+  // Snapshot of the product exactly as it was when the editor opened, so Cancel
+  // can restore the old content instead of leaving edits behind. Held in a ref
+  // because it must never trigger a re-render.
+  const pristineFormRef = useRef(null);
+  const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
+
   // Direct Image Upload State
   const [imageFile, setImageFile] = useState(null);
   const [imagePreview, setImagePreview] = useState('');
@@ -71,7 +77,10 @@ export default function ProductsPage() {
     taxType: 'CGST_SGST',
     cessPercentage: 0,
     // ── Return policy (mirrors Product.returnPolicy on the backend) ──
-    isReturnable: false,
+    // Matches the Product model default. A seller who never reaches the Return
+    // Policy toggle should still list something a customer can send back;
+    // perishables are an explicit opt-out, not a silent one.
+    isReturnable: true,
     returnWindowDays: 7,
     returnPolicyNote: '',
     cashbackPercentage: currentVendor?.cashbackRate || 5,
@@ -220,11 +229,16 @@ export default function ProductsPage() {
 
   // Open Edit Modal
   const handleEditProduct = (p) => {
+    const existingPreview = p.image
+      ? getMediaUrl(p.image)
+      : (p.images && p.images[0] ? getMediaUrl(p.images[0]) : '');
+
     setEditingProductId(p._id);
     setImageFile(null);
-    setImagePreview(p.image ? getMediaUrl(p.image) : (p.images && p.images[0] ? getMediaUrl(p.images[0]) : ''));
+    setImagePreview(existingPreview);
     setShowUrlInput(false);
-    setProductForm({
+
+    const pristine = {
       productId: p.productId || '',
       name: p.name || '',
       category: p.category || 'Snacks',
@@ -253,9 +267,78 @@ export default function ProductsPage() {
       description: p.description || '',
       image: p.image || null,
       images: p.images || [],
-    });
+    };
+
+    // Remember the original so Cancel / Revert can put it back verbatim.
+    pristineFormRef.current = { form: pristine, imagePreview: existingPreview };
+
+    setProductForm(pristine);
     setAddProductStep(1);
     setShowAddModal(true);
+  };
+
+  // Open the wizard for a brand-new product.
+  const handleOpenAddProduct = () => {
+    setEditingProductId(null);
+    setProductForm(initialFormState);
+    setImageFile(null);
+    setImagePreview('');
+    setShowUrlInput(false);
+    setAddProductStep(1);
+    pristineFormRef.current = { form: initialFormState, imagePreview: '' };
+    setShowAddModal(true);
+  };
+
+  // Wipe every trace of the wizard. Without this, a cancelled edit leaked its
+  // values into the next "Add Product" click.
+  const resetProductModal = () => {
+    setShowAddModal(false);
+    setShowDiscardConfirm(false);
+    setEditingProductId(null);
+    setProductForm(initialFormState);
+    setImageFile(null);
+    setImagePreview('');
+    setShowUrlInput(false);
+    setAddProductStep(1);
+    pristineFormRef.current = null;
+  };
+
+  // True when the user has actually touched something worth warning about.
+  const isProductFormDirty = useMemo(() => {
+    const pristine = pristineFormRef.current;
+    if (!showAddModal || !pristine) return false;
+    if (imageFile) return true;
+    if (imagePreview !== pristine.imagePreview) return true;
+    return Object.keys(pristine.form).some((key) => {
+      const before = pristine.form[key];
+      const after = productForm[key];
+      if (Array.isArray(before) || Array.isArray(after)) {
+        return JSON.stringify(before || []) !== JSON.stringify(after || []);
+      }
+      // Loose compare: '5' from an input and 5 from the API are not a change.
+      return String(before ?? '') !== String(after ?? '');
+    });
+  }, [showAddModal, productForm, imageFile, imagePreview]);
+
+  // Put the original values back without leaving the editor.
+  const handleRevertProductChanges = () => {
+    const pristine = pristineFormRef.current;
+    if (!pristine) return;
+    setProductForm(pristine.form);
+    setImageFile(null);
+    setImagePreview(pristine.imagePreview);
+    setShowUrlInput(false);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+    toast.success('Changes reverted to the saved version');
+  };
+
+  // Cancel. Asks first if there is anything to lose; never calls the update API.
+  const handleCancelProductEdit = () => {
+    if (isProductFormDirty) {
+      setShowDiscardConfirm(true);
+      return;
+    }
+    resetProductModal();
   };
 
   // Image Selection & Upload Handlers
@@ -419,15 +502,7 @@ export default function ProductsPage() {
               Products
             </h1>
             <button
-              onClick={() => {
-                setEditingProductId(null);
-                setProductForm(initialFormState);
-                setImageFile(null);
-                setImagePreview('');
-                setShowUrlInput(false);
-                setAddProductStep(1);
-                setShowAddModal(true);
-              }}
+              onClick={handleOpenAddProduct}
               className="px-3.5 py-1.5 rounded-2xl bg-purple-700 hover:bg-purple-800 text-white font-bold text-xs flex items-center gap-1.5 shadow-sm active:scale-95 transition-all cursor-pointer"
             >
               <span className="material-symbols-outlined text-[18px]">add</span>
@@ -509,15 +584,7 @@ export default function ProductsPage() {
               </p>
             </div>
             <button
-              onClick={() => {
-                setEditingProductId(null);
-                setProductForm(initialFormState);
-                setImageFile(null);
-                setImagePreview('');
-                setShowUrlInput(false);
-                setAddProductStep(1);
-                setShowAddModal(true);
-              }}
+              onClick={handleOpenAddProduct}
               className="px-5 py-2.5 rounded-2xl bg-purple-700 hover:bg-purple-800 text-white font-bold text-xs shadow-md active:scale-95 transition-all cursor-pointer inline-flex items-center gap-1.5"
             >
               <span className="material-symbols-outlined text-[18px]">add</span>
@@ -719,8 +786,7 @@ export default function ProductsPage() {
                     if (addProductStep > 1) {
                       setAddProductStep((s) => s - 1);
                     } else {
-                      setShowAddModal(false);
-                      setEditingProductId(null);
+                      handleCancelProductEdit();
                     }
                   }}
                   className="w-10 h-10 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-700 active:scale-95 cursor-pointer"
@@ -755,6 +821,15 @@ export default function ProductsPage() {
                     {addProductStep > step ? '✓' : step}
                   </div>
                 ))}
+
+                {/* Always reachable, at every step: leaves without saving. */}
+                <button
+                  type="button"
+                  onClick={handleCancelProductEdit}
+                  className="ml-1 px-2.5 py-1.5 rounded-xl text-[11.5px] font-bold text-slate-600 hover:bg-slate-100 active:scale-95 cursor-pointer"
+                >
+                  Cancel
+                </button>
               </div>
             </header>
 
@@ -1534,6 +1609,19 @@ export default function ProductsPage() {
                     </div>
                   </div>
 
+                  {/* Undo every edit and go back to the saved version, without
+                      leaving the editor. Only meaningful while editing. */}
+                  {editingProductId && isProductFormDirty && (
+                    <button
+                      type="button"
+                      onClick={handleRevertProductChanges}
+                      className="mt-4 w-full py-2.5 rounded-2xl border border-amber-300 bg-amber-50 text-amber-800 font-bold text-[12.5px] active:scale-95 transition-all cursor-pointer flex items-center justify-center gap-1.5"
+                    >
+                      <span className="material-symbols-outlined text-[17px]">undo</span>
+                      <span>Revert to saved version</span>
+                    </button>
+                  )}
+
                   <div className="flex gap-2 pt-4">
                     <button
                       type="button"
@@ -1558,8 +1646,55 @@ export default function ProductsPage() {
                       )}
                     </button>
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={handleCancelProductEdit}
+                    disabled={isSubmitting}
+                    className="w-full py-3 rounded-2xl text-slate-600 font-bold text-[13px] hover:bg-slate-100 active:scale-95 transition-all cursor-pointer disabled:opacity-50"
+                  >
+                    Cancel {editingProductId ? 'without updating' : 'without saving'}
+                  </button>
                 </div>
               )}
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* ── MODAL: DISCARD UNSAVED PRODUCT CHANGES ── */}
+      {showDiscardConfirm &&
+        createPortal(
+          <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/50 px-6 animate-reveal">
+            <div className="w-full max-w-sm bg-white rounded-3xl p-5 shadow-2xl text-left">
+              <div className="w-11 h-11 rounded-2xl bg-amber-50 flex items-center justify-center mb-3">
+                <span className="material-symbols-outlined text-amber-600">warning</span>
+              </div>
+              <h3 className="font-display text-[16px] font-black text-slate-900 leading-tight">
+                Discard your changes?
+              </h3>
+              <p className="text-[12.5px] text-slate-500 font-medium mt-1.5">
+                {editingProductId
+                  ? 'This product will stay exactly as it is now. Nothing will be updated.'
+                  : 'This product has not been created yet and the details will be lost.'}
+              </p>
+
+              <div className="flex gap-2 pt-4">
+                <button
+                  type="button"
+                  onClick={() => setShowDiscardConfirm(false)}
+                  className="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-700 font-bold text-xs hover:bg-slate-50 cursor-pointer"
+                >
+                  Keep editing
+                </button>
+                <button
+                  type="button"
+                  onClick={resetProductModal}
+                  className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs active:scale-95 cursor-pointer shadow-sm"
+                >
+                  Discard changes
+                </button>
+              </div>
             </div>
           </div>,
           document.body

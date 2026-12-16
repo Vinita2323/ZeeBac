@@ -53,7 +53,10 @@ export const announcePaidOrder = async (order) => {
     io.to(`vendor_${order.vendorId}`).emit('order:new', vendorPayload);
     io.to(`vendor:${order.vendorId}`).emit('order:new', vendorPayload);
     io.to(`user_${order.customerId}`).emit('order:paid', { orderId: order.orderId, paymentStatus: 'PAID', order: stripPickupCode(order) });
-    if (order.fulfillmentType === 'delivery') {
+    // Riders are only alerted once the STORE has accepted the order. A paid but
+    // still-PLACED order must not reach the rider pool, or a rider could accept it
+    // and drag the order to RIDER_ASSIGNED behind the seller's back.
+    if (order.fulfillmentType === 'delivery' && ['CONFIRMED', 'PREPARING', 'READY_FOR_PICKUP'].includes(order.orderStatus)) {
       const vendorDoc = await Vendor.findById(order.vendorId).select('storeName phone address location storeLogo city').lean();
       emitNewDeliveryOrderToOnlineRiders({
         order: { ...(order.toObject ? order.toObject() : order), vendor: vendorDoc || { storeName: order.storeName } },

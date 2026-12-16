@@ -89,6 +89,18 @@ export default function VendorLayout({ children }) {
     toast('Audio alarm muted', { icon: '🔇' });
   };
 
+  // Open the full order page for whichever order the alert is showing. The
+  // detail route resolves either the human order id or the Mongo _id.
+  const handleViewIncomingOrder = () => {
+    if (!incomingOrderAlert) return;
+    const targetId = incomingOrderAlert.orderId || incomingOrderAlert._id;
+    if (!targetId) return;
+    stopStoreOrderContinuousBell();
+    setIncomingOrderAlert(null);
+    setShowRejectModal(false);
+    navigate(`/vendor/orders/${targetId}`, { state: { initialOrder: incomingOrderAlert } });
+  };
+
   // Accept Order with Preparation Time
   const handleAcceptIncomingOrder = async () => {
     if (!incomingOrderAlert || isAcceptingOrder) return;
@@ -109,6 +121,8 @@ export default function VendorLayout({ children }) {
         setShowRejectModal(false);
         // Refresh page state if needed
         window.dispatchEvent(new CustomEvent('vendor:order_updated', { detail: { orderId: incomingOrderAlert.orderId, status: 'PREPARING' } }));
+        // The seller's next step is always this order, so go there.
+        if (targetId) navigate(`/vendor/orders/${targetId}`);
       } else {
         toast.error(res.message || 'Failed to accept order');
       }
@@ -343,6 +357,16 @@ export default function VendorLayout({ children }) {
                   className="px-4 py-3.5 rounded-2xl bg-slate-100 hover:bg-rose-50 hover:text-rose-700 text-slate-700 text-xs font-black transition-all cursor-pointer active:scale-95"
                 >
                   Reject ✕
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleViewIncomingOrder}
+                  title="Open the full order page"
+                  className="px-4 py-3.5 rounded-2xl bg-slate-100 hover:bg-purple-50 hover:text-purple-700 text-slate-700 text-xs font-black transition-all cursor-pointer active:scale-95 flex items-center gap-1"
+                >
+                  <span className="material-symbols-outlined text-[16px]">open_in_new</span>
+                  <span>View</span>
                 </button>
 
                 <button

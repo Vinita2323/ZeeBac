@@ -1,0 +1,441 @@
+import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { toast } from 'react-hot-toast';
+import { OrderAPI, getMediaUrl } from '../../../services/api';
+
+/**
+ * Customer-facing return request flow for a delivered order.
+ *
+ * The whole return pipeline already existed on the server (eligibility, per-line
+ * windows, pickup fee, refund maths, rider collection, seller quality check) but
+ * nothing in the customer app ever called it, so there was no way to start a
+ * return. This is that entry point.
+ *
+ * Everything shown here comes from the eligibility endpoint — which lines are
+ * still returnable, how many of each, the window, and what each pickup mode
+ * costs. Nothing is decided locally, so the screen cannot promise a return the
+ * server would refuse.
+ */
+
+// Mirrors the enum on ReturnRequest.reason.
+const REASONS = [
+  { code: 'DAMAGED', label: 'Arrived damaged', icon: 'broken_image' },
+  { code: 'WRONG_ITEM', label: 'Wrong item sent', icon: 'swap_horiz' },
+  { code: 'MISSING_ITEM', label: 'Item missing from the order', icon: 'remove_shopping_cart' },
+  { code: 'QUALITY_ISSUE', label: 'Quality is not acceptable', icon: 'thumb_down' },
+  { code: 'EXPIRED', label: 'Expired or near expiry', icon: 'event_busy' },
+  { code: 'SIZE_FIT_ISSUE', label: 'Size or fit is wrong', icon: 'straighten' },
+  { code: 'NOT_AS_DESCRIBED', label: 'Not as described', icon: 'report' },
+  { code: 'OTHER', label: 'Something else', icon: 'more_horiz' },
+];
+
+const rupees = (n) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`;
+
+// buildReturnLocation sends the shop address in parts, never as one string.
+const formatStoreAddress = (loc) =>
+  [loc?.fullAddress, loc?.landmark, loc?.city, loc?.state, loc?.pincode]
+    .map((p) => String(p || '').trim())
+    .filter(Boolean)
+    .join(', ');
+
+const formatWindow = (iso) => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+};
+
+export default function ReturnRequestModal({ order, onClose, onCreated }) {
+  const [isLoading, setIsLoading] = useState(true);
+  const [eligibility, setEligibility] = useState(null);
+  const [loadError, setLoadError] = useState('');
+
+  // index -> quantity chosen for return
+  const [picked, setPicked] = useState({});
+  const [reason, setReason] = useState('');
+  const [note, setNote] = useState('');
+  const [pickupMode, setPickupMode] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const orderId = order?.orderId;
+
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      setIsLoading(true);
+      setLoadError('');
+      try {
+        const res = await OrderAPI.getReturnEligibility(orderId);
+        if (cancelled) return;
+        if (res?.success) setEligibility(res.data);
+        else setLoadError(res?.message || 'Could not check whether this order can be returned.');
+      } catch (err) {
+        if (!cancelled) {
+          setLoadError(
+            err.response?.data?.message || 'Could not check whether this order can be returned.'
+          );
+        }
+      } finally {
+        if (!cancelled) setIsLoading(false);
+      }
+    };
+    if (orderId) load();
+    return () => {
+      cancelled = true;
+    };
+  }, [orderId]);
+
+  const lines = eligibility?.lines || [];
+  const returnableLines = lines.filter((l) => l.returnable);
+  const blockedLines = lines.filter((l) => !l.returnable);
+
+  // A return already running blocks a second one — the server enforces one open
+  // return per order, so say that instead of letting them fill the form in vain.
+  const openReturn = (eligibility?.existingReturns || []).find(
+    (r) => !['COMPLETED', 'REJECTED', 'CANCELLED'].includes(r.status)
+  );
+
+  const selectedItems = useMemo(
+    () =>
+      Object.entries(picked)
+        .map(([index, quantity]) => ({ index: Number(index), quantity: Number(quantity) }))
+        .filter((r) => r.quantity > 0),
+    [picked]
+  );
+
+  const chosenOption = (eligibility?.pickupOptions || []).find((o) => o.mode === pickupMode);
+  const pickupFee = Number(chosenOption?.fee || 0);
+
+  const setQuantity = (line, quantity) => {
+    const capped = Math.max(0, Math.min(quantity, line.availableQuantity));
+    setPicked((prev) => ({ ...prev, [line.index]: capped }));
+  };
+
+  const canSubmit =
+    !openReturn && selectedItems.length > 0 && Boolean(reason) && Boolean(pickupMode) && !isSubmitting;
+
+  const handleSubmit = async () => {
+    if (!canSubmit) return;
+    setIsSubmitting(true);
+    try {
+      const res = await OrderAPI.createReturn(orderId, {
+        items: selectedItems,
+        reason,
+        reasonNote: note.trim(),
+        pickupMode,
+      });
+      if (res?.success) {
+        toast.success(res.message || 'Return requested. The store will review it.');
+        onCreated?.(res.data);
+        onClose?.();
+      } else {
+        toast.error(res?.message || 'Could not raise this return.');
+      }
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Could not raise this return.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return createPortal(
+    <div className="fixed inset-0 z-[220] bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4">
+      <div className="bg-white w-full sm:max-w-md sm:rounded-3xl rounded-t-3xl shadow-2xl flex flex-col max-h-[92vh] overflow-hidden">
+        {/* Header */}
+        <div className="px-5 pt-4 pb-3 border-b border-slate-100 flex items-start justify-between gap-3 shrink-0">
+          <div>
+            <h3 className="font-display font-black text-[17px] text-slate-900 leading-tight">
+              Return an item
+            </h3>
+            <p className="text-[11.5px] text-slate-500 font-medium mt-0.5">
+              Order #{orderId} • {order?.storeName}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-9 h-9 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-600 cursor-pointer active:scale-95 shrink-0"
+          >
+            <span className="material-symbols-outlined text-[20px]">close</span>
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+          {isLoading && (
+            <div className="py-14 flex flex-col items-center gap-3 text-slate-400">
+              <div className="w-7 h-7 border-2 border-purple-600 border-t-transparent rounded-full animate-spin" />
+              <p className="text-[12.5px] font-medium">Checking what can be returned…</p>
+            </div>
+          )}
+
+          {!isLoading && loadError && (
+            <div className="py-10 text-center space-y-2">
+              <span className="material-symbols-outlined text-[32px] text-slate-400">error</span>
+              <p className="text-[13px] font-bold text-slate-700">{loadError}</p>
+            </div>
+          )}
+
+          {!isLoading && !loadError && openReturn && (
+            <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 space-y-1">
+              <p className="font-black text-[13.5px] text-amber-950">
+                A return is already in progress
+              </p>
+              <p className="text-[12px] text-amber-900 leading-snug">
+                Return <strong>{openReturn.returnId}</strong> for this order is currently{' '}
+                <strong>{String(openReturn.status).replace(/_/g, ' ').toLowerCase()}</strong>. You can
+                raise another once it is finished.
+              </p>
+            </div>
+          )}
+
+          {/* Nothing is returnable: say why, per the server's own reason. */}
+          {!isLoading && !loadError && !openReturn && !eligibility?.eligible && (
+            <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-1">
+              <p className="font-black text-[13.5px] text-slate-800">This order cannot be returned</p>
+              <p className="text-[12px] text-slate-600 leading-snug">
+                {eligibility?.reason || 'No item in this order is eligible for return.'}
+              </p>
+            </div>
+          )}
+
+          {!isLoading && !loadError && !openReturn && eligibility?.eligible && (
+            <>
+              {eligibility.windowExpiresAt && (
+                <p className="text-[11.5px] font-bold text-slate-500">
+                  Return window closes {formatWindow(eligibility.windowExpiresAt)}
+                </p>
+              )}
+
+              {/* ── Pick the items and how many ── */}
+              <div className="space-y-2">
+                <p className="text-[11px] font-black uppercase tracking-wider text-slate-500">
+                  What are you returning?
+                </p>
+
+                {returnableLines.map((line) => {
+                  const qty = Number(picked[line.index] || 0);
+                  const isOn = qty > 0;
+                  const item = order?.items?.[line.index];
+                  const img = getMediaUrl(item?.image || '');
+
+                  return (
+                    <div
+                      key={line.index}
+                      className={`p-3 rounded-2xl border transition-colors ${
+                        isOn ? 'border-purple-400 bg-purple-50/60' : 'border-slate-200 bg-white'
+                      }`}
+                    >
+                      <div className="flex items-start gap-3">
+                        {img ? (
+                          <img
+                            src={img}
+                            alt={line.name}
+                            className="w-12 h-12 rounded-xl object-cover border border-slate-200 bg-slate-50 shrink-0"
+                          />
+                        ) : (
+                          <div className="w-12 h-12 rounded-xl bg-purple-50 text-purple-500 border border-purple-100 flex items-center justify-center shrink-0">
+                            <span className="material-symbols-outlined text-[20px]">inventory_2</span>
+                          </div>
+                        )}
+
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[13px] font-bold text-slate-900 leading-snug break-words">
+                            {line.name}
+                          </p>
+                          <p className="text-[11px] text-slate-500 mt-0.5">
+                            Up to {line.availableQuantity} can be returned
+                            {line.windowDays ? ` • ${line.windowDays}-day window` : ''}
+                          </p>
+                          {line.policyNote && (
+                            <p className="text-[10.5px] text-slate-400 mt-0.5">{line.policyNote}</p>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Quantity stepper, capped at what the server allows. */}
+                      <div className="flex items-center justify-between mt-2.5 pl-[3.75rem]">
+                        <span className="text-[11.5px] font-bold text-slate-600">Quantity</span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setQuantity(line, qty - 1)}
+                            disabled={qty <= 0}
+                            className="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-black cursor-pointer disabled:opacity-40 active:scale-95"
+                          >
+                            −
+                          </button>
+                          <span className="w-8 text-center font-display font-black text-[15px] text-slate-900">
+                            {qty}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setQuantity(line, qty + 1)}
+                            disabled={qty >= line.availableQuantity}
+                            className="w-8 h-8 rounded-lg bg-purple-100 hover:bg-purple-200 text-purple-800 font-black cursor-pointer disabled:opacity-40 active:scale-95"
+                          >
+                            +
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {/* Lines that cannot come back, with the server's reason, so the
+                    absence of a checkbox is never a mystery. */}
+                {blockedLines.map((line) => (
+                  <div
+                    key={line.index}
+                    className="p-3 rounded-2xl border border-slate-200 bg-slate-50 flex items-start gap-2.5 opacity-80"
+                  >
+                    <span className="material-symbols-outlined text-[18px] text-slate-400 mt-0.5">block</span>
+                    <div className="min-w-0">
+                      <p className="text-[12.5px] font-bold text-slate-700 break-words">{line.name}</p>
+                      <p className="text-[11px] text-slate-500">{line.reason}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* ── Reason ── */}
+              <div className="space-y-2">
+                <p className="text-[11px] font-black uppercase tracking-wider text-slate-500">
+                  Why are you returning it?
+                </p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {REASONS.map((r) => (
+                    <button
+                      key={r.code}
+                      type="button"
+                      onClick={() => setReason(r.code)}
+                      className={`px-2.5 py-2 rounded-xl border text-[11.5px] font-bold text-left flex items-center gap-1.5 cursor-pointer transition-colors ${
+                        reason === r.code
+                          ? 'border-purple-500 bg-purple-50 text-purple-800 ring-2 ring-purple-500/20'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <span className="material-symbols-outlined text-[16px] shrink-0">{r.icon}</span>
+                      <span className="leading-tight">{r.label}</span>
+                    </button>
+                  ))}
+                </div>
+                <input
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  maxLength={500}
+                  placeholder="Add a detail for the store (optional)"
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-[12.5px] focus:outline-none focus:border-purple-500"
+                />
+              </div>
+
+              {/* ── How it comes back. Never preselected: one option costs money. ── */}
+              <div className="space-y-2">
+                <p className="text-[11px] font-black uppercase tracking-wider text-slate-500">
+                  How should we collect it?
+                </p>
+                {(eligibility.pickupOptions || []).map((opt) => (
+                  <button
+                    key={opt.mode}
+                    type="button"
+                    onClick={() => setPickupMode(opt.mode)}
+                    className={`w-full p-3 rounded-2xl border text-left flex items-start gap-2.5 cursor-pointer transition-colors ${
+                      pickupMode === opt.mode
+                        ? 'border-purple-500 bg-purple-50 ring-2 ring-purple-500/20'
+                        : 'border-slate-200 bg-white hover:bg-slate-50'
+                    }`}
+                  >
+                    <span className="material-symbols-outlined text-[20px] text-purple-700 mt-0.5">
+                      {opt.mode === 'RIDER' ? 'two_wheeler' : 'storefront'}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[13px] font-black text-slate-900">{opt.label}</span>
+                        <span
+                          className={`text-[11.5px] font-black shrink-0 ${
+                            Number(opt.fee) > 0 ? 'text-amber-700' : 'text-emerald-700'
+                          }`}
+                        >
+                          {Number(opt.fee) > 0 ? rupees(opt.fee) : 'Free'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 leading-snug mt-0.5">{opt.description}</p>
+                    </div>
+                  </button>
+                ))}
+
+                {pickupMode === 'IN_STORE' && eligibility.returnLocation && (
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <p className="text-[11px] font-black uppercase tracking-wider text-slate-500 mb-0.5">
+                      Drop it at
+                    </p>
+                    <p className="text-[12px] font-bold text-slate-800">
+                      {eligibility.returnLocation.storeName}
+                    </p>
+                    <p className="text-[11.5px] text-slate-600 leading-snug">
+                      {formatStoreAddress(eligibility.returnLocation) || 'Address not on file'}
+                    </p>
+                    {eligibility.returnLocation.phone && (
+                      <a
+                        href={`tel:${eligibility.returnLocation.phone}`}
+                        className="text-[11.5px] font-bold text-purple-700 mt-1 inline-flex items-center gap-1"
+                      >
+                        <span className="material-symbols-outlined text-[14px]">call</span>
+                        <span>{eligibility.returnLocation.phone}</span>
+                      </a>
+                    )}
+                    {eligibility.returnLocation.hours && (
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        Open {eligibility.returnLocation.hours}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* What they actually get back. Stated before they commit. */}
+              {(pickupFee > 0 || Number(eligibility.platformFeeRetained) > 0) && (
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-1">
+                  {pickupFee > 0 && (
+                    <p className="text-[11.5px] text-amber-900 font-semibold leading-snug">
+                      A pickup charge of {rupees(pickupFee)} is payable now for home collection. Choose
+                      “Return at store” to avoid it.
+                    </p>
+                  )}
+                  {Number(eligibility.platformFeeRetained) > 0 && (
+                    <p className="text-[11.5px] text-amber-900 font-semibold leading-snug">
+                      The {rupees(eligibility.platformFeeRetained)} platform fee on this order is not
+                      refunded.
+                    </p>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+
+        {/* Footer */}
+        {!isLoading && !loadError && !openReturn && eligibility?.eligible && (
+          <div className="px-5 py-3.5 border-t border-slate-100 shrink-0 bg-white">
+            <button
+              type="button"
+              onClick={handleSubmit}
+              disabled={!canSubmit}
+              className="w-full py-3.5 rounded-2xl bg-purple-700 hover:bg-purple-800 text-white font-display font-black text-[14px] shadow-lg shadow-purple-600/25 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed active:scale-95 transition-all"
+            >
+              {isSubmitting
+                ? 'Sending…'
+                : selectedItems.length === 0
+                ? 'Choose what to return'
+                : !reason
+                ? 'Choose a reason'
+                : !pickupMode
+                ? 'Choose how to return it'
+                : 'Request return'}
+            </button>
+          </div>
+        )}
+      </div>
+    </div>,
+    document.body
+  );
+}
