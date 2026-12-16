@@ -488,6 +488,8 @@ export default function OrderTrackingScreen() {
             ? 'Return Completed'
             : showTopReturnCard && latestReturn?.status === 'REJECTED'
             ? 'Return Rejected'
+            : showTopReturnCard && latestReturn?.status === 'PICKUP_FAILED'
+            ? 'Return Pickup Failed'
             : isDelivered
             ? 'Order Delivered'
             : isCancelled

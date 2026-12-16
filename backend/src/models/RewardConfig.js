@@ -81,6 +81,12 @@ const rewardConfigSchema = new mongoose.Schema({
   returnPickupFee: { type: Number, default: 49, min: 0 },
   // Flat fee paid to the rider for a completed return pickup. Borne by admin.
   riderReturnEarning: { type: Number, default: 30, min: 0 },
+  // Flat fee admin pays a rider who travelled to the customer, compared the item
+  // against the customer's uploaded photos and found they did NOT match. The
+  // rider collects nothing and the customer is charged nothing, but the trip was
+  // made, so admin still owes the rider for it. Configurable here, never
+  // hardcoded.
+  failedReturnRiderPayment: { type: Number, default: 30, min: 0 },
   // Whether the delivery charge is refunded along with the items. Normally not,
   // since the delivery was actually performed.
   refundDeliveryChargeOnReturn: { type: Boolean, default: false },

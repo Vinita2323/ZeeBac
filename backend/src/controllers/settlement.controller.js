@@ -617,8 +617,25 @@ export const adminGetAuditLogs = async (req, res) => {
   }
 };
 
-// GET/PUT /admin/settlements/config — order pricing & commission
-const CONFIG_FIELDS = ['orderDeliveryCharge', 'orderFreeDeliveryAbove', 'orderPlatformFeeFixed', 'orderPlatformFeePercent', 'sellerCommissionPercent', 'sellerMinPayoutRequest', 'orderGstTaxPercent', 'enableOrderTax', 'minRedeemablePoints'];
+// GET/PUT /admin/settlements/config — order pricing, commission & return policy
+const CONFIG_FIELDS = [
+  'orderDeliveryCharge', 'orderFreeDeliveryAbove', 'orderPlatformFeeFixed', 'orderPlatformFeePercent',
+  'sellerCommissionPercent', 'sellerMinPayoutRequest', 'orderGstTaxPercent', 'enableOrderTax', 'minRedeemablePoints',
+  // ── Returns & refunds ──
+  // returnPickupFee is what the customer pays to have a return collected from
+  // home; it also sets the floor below which home pickup is withdrawn, since a
+  // refund the fee would swallow is not worth collecting.
+  'returnPickupFee',
+  // riderReturnEarning is what admin pays a rider for a completed return pickup;
+  // failedReturnRiderPayment is what admin pays one who made the trip and found
+  // the item did not match the customer's photos, collecting nothing.
+  'riderReturnEarning', 'failedReturnRiderPayment',
+  'defaultReturnWindowDays', 'enableReturns', 'refundDeliveryChargeOnReturn',
+];
+const BOOLEAN_CONFIG_FIELDS = new Set(['enableOrderTax', 'enableReturns', 'refundDeliveryChargeOnReturn']);
+// Fields the schema itself caps, so a sloppy value is clamped rather than
+// rejected with a validation error from deep inside mongoose.
+const CONFIG_FIELD_MAX = { defaultReturnWindowDays: 90 };
 const pickConfig = (c) => Object.fromEntries(CONFIG_FIELDS.map((k) => [k, c?.[k]]));
 
 export const adminGetPricingConfig = async (req, res) => {
@@ -636,13 +653,13 @@ export const adminUpdatePricingConfig = async (req, res) => {
     const before = pickConfig(config);
     for (const k of CONFIG_FIELDS) {
       if (req.body?.[k] === undefined) continue;
-      if (k === 'enableOrderTax') {
+      if (BOOLEAN_CONFIG_FIELDS.has(k)) {
         config[k] = Boolean(req.body[k]);
         continue;
       }
       const v = Number(req.body[k]);
       if (!Number.isFinite(v) || v < 0) return res.status(400).json({ success: false, message: `${k} must be a non-negative number` });
-      config[k] = v;
+      config[k] = CONFIG_FIELD_MAX[k] !== undefined ? Math.min(CONFIG_FIELD_MAX[k], v) : v;
     }
     await config.save();
     const after = pickConfig(config);

@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 import Order from '../models/Order.js';
-import ReturnRequest from '../models/ReturnRequest.js';
+import ReturnRequest, { TERMINAL_RETURN_STATUSES } from '../models/ReturnRequest.js';
 import Product from '../models/Product.js';
 import Vendor from '../models/Vendor.js';
 import User from '../models/User.js';
@@ -1477,7 +1477,7 @@ export const getOrderById = async (req, res) => {
       const sanitized = returns.map(sanitizeReturnForCaller);
       order.returnRequests = sanitized;
       order.latestReturn =
-        sanitized.find((r) => !['COMPLETED', 'REJECTED', 'CANCELLED'].includes(r.status)) ||
+        sanitized.find((r) => !TERMINAL_RETURN_STATUSES.includes(r.status)) ||
         sanitized[0] ||
         null;
     }

@@ -1478,10 +1478,18 @@ export const OrderAPI = {
   qualityCheckReturn: async (returnId, payload) =>
     (await apiClient.post(`/returns/${returnId}/quality-check`, payload)).data,
   processReturnRefund: async (returnId) => (await apiClient.post(`/returns/${returnId}/refund`)).data,
+  // Orders paid straight to the seller: they refund at the counter by UPI or
+  // cash, and record it here. No ZeeBac wallet credit, no gateway refund.
+  recordSellerDirectRefund: async (returnId, payload) =>
+    (await apiClient.post(`/returns/${returnId}/seller-refund`, payload)).data,
   // Rider
   getRiderReturns: async () => (await apiClient.get('/returns/rider/assigned')).data,
   riderPickupReturn: async (returnId, payload) =>
     (await apiClient.post(`/returns/${returnId}/rider/pickup`, payload)).data,
+  // The rider's NOT_SAME verdict: the item shown is not the item the customer
+  // photographed, so nothing is collected and nobody is charged.
+  riderRejectReturnPickup: async (returnId, payload) =>
+    (await apiClient.post(`/returns/${returnId}/rider/not-same`, payload)).data,
   riderHandoverReturn: async (returnId, payload) =>
     (await apiClient.post(`/returns/${returnId}/rider/handover`, payload)).data,
   submitOrderFeedback: async (orderId, feedbackData) => {

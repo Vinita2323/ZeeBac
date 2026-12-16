@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from 'react-hot-toast';
 import { OrderAPI, getMediaUrl } from '../../../services/api';
+import { TERMINAL_RETURN_STATUSES } from '../../../utils/returnStatus';
 
 /**
  * Customer-facing return request flow for a delivered order.
@@ -69,8 +70,15 @@ export default function ReturnRequestModal({ order, onClose, onCreated }) {
       try {
         const res = await OrderAPI.getReturnEligibility(orderId);
         if (cancelled) return;
-        if (res?.success) setEligibility(res.data);
-        else setLoadError(res?.message || 'Could not check whether this order can be returned.');
+        if (res?.success) {
+          setEligibility(res.data);
+          const onlyReturnable = (res.data?.lines || []).filter((l) => l.returnable);
+          if (onlyReturnable.length === 1 && Number(onlyReturnable[0].availableQuantity) === 1) {
+            setPicked({ [onlyReturnable[0].index]: 1 });
+          }
+        } else {
+          setLoadError(res?.message || 'Could not check whether this order can be returned.');
+        }
       } catch (err) {
         if (!cancelled) {
           setLoadError(
@@ -87,14 +95,15 @@ export default function ReturnRequestModal({ order, onClose, onCreated }) {
     };
   }, [orderId]);
 
-  const lines = eligibility?.lines || [];
+  // Memoised so the per-unit refund maths below is not rebuilt on every render.
+  const lines = useMemo(() => eligibility?.lines || [], [eligibility?.lines]);
   const returnableLines = lines.filter((l) => l.returnable);
   const blockedLines = lines.filter((l) => !l.returnable);
 
   // A return already running blocks a second one — the server enforces one open
   // return per order, so say that instead of letting them fill the form in vain.
   const openReturn = (eligibility?.existingReturns || []).find(
-    (r) => !['COMPLETED', 'REJECTED', 'CANCELLED'].includes(r.status)
+    (r) => !TERMINAL_RETURN_STATUSES.includes(r.status)
   );
 
   const selectedItems = useMemo(
@@ -105,8 +114,53 @@ export default function ReturnRequestModal({ order, onClose, onCreated }) {
     [picked]
   );
 
-  const chosenOption = (eligibility?.pickupOptions || []).find((o) => o.mode === pickupMode);
+  // What the selection is actually worth. The eligibility response prices each
+  // line per unit so this can be recomputed as items are ticked, without another
+  // round trip — the server re-checks it authoritatively on submit either way.
+  const estimatedRefund = useMemo(() => {
+    const byIndex = new Map(lines.map((l) => [l.index, Number(l.unitRefund) || 0]));
+    const total = selectedItems.reduce(
+      (sum, row) => sum + (byIndex.get(row.index) || 0) * row.quantity,
+      0
+    );
+    return Math.round(total * 100) / 100;
+  }, [lines, selectedItems]);
+
+  const pickupFeeAmount = Number(eligibility?.pickupFee || 0);
+
+  /**
+   * The two rules that withdraw home pickup, mirrored from the server so the
+   * screen never offers a collection the submit would then refuse:
+   *   - the order was paid straight to the store, which refunds in person; and
+   *   - the refund would not exceed the pickup charge, so paying to have it
+   *     collected would leave the customer out of pocket.
+   */
+  const pickupOptions = useMemo(
+    () =>
+      (eligibility?.pickupOptions || []).map((opt) => {
+        if (opt.mode !== 'RIDER' || !opt.available) return opt;
+        if (selectedItems.length > 0 && estimatedRefund > 0 && estimatedRefund <= pickupFeeAmount) {
+          return {
+            ...opt,
+            available: false,
+            unavailableReason: `The ₹${pickupFeeAmount} pickup charge is not less than your ₹${estimatedRefund} refund on these items, so home pickup is not worth it. A store drop-off is free.`,
+          };
+        }
+        return opt;
+      }),
+    [eligibility?.pickupOptions, selectedItems.length, estimatedRefund, pickupFeeAmount]
+  );
+
+  const chosenOption = pickupOptions.find((o) => o.mode === pickupMode);
   const pickupFee = Number(chosenOption?.fee || 0);
+
+  // Drop a mode that the current selection has just made unavailable, rather
+  // than leaving an impossible choice selected and failing at submit.
+  useEffect(() => {
+    if (!pickupMode) return;
+    const still = pickupOptions.find((o) => o.mode === pickupMode);
+    if (still && still.available === false) setPickupMode('');
+  }, [pickupOptions, pickupMode]);
 
   const setQuantity = (line, quantity) => {
     const capped = Math.max(0, Math.min(quantity, line.availableQuantity));
@@ -324,31 +378,59 @@ export default function ReturnRequestModal({ order, onClose, onCreated }) {
                         </div>
                       </div>
 
-                      {/* Quantity stepper, capped at what the server allows. */}
-                      <div className="flex items-center justify-between mt-2.5 pl-[3.75rem]">
-                        <span className="text-[11.5px] font-bold text-slate-600">Quantity</span>
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setQuantity(line, qty - 1)}
-                            disabled={qty <= 0}
-                            className="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-black cursor-pointer disabled:opacity-40 active:scale-95"
-                          >
-                            −
-                          </button>
-                          <span className="w-8 text-center font-display font-black text-[15px] text-slate-900">
-                            {qty}
+                      {/* Quantity selector:
+                          - Single item with qty 1: auto-selected, no stepper needed.
+                          - Multiple items where this line has qty 1: simple Select/Selected toggle.
+                          - Qty > 1: full increment/decrement stepper. */}
+                      {returnableLines.length === 1 && line.availableQuantity === 1 ? (
+                        <div className="flex items-center justify-between mt-2.5 pl-[3.75rem]">
+                          <span className="text-[11.5px] font-bold text-slate-600">Quantity: 1</span>
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-purple-100 text-purple-800 text-[11px] font-black">
+                            <span className="material-symbols-outlined text-[14px]">check_circle</span>
+                            <span>Selected</span>
                           </span>
+                        </div>
+                      ) : line.availableQuantity === 1 ? (
+                        <div className="flex items-center justify-between mt-2.5 pl-[3.75rem]">
+                          <span className="text-[11.5px] font-bold text-slate-600">Quantity: 1</span>
                           <button
                             type="button"
-                            onClick={() => setQuantity(line, qty + 1)}
-                            disabled={qty >= line.availableQuantity}
-                            className="w-8 h-8 rounded-lg bg-purple-100 hover:bg-purple-200 text-purple-800 font-black cursor-pointer disabled:opacity-40 active:scale-95"
+                            onClick={() => setQuantity(line, isOn ? 0 : 1)}
+                            className={`px-3 py-1.5 rounded-lg text-[11.5px] font-black cursor-pointer transition-colors ${
+                              isOn
+                                ? 'bg-purple-600 text-white'
+                                : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                            }`}
                           >
-                            +
+                            {isOn ? 'Selected ✓' : 'Select'}
                           </button>
                         </div>
-                      </div>
+                      ) : (
+                        <div className="flex items-center justify-between mt-2.5 pl-[3.75rem]">
+                          <span className="text-[11.5px] font-bold text-slate-600">Quantity</span>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setQuantity(line, qty - 1)}
+                              disabled={qty <= 0}
+                              className="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-black cursor-pointer disabled:opacity-40 active:scale-95"
+                            >
+                              −
+                            </button>
+                            <span className="w-8 text-center font-display font-black text-[15px] text-slate-900">
+                              {qty}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setQuantity(line, qty + 1)}
+                              disabled={qty >= line.availableQuantity}
+                              className="w-8 h-8 rounded-lg bg-purple-100 hover:bg-purple-200 text-purple-800 font-black cursor-pointer disabled:opacity-40 active:scale-95"
+                            >
+                              +
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -459,35 +541,84 @@ export default function ReturnRequestModal({ order, onClose, onCreated }) {
                 <p className="text-[11px] font-black uppercase tracking-wider text-slate-500">
                   How should we collect it?
                 </p>
-                {(eligibility.pickupOptions || []).map((opt) => (
-                  <button
-                    key={opt.mode}
-                    type="button"
-                    onClick={() => setPickupMode(opt.mode)}
-                    className={`w-full p-3 rounded-2xl border text-left flex items-start gap-2.5 cursor-pointer transition-colors ${
-                      pickupMode === opt.mode
-                        ? 'border-purple-500 bg-purple-50 ring-2 ring-purple-500/20'
-                        : 'border-slate-200 bg-white hover:bg-slate-50'
-                    }`}
-                  >
-                    <span className="material-symbols-outlined text-[20px] text-purple-700 mt-0.5">
-                      {opt.mode === 'RIDER' ? 'two_wheeler' : 'storefront'}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[13px] font-black text-slate-900">{opt.label}</span>
-                        <span
-                          className={`text-[11.5px] font-black shrink-0 ${
-                            Number(opt.fee) > 0 ? 'text-amber-700' : 'text-emerald-700'
-                          }`}
-                        >
-                          {Number(opt.fee) > 0 ? rupees(opt.fee) : 'Free'}
-                        </span>
+                {pickupOptions.map((opt) => {
+                  const unavailable = opt.available === false;
+                  return (
+                    <button
+                      key={opt.mode}
+                      type="button"
+                      disabled={unavailable}
+                      onClick={() => !unavailable && setPickupMode(opt.mode)}
+                      className={`w-full p-3 rounded-2xl border text-left flex items-start gap-2.5 transition-colors ${
+                        unavailable
+                          ? 'border-slate-200 bg-slate-50 opacity-70 cursor-not-allowed'
+                          : pickupMode === opt.mode
+                          ? 'border-purple-500 bg-purple-50 ring-2 ring-purple-500/20 cursor-pointer'
+                          : 'border-slate-200 bg-white hover:bg-slate-50 cursor-pointer'
+                      }`}
+                    >
+                      <span
+                        className={`material-symbols-outlined text-[20px] mt-0.5 ${
+                          unavailable ? 'text-slate-400' : 'text-purple-700'
+                        }`}
+                      >
+                        {unavailable ? 'block' : opt.mode === 'RIDER' ? 'two_wheeler' : 'storefront'}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={`text-[13px] font-black ${
+                              unavailable ? 'text-slate-500' : 'text-slate-900'
+                            }`}
+                          >
+                            {opt.label}
+                          </span>
+                          <span
+                            className={`text-[11.5px] font-black shrink-0 ${
+                              unavailable
+                                ? 'text-slate-400'
+                                : Number(opt.fee) > 0
+                                ? 'text-amber-700'
+                                : 'text-emerald-700'
+                            }`}
+                          >
+                            {unavailable
+                              ? 'Not available'
+                              : Number(opt.fee) > 0
+                              ? rupees(opt.fee)
+                              : 'Free'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500 leading-snug mt-0.5">
+                          {unavailable ? opt.unavailableReason : opt.description}
+                        </p>
                       </div>
-                      <p className="text-[11px] text-slate-500 leading-snug mt-0.5">{opt.description}</p>
-                    </div>
-                  </button>
-                ))}
+                    </button>
+                  );
+                })}
+
+                {eligibility.sellerDirectRefund && (
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-start gap-2">
+                    <span className="material-symbols-outlined text-[18px] text-emerald-700 mt-0.5">
+                      storefront
+                    </span>
+                    <p className="text-[11.5px] text-emerald-900 leading-snug">
+                      You paid this order straight to the store, so they refund you in person at
+                      their counter by UPI or cash. Nothing will be added to your ZeeBac Wallet.
+                    </p>
+                  </div>
+                )}
+
+                {estimatedRefund > 0 && (
+                  <div className="flex items-center justify-between px-1 pt-0.5">
+                    <span className="text-[11px] font-bold text-slate-500">
+                      Estimated refund on the items you picked
+                    </span>
+                    <span className="text-[12px] font-black text-slate-900">
+                      {rupees(estimatedRefund)}
+                    </span>
+                  </div>
+                )}
 
                 {pickupMode === 'IN_STORE' && eligibility.returnLocation && (
                   <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">

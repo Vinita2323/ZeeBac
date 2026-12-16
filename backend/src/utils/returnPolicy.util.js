@@ -129,24 +129,107 @@ export const resolveReturnPickupFee = (rewardConfig) => {
   return Number.isFinite(fee) && fee >= 0 ? r2(fee) : 49;
 };
 
+/** What admin owes a rider who made the trip and found the item did not match. */
+export const resolveFailedReturnRiderPayment = (rewardConfig) => {
+  const fee = Number(rewardConfig?.failedReturnRiderPayment);
+  return Number.isFinite(fee) && fee >= 0 ? r2(fee) : 30;
+};
+
+/** The flat fee admin pays a rider for a completed return pickup. */
+export const resolveRiderReturnEarning = (rewardConfig) => {
+  const fee = Number(rewardConfig?.riderReturnEarning);
+  return Number.isFinite(fee) && fee >= 0 ? r2(fee) : 30;
+};
+
 /**
- * The two ways a customer can send an item back, with what each costs. Shown on
- * the return screen so the fee is visible before they commit to anything.
+ * Did the customer's money go straight to the seller, never touching ZeeBac?
+ *
+ * Three ways that happens: the customer scanned the seller's own UPI QR for a
+ * delivery order (UPI_INTENT), they paid at the counter by UPI when collecting a
+ * store pickup, or they paid that pickup in cash. In all three the seller has
+ * the money in their own account or till, so ZeeBac has nothing to refund and no
+ * seller credit to reverse — the seller hands it back in person.
+ *
+ * Mirrors getCollectionMode() in sellerSettlement.util.js, which decides the same
+ * question from the settlement side; kept pure here so the return screens can ask
+ * it without loading the settlement machinery.
  */
-export const returnPickupOptions = (rewardConfig) => [
-  {
-    mode: 'RIDER',
-    label: 'Get it picked up from home',
-    fee: resolveReturnPickupFee(rewardConfig),
-    description: 'A rider collects it from your address. Pickup charges apply and are paid now.',
-  },
-  {
-    mode: 'IN_STORE',
-    label: 'Return at store',
-    fee: 0,
-    description: 'Drop it at the store yourself and show your return code. No charges.',
-  },
-];
+export const isSellerDirectPayment = (order) => {
+  const method = order?.paymentMethod;
+  // Cart payments land in admin's Razorpay account, pickup or delivery alike.
+  if (method === 'ONLINE' || method === 'RAZORPAY') return false;
+  // Points are ZeeBac's own currency and are settled centrally.
+  if (method === 'ZEEBAC_POINTS') return false;
+  // Collected at the shop: counter UPI or cash, either way into the seller's hands.
+  if (order?.fulfillmentType === 'pickup') return true;
+  // COD on a delivery: the rider collects it on admin's behalf.
+  if (method === 'CASH') return false;
+  return true; // UPI_INTENT — paid directly to the seller's VPA
+};
+
+/**
+ * The two ways a customer can send an item back, with what each costs, and
+ * whether each is actually open to them on this order.
+ *
+ * Home pickup is withdrawn in two cases, both of which would otherwise leave the
+ * customer worse off or the money in the wrong hands:
+ *
+ *   1. The order was paid straight to the seller. There is no ZeeBac-held money
+ *      to refund, so the return has to end at the seller's counter, where they
+ *      hand the money back themselves.
+ *   2. The eligible refund would not exceed the pickup fee. Paying ₹49 to
+ *      recover ₹30 is not a service worth selling, so only the free store
+ *      drop-off is offered.
+ *
+ * `estimatedRefund` is the cash the customer would get back. Pass it where it is
+ * known (a specific set of lines); leave it undefined to describe the order
+ * before any item has been picked, and rule 2 is simply not applied yet.
+ */
+export const returnPickupOptions = (rewardConfig, { order, estimatedRefund } = {}) => {
+  const fee = resolveReturnPickupFee(rewardConfig);
+  const sellerDirect = order ? isSellerDirectPayment(order) : false;
+  const belowFee =
+    Number.isFinite(Number(estimatedRefund)) && r2(Number(estimatedRefund)) <= fee;
+
+  let riderUnavailableReason = '';
+  if (sellerDirect) {
+    riderUnavailableReason =
+      'You paid this order directly to the store, so they refund you in person at the counter.';
+  } else if (belowFee) {
+    riderUnavailableReason = `The ₹${fee} pickup charge is not less than your ₹${r2(
+      Number(estimatedRefund)
+    )} refund, so home pickup is not worth it. A store drop-off is free.`;
+  }
+
+  return [
+    {
+      mode: 'RIDER',
+      label: 'Get it picked up from home',
+      fee,
+      description: 'A rider collects it from your address. Pickup charges apply and are paid now.',
+      available: !riderUnavailableReason,
+      unavailableReason: riderUnavailableReason,
+    },
+    {
+      mode: 'IN_STORE',
+      label: 'Return at store',
+      fee: 0,
+      description: sellerDirect
+        ? 'Drop it at the store yourself. The store checks it and refunds you on the spot.'
+        : 'Drop it at the store yourself and show your return code. No charges.',
+      available: true,
+      unavailableReason: '',
+    },
+  ];
+};
+
+/**
+ * Why this order's customer may not use home pickup, or '' when they may.
+ * The single source of truth for that rule, so the return screen and the
+ * endpoint that creates the request cannot disagree about it.
+ */
+export const riderPickupBlockedReason = (args) =>
+  returnPickupOptions(args.rewardConfig, args).find((o) => o.mode === 'RIDER')?.unavailableReason || '';
 
 /**
  * Read the customer's chosen mode, accepting the plainer words the apps use.
@@ -276,14 +359,26 @@ export const computeRefundForItems = ({ order, requested = [], rewardConfig }) =
 /**
  * Who refunds the customer, and how.
  *
- * Whoever held the money pays it back: an online payment was captured by admin
- * through Razorpay, so admin refunds to source; COD cash sat in the seller's
- * till, so the customer's wallet is credited and the seller's ledger is debited.
+ * Whoever held the money pays it back:
+ *   - captured online through admin's Razorpay → admin refunds to source;
+ *   - paid straight to the seller's own UPI or till → the seller refunds in
+ *     person, by UPI or cash, and it is recorded rather than moved by us. No
+ *     wallet credit and no admin-funded refund: ZeeBac never held this money,
+ *     and crediting the wallet would pay the customer twice;
+ *   - COD cash the rider collected on admin's behalf and passed to the seller's
+ *     ledger → the customer's wallet is credited and that ledger is debited.
  */
 export const resolveRefundBearer = (order) => {
   const paidOnline = order?.razorpay?.status === 'CAPTURED' && order?.paymentStatus === 'PAID';
   if (paidOnline) {
     return { bearer: 'ADMIN', method: 'ORIGINAL', note: 'Refunded to the original payment method' };
+  }
+  if (isSellerDirectPayment(order)) {
+    return {
+      bearer: 'SELLER',
+      method: 'SELLER_DIRECT',
+      note: 'Refunded by the store directly, by UPI or cash, at their counter',
+    };
   }
   return { bearer: 'SELLER', method: 'WALLET', note: 'Credited to the Zeebac wallet; seller ledger debited' };
 };

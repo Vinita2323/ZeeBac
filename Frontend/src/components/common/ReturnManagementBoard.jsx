@@ -42,14 +42,18 @@ const REASON_LABELS = {
 
 const FILTER_TABS = [
   { id: 'All', label: 'All' },
+  // Not a status: a parcel a rider is carrying to the store, whatever the return
+  // itself now reads. The store needs these in one place to receive them.
+  { id: 'IN_TRANSIT_TO_STORE', label: 'Incoming Parcels' },
   { id: 'REQUESTED', label: 'Requested' },
   { id: 'APPROVED', label: 'Approved' },
   { id: 'RIDER_ASSIGNED', label: 'Rider Assigned' },
   { id: 'PICKED_UP', label: 'Picked Up' },
-  { id: 'HANDED_TO_SELLER', label: 'At Store (QC)' },
-  { id: 'QUALITY_CHECKED', label: 'QC Passed' },
+  { id: 'HANDED_TO_SELLER', label: 'At Store' },
+  { id: 'QUALITY_CHECKED', label: 'Checked In' },
   { id: 'REFUND_INITIATED', label: 'Refund Pending' },
   { id: 'COMPLETED', label: 'Completed' },
+  { id: 'PICKUP_FAILED', label: 'Pickup Failed' },
   { id: 'REJECTED', label: 'Rejected' },
   { id: 'CANCELLED', label: 'Cancelled' },
 ];
@@ -63,6 +67,9 @@ export function ReturnDetailModal({ ret, role = 'vendor', onClose, onUpdated, on
   const [counterOtp, setCounterOtp] = useState('');
   const [qcResult, setQcResult] = useState('PASSED');
   const [qcNote, setQcNote] = useState('');
+  const [sellerRefundMethod, setSellerRefundMethod] = useState('UPI');
+  const [sellerRefundRef, setSellerRefundRef] = useState('');
+  const [sellerRefundNote, setSellerRefundNote] = useState('');
   const [itemQcMap, setItemQcMap] = useState(() => {
     const map = {};
     (ret?.items || []).forEach((_, idx) => {
@@ -101,11 +108,27 @@ export function ReturnDetailModal({ ret, role = 'vendor', onClose, onUpdated, on
   const meta = getReturnStatusMeta(ret.status, {
     pickupMode: ret.pickupMode,
     pickupFeeStatus: ret.pickupFee?.status,
+    refundStatus: ret.refund?.status,
   });
+
+  // Money the customer paid the store directly (their own UPI, counter UPI, or
+  // cash at a store pickup). ZeeBac never held it, so the store refunds it at the
+  // counter and records it — there is nothing for the platform to pay out.
+  const isSellerDirect = ret.refund?.method === 'SELLER_DIRECT';
+  const refundAlreadySettled = ['COMPLETED', 'REFUNDED_BY_SELLER'].includes(ret.refund?.status);
+  const itemIsBack = ['PICKED_UP', 'HANDED_TO_SELLER', 'QUALITY_CHECKED'].includes(ret.status);
+
+  // Custody, tracked apart from status and from the money. The refund now closes
+  // the return the moment the rider accepts the item, so a parcel can be in
+  // transit on a return that already reads COMPLETED — keying the handover panel
+  // off status would hide the very code the store needs to receive its goods.
+  const awaitingRiderDropOff = Boolean(ret.pickup?.pickedUpAt) && !ret.pickup?.handedOverAt;
+  const riderOnTheWayToCustomer = ret.status === 'RIDER_ASSIGNED' && !ret.pickup?.pickedUpAt;
 
   const pickupFeePending = ret.pickupMode === 'RIDER' && ret.pickupFee?.status !== 'PAID';
   const isAdmin = role === 'admin';
   const canProcessRefund =
+    !isSellerDirect &&
     (ret.status === 'QUALITY_CHECKED' ||
       (ret.status === 'REFUND_INITIATED' && ret.refund?.status === 'FAILED')) &&
     (isAdmin || ret.refund?.bearer === 'SELLER');
@@ -259,6 +282,66 @@ export function ReturnDetailModal({ ret, role = 'vendor', onClose, onUpdated, on
             )}
           </div>
 
+          {/* ── A rider is bringing this parcel in ──
+              Driven by custody, so it stays on screen even after the refund has
+              closed the return. Without it the store has no code to quote. */}
+          {awaitingRiderDropOff && (
+            <div className="p-4 rounded-2xl border-2 border-indigo-400 bg-indigo-50/70 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-black uppercase tracking-wider text-indigo-900">
+                  Rider Is Bringing This Parcel To You
+                </span>
+                <span className="px-2 py-0.5 rounded-md bg-indigo-600 text-white font-black text-[10px]">
+                  IN TRANSIT
+                </span>
+              </div>
+              <p className="text-[11.5px] text-slate-700 leading-snug">
+                {ret.pickup?.riderName || 'The rider'} collected it from{' '}
+                {ret.customerName || 'the customer'} on {when(ret.pickup?.pickedUpAt)} and will drop
+                it at {ret.returnLocation?.storeName || ret.storeName || 'your store'} when they next
+                pass by — there is no fixed time. Give them the code below to complete the handover.
+              </p>
+              {ret.pickup?.sellerOtp && (
+                <div className="bg-white border-2 border-indigo-300 rounded-xl p-3 text-center">
+                  <p className="text-[10px] font-black uppercase tracking-wider text-indigo-700">
+                    Your Handover Code — read it out to the rider
+                  </p>
+                  <p className="font-mono font-black text-[28px] text-indigo-950 tracking-[0.3em] leading-tight">
+                    {ret.pickup.sellerOtp}
+                  </p>
+                </div>
+              )}
+              {ret.pickup?.riderPhone && (
+                <a
+                  href={`tel:${ret.pickup.riderPhone}`}
+                  className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-[12px] flex items-center justify-center gap-1.5"
+                >
+                  <span className="material-symbols-outlined text-[16px]">call</span>
+                  <span>Call {ret.pickup.riderName || 'Rider'}</span>
+                </a>
+              )}
+              {refundAlreadySettled && (
+                <p className="text-[11px] text-indigo-800 leading-snug">
+                  The customer has already been refunded — the rider verified this item at their
+                  door. This step is only about getting the goods back to you.
+                </p>
+              )}
+            </div>
+          )}
+
+          {riderOnTheWayToCustomer && (
+            <div className="p-3.5 rounded-2xl border border-blue-200 bg-blue-50/60 space-y-1">
+              <p className="text-[11px] font-black uppercase tracking-wider text-blue-900">
+                Rider Assigned — Collecting From Customer
+              </p>
+              <p className="text-[11.5px] text-slate-700 leading-snug">
+                {ret.pickup?.riderName || 'A rider'} will compare the item against the customer&apos;s
+                photos at their door. If it matches they collect it and the refund is released; if it
+                does not, nothing is collected and you will see the reason here.
+              </p>
+            </div>
+          )}
+
           {/* Returned Items */}
           <div className="rounded-2xl border border-slate-200 overflow-hidden">
             <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
@@ -339,15 +422,10 @@ export function ReturnDetailModal({ ret, role = 'vendor', onClose, onUpdated, on
                   )}
                 </div>
               )}
-              {ret.pickup?.sellerOtp && ['RIDER_ASSIGNED', 'PICKED_UP'].includes(ret.status) && (
-                <div className="bg-white border border-indigo-200 rounded-xl p-2.5 text-center">
-                  <p className="text-[10px] font-black uppercase tracking-wider text-indigo-700">
-                    Seller Handover OTP (Share with Rider at Store Handover)
-                  </p>
-                  <p className="font-mono font-black text-[20px] text-indigo-950 tracking-widest">
-                    {ret.pickup.sellerOtp}
-                  </p>
-                </div>
+              {ret.pickup?.handedOverAt && (
+                <p className="text-[11.5px] font-bold text-emerald-800">
+                  Parcel received at the store on {when(ret.pickup.handedOverAt)}.
+                </p>
               )}
               {ret.pickup?.proofImage && (
                 <a
@@ -370,7 +448,11 @@ export function ReturnDetailModal({ ret, role = 'vendor', onClose, onUpdated, on
                 Refund Summary
               </span>
               <span className="text-[10.5px] font-black px-2 py-0.5 rounded bg-purple-100 text-purple-800">
-                {ret.refund?.bearer === 'SELLER' ? 'Seller Bearer • Wallet' : 'Admin Bearer • Original Method'}
+                {isSellerDirect
+                  ? 'Store Refunds Directly • UPI / Cash'
+                  : ret.refund?.bearer === 'SELLER'
+                  ? 'Seller Bearer • Wallet'
+                  : 'Admin Bearer • Original Method'}
               </span>
             </div>
             <div className="flex justify-between text-slate-600">
@@ -576,19 +658,25 @@ export function ReturnDetailModal({ ret, role = 'vendor', onClose, onUpdated, on
           {ret.status === 'HANDED_TO_SELLER' && (
             <div className="p-4 rounded-2xl border border-teal-200 bg-teal-50/50 space-y-3">
               <p className="text-[11px] font-black uppercase tracking-wider text-teal-800">
-                Quality Check Inspection
+                Record Item Condition
               </p>
-              <div className="grid grid-cols-3 gap-2">
-                {['PASSED', 'PARTIAL', 'FAILED'].map((opt) => (
+              <p className="text-[11.5px] text-slate-600 leading-snug">
+                This records the condition for your own files. It cannot reject the return:
+                {ret.pickupMode === 'RIDER'
+                  ? ' the rider already verified this item against the customer\u2019s photos and accepted it at their door.'
+                  : ' the item has been received at your counter.'}{' '}
+                If you believe the wrong item came back, raise it with admin — they can see the
+                rider\u2019s verdict and photos on this request.
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                {['PASSED', 'PARTIAL'].map((opt) => (
                   <button
                     key={opt}
                     type="button"
                     onClick={() => setQcResult(opt)}
                     className={`py-2 rounded-xl font-black text-[11.5px] border cursor-pointer ${
                       qcResult === opt
-                        ? opt === 'FAILED'
-                          ? 'bg-rose-600 text-white border-rose-600'
-                          : 'bg-teal-600 text-white border-teal-600'
+                        ? 'bg-teal-600 text-white border-teal-600'
                         : 'bg-white text-slate-700 border-slate-200'
                     }`}
                   >
@@ -652,12 +740,174 @@ export function ReturnDetailModal({ ret, role = 'vendor', onClose, onUpdated, on
                 }
                 className="w-full py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-black text-[12.5px] cursor-pointer disabled:opacity-40"
               >
-                {busy === 'qc' ? 'Saving QC…' : 'Submit Quality Check'}
+                {busy === 'qc' ? 'Saving…' : 'Record Condition'}
               </button>
             </div>
           )}
 
-          {(ret.status === 'QUALITY_CHECKED' ||
+          {/* ── The rider's verdict at the customer's door ── */}
+          {ret.pickupVerification?.result && (
+            <div
+              className={`p-4 rounded-2xl border space-y-2 ${
+                ret.pickupVerification.result === 'SAME'
+                  ? 'border-emerald-200 bg-emerald-50/60'
+                  : 'border-rose-200 bg-rose-50/60'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span
+                  className={`text-[11px] font-black uppercase tracking-wider ${
+                    ret.pickupVerification.result === 'SAME' ? 'text-emerald-800' : 'text-rose-800'
+                  }`}
+                >
+                  Rider Verification at Customer
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded-md font-black text-[11px] ${
+                    ret.pickupVerification.result === 'SAME'
+                      ? 'bg-emerald-100 text-emerald-900'
+                      : 'bg-rose-100 text-rose-900'
+                  }`}
+                >
+                  {ret.pickupVerification.result === 'SAME' ? 'SAME ITEM' : 'NOT THE SAME'}
+                </span>
+              </div>
+              <p className="text-[12px] text-slate-700 leading-snug">
+                {ret.pickupVerification.result === 'SAME'
+                  ? `${ret.pickup?.riderName || 'The rider'} compared the item with the customer\u2019s photos, accepted it and collected it on ${when(ret.pickupVerification.verifiedAt)}. The refund was released on that confirmation — it cannot be rejected afterwards.`
+                  : `${ret.pickup?.riderName || 'The rider'} found the item did not match the customer\u2019s photos on ${when(ret.pickupVerification.verifiedAt)}, so nothing was collected. The customer was charged no pickup fee and received no refund.`}
+              </p>
+              {ret.pickupVerification.reason && (
+                <p className="text-[12px] font-bold text-rose-900">
+                  Reason: {ret.pickupVerification.reason}
+                </p>
+              )}
+              {Number(ret.pickupVerification.failedPickupPayout) > 0 && (
+                <p className="text-[11.5px] font-bold text-slate-700">
+                  Admin owes the rider {money(ret.pickupVerification.failedPickupPayout)} for the
+                  failed pickup trip (credited to their earnings).
+                </p>
+              )}
+              {Array.isArray(ret.pickupVerification.images) &&
+                ret.pickupVerification.images.length > 0 && (
+                  <div className="flex items-center gap-2 flex-wrap pt-0.5">
+                    {ret.pickupVerification.images.map((img, i) => {
+                      const resolved = getMediaUrl(img);
+                      return (
+                        <button
+                          key={i}
+                          type="button"
+                          onClick={() => setPreviewImageUrl(resolved)}
+                          className="block w-16 h-16 rounded-xl overflow-hidden border-2 border-white shadow-xs cursor-pointer"
+                          title={`Rider photo ${i + 1}`}
+                        >
+                          <img src={resolved} alt={`Rider photo ${i + 1}`} className="w-full h-full object-cover" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+            </div>
+          )}
+
+          {/* ── Seller-direct refund: the store hands the money back itself ── */}
+          {isSellerDirect && !refundAlreadySettled && itemIsBack && (
+            <div className="p-4 rounded-2xl border border-emerald-300 bg-emerald-50/70 space-y-3">
+              <p className="text-[11px] font-black uppercase tracking-wider text-emerald-900">
+                Refund the Customer Directly
+              </p>
+              <p className="text-[11.5px] text-slate-700 leading-snug">
+                The customer paid this order straight to the store, so ZeeBac never held the money
+                and cannot refund it. Pay the customer {money(ret.refund?.totalAmount)} by UPI or
+                cash, then record it here. No ZeeBac Wallet credit is made.
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                {['UPI', 'CASH'].map((opt) => (
+                  <button
+                    key={opt}
+                    type="button"
+                    onClick={() => setSellerRefundMethod(opt)}
+                    className={`py-2 rounded-xl font-black text-[11.5px] border cursor-pointer ${
+                      sellerRefundMethod === opt
+                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        : 'bg-white text-slate-700 border-slate-200'
+                    }`}
+                  >
+                    {opt === 'UPI' ? 'Paid by UPI' : 'Paid in Cash'}
+                  </button>
+                ))}
+              </div>
+              <input
+                type="text"
+                value={sellerRefundRef}
+                onChange={(e) => setSellerRefundRef(e.target.value)}
+                placeholder={
+                  sellerRefundMethod === 'UPI'
+                    ? 'UPI transaction reference / UTR (required)'
+                    : 'Cash receipt or bill number (optional)'
+                }
+                className="w-full px-3 py-2 rounded-xl border border-emerald-200 bg-white text-[12px]"
+              />
+              <input
+                type="text"
+                value={sellerRefundNote}
+                onChange={(e) => setSellerRefundNote(e.target.value)}
+                placeholder="Note (optional)"
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-[12px]"
+              />
+              <button
+                type="button"
+                disabled={
+                  Boolean(busy) || (sellerRefundMethod === 'UPI' && !sellerRefundRef.trim())
+                }
+                onClick={() =>
+                  runAction(
+                    'sellerRefund',
+                    () =>
+                      OrderAPI.recordSellerDirectRefund(ret.returnId, {
+                        method: sellerRefundMethod,
+                        transactionReference: sellerRefundRef.trim(),
+                        note: sellerRefundNote.trim(),
+                      }),
+                    'Refund recorded'
+                  )
+                }
+                className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-[13px] cursor-pointer disabled:opacity-40"
+              >
+                {busy === 'sellerRefund'
+                  ? 'Recording…'
+                  : `Confirm ${money(ret.refund?.totalAmount)} Refunded by ${sellerRefundMethod}`}
+              </button>
+            </div>
+          )}
+
+          {/* ── Proof of a refund the store already made in person ── */}
+          {ret.refund?.status === 'REFUNDED_BY_SELLER' && (
+            <div className="p-4 rounded-2xl border border-emerald-200 bg-emerald-50/60 space-y-1.5">
+              <p className="text-[11px] font-black uppercase tracking-wider text-emerald-900">
+                Refunded by the Store Directly
+              </p>
+              <p className="text-[12.5px] font-bold text-slate-900">
+                {money(ret.sellerRefund?.amount)} paid by {ret.sellerRefund?.method || '—'} on{' '}
+                {when(ret.sellerRefund?.confirmedAt)}
+              </p>
+              {ret.sellerRefund?.transactionReference && (
+                <p className="text-[11.5px] font-mono text-slate-600">
+                  Reference: {ret.sellerRefund.transactionReference}
+                </p>
+              )}
+              {ret.sellerRefund?.note && (
+                <p className="text-[11.5px] text-slate-600 italic">{ret.sellerRefund.note}</p>
+              )}
+              <p className="text-[11px] text-emerald-800 pt-0.5">
+                Confirmed by {ret.sellerRefund?.confirmedBy === 'ADMIN' ? 'Admin' : 'the store'}. No
+                ZeeBac Wallet credit and no platform refund were raised for this order.
+              </p>
+            </div>
+          )}
+
+          {!isSellerDirect &&
+            (ret.status === 'QUALITY_CHECKED' ||
             (ret.status === 'REFUND_INITIATED' && ret.refund?.status === 'FAILED')) && (
             <div className="p-4 rounded-2xl border border-emerald-200 bg-emerald-50/60 space-y-2.5">
               <p className="text-[11px] font-black uppercase tracking-wider text-emerald-800">
@@ -769,20 +1019,31 @@ export default function ReturnManagementBoard({ role = 'vendor', onNavigateOrder
     loadReturns();
   }, [loadReturns]);
 
+  // A parcel in a rider's bag is tracked by custody, not status: the refund now
+  // closes the return at pickup, so an in-transit parcel usually sits on a return
+  // that already reads COMPLETED.
+  const isInTransitToStore = (r) => Boolean(r.pickup?.pickedUpAt) && !r.pickup?.handedOverAt;
+
   const counts = useMemo(() => {
     return {
       requested: returns.filter((r) => r.status === 'REQUESTED').length,
-      inTransit: returns.filter((r) => ['APPROVED', 'RIDER_ASSIGNED', 'PICKED_UP'].includes(r.status)).length,
+      inTransit: returns.filter(
+        (r) => ['APPROVED', 'RIDER_ASSIGNED', 'PICKED_UP'].includes(r.status) || isInTransitToStore(r)
+      ).length,
+      incomingParcels: returns.filter(isInTransitToStore).length,
       awaitingQc: returns.filter((r) => r.status === 'HANDED_TO_SELLER').length,
       refundReady: returns.filter((r) => ['QUALITY_CHECKED', 'REFUND_INITIATED'].includes(r.status)).length,
       completed: returns.filter((r) => r.status === 'COMPLETED').length,
+      pickupFailed: returns.filter((r) => r.status === 'PICKUP_FAILED').length,
     };
   }, [returns]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return returns.filter((r) => {
-      if (statusFilter !== 'All' && r.status !== statusFilter) return false;
+      if (statusFilter === 'IN_TRANSIT_TO_STORE') {
+        if (!isInTransitToStore(r)) return false;
+      } else if (statusFilter !== 'All' && r.status !== statusFilter) return false;
       if (!q) return true;
       return (
         r.returnId?.toLowerCase().includes(q) ||
@@ -798,13 +1059,14 @@ export default function ReturnManagementBoard({ role = 'vendor', onNavigateOrder
   return (
     <div className="space-y-4 text-left">
       {/* KPI strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+      <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5">
         {[
           { label: 'Pending Review', val: counts.requested, cls: 'bg-amber-50 border-amber-200 text-amber-900' },
-          { label: 'Pickup / Drop-off', val: counts.inTransit, cls: 'bg-indigo-50 border-indigo-200 text-indigo-900' },
-          { label: 'Awaiting QC', val: counts.awaitingQc, cls: 'bg-purple-50 border-purple-200 text-purple-900' },
+          { label: 'Incoming Parcels', val: counts.incomingParcels, cls: 'bg-indigo-50 border-indigo-200 text-indigo-900' },
+          { label: 'At Store', val: counts.awaitingQc, cls: 'bg-purple-50 border-purple-200 text-purple-900' },
           { label: 'Refund Pending', val: counts.refundReady, cls: 'bg-sky-50 border-sky-200 text-sky-900' },
           { label: 'Completed', val: counts.completed, cls: 'bg-emerald-50 border-emerald-200 text-emerald-900' },
+          { label: 'Pickup Failed', val: counts.pickupFailed, cls: 'bg-rose-50 border-rose-200 text-rose-900' },
         ].map((k) => (
           <div key={k.label} className={`rounded-2xl p-3 border ${k.cls}`}>
             <p className="text-[10px] font-black uppercase tracking-wider opacity-75">{k.label}</p>
@@ -877,12 +1139,16 @@ export default function ReturnManagementBoard({ role = 'vendor', onNavigateOrder
             const meta = getReturnStatusMeta(ret.status, {
               pickupMode: ret.pickupMode,
               pickupFeeStatus: ret.pickupFee?.status,
+              refundStatus: ret.refund?.status,
             });
             const itemSummary = (ret.items || [])
               .slice(0, 2)
               .map((i) => `${i.quantity}× ${i.name}`)
               .join(', ');
             const extraItems = (ret.items?.length || 0) - 2;
+            // A parcel on its way in needs to be visible without opening the card:
+            // the store is waiting to receive goods and has to quote a code.
+            const inTransitToStore = Boolean(ret.pickup?.pickedUpAt) && !ret.pickup?.handedOverAt;
 
             return (
               <div
@@ -913,6 +1179,22 @@ export default function ReturnManagementBoard({ role = 'vendor', onNavigateOrder
                   {itemSummary || 'Returned items'}
                   {extraItems > 0 ? ` +${extraItems} more` : ''}
                 </p>
+
+                {inTransitToStore && (
+                  <div className="rounded-xl bg-indigo-50 border border-indigo-200 px-2.5 py-1.5 flex items-center justify-between gap-2">
+                    <span className="text-[10.5px] font-black text-indigo-900 inline-flex items-center gap-1 min-w-0">
+                      <span className="material-symbols-outlined text-[14px]">local_shipping</span>
+                      <span className="truncate">
+                        {ret.pickup?.riderName || 'Rider'} bringing it in
+                      </span>
+                    </span>
+                    {ret.pickup?.sellerOtp && (
+                      <span className="font-mono font-black text-[12.5px] text-indigo-950 tracking-widest shrink-0">
+                        {ret.pickup.sellerOtp}
+                      </span>
+                    )}
+                  </div>
+                )}
 
                 {Array.isArray(ret.images) && ret.images.length > 0 && (
                   <div className="flex items-center gap-1.5">

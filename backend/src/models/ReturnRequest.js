@@ -8,8 +8,18 @@ import { sanitizeMediaUrl } from '../utils/urlSanitizer.util.js';
  *
  *   RIDER — "get it picked up from home", chosen by the customer, who pays the
  *   admin-set pickup fee up front through Razorpay:
- *     REQUESTED → APPROVED → RIDER_ASSIGNED → PICKED_UP → HANDED_TO_SELLER
- *               → QUALITY_CHECKED → REFUND_INITIATED → COMPLETED
+ *     REQUESTED → APPROVED → RIDER_ASSIGNED → PICKED_UP
+ *               → REFUND_INITIATED → COMPLETED
+ *     At the customer's door the rider compares the real item against the photos
+ *     the customer uploaded and records a verdict (see pickupVerification):
+ *       SAME     → the item is verified and received, the return is accepted,
+ *                  and the refund runs immediately. The rider still carries the
+ *                  parcel to the shop, but that handover no longer gates the
+ *                  money — the seller cannot reject the return afterwards.
+ *       NOT_SAME → PICKUP_FAILED. Nothing is collected, the customer is charged
+ *                  no pickup fee (any fee already paid is returned) and gets no
+ *                  refund, and admin pays the rider the configured failed-pickup
+ *                  fee for the wasted trip.
  *
  *   IN_STORE — "return at store", chosen by the customer, free:
  *     REQUESTED → APPROVED → HANDED_TO_SELLER
@@ -19,15 +29,27 @@ import { sanitizeMediaUrl } from '../utils/urlSanitizer.util.js';
  *     RIDER_ASSIGNED and PICKED_UP are skipped entirely.
  *
  * The customer picks the mode when raising the return. Both the mode and the fee
- * are frozen onto the request at that moment and never change afterwards.
+ * are frozen onto the request at that moment and never change afterwards. Two
+ * rules can take RIDER off the table before they choose at all:
+ *   - the order was paid straight to the seller (direct UPI, counter UPI, cash
+ *     at a store pickup), so only a store drop-off makes sense; and
+ *   - the eligible refund would not exceed the pickup fee, so collecting it
+ *     would cost the customer more than the refund is worth.
  *
- *   REQUESTED → REJECTED        (seller/admin declines)
+ *   REQUESTED → REJECTED        (seller/admin declines, before anything moves)
  *   any stage → CANCELLED       (customer withdraws before handover)
+ *   RIDER_ASSIGNED → PICKUP_FAILED  (rider's NOT_SAME verdict at the door)
+ *
+ * There is no post-receipt rejection. Once the item is in, the only question
+ * left is how the money goes back.
  *
  * Money rule: whoever held the customer's money refunds it. An online order was
  * captured by admin through Razorpay, so admin refunds to source; a COD order's
  * cash sat with the seller, so the customer's wallet is credited and the
- * seller's ledger is debited by the same amount.
+ * seller's ledger is debited by the same amount. Money that never reached
+ * ZeeBac at all — paid directly to the seller's own UPI or into their till — is
+ * refunded by the seller in person, recorded here as REFUNDED_BY_SELLER; no
+ * wallet is credited and no admin-funded refund is raised.
  */
 
 const returnItemSchema = new mongoose.Schema(
@@ -46,7 +68,9 @@ const returnItemSchema = new mongoose.Schema(
     taxRefund: { type: Number, default: 0, min: 0 },
     // Cashback points credited for these units, reversed on completion.
     pointsReversal: { type: Number, default: 0, min: 0 },
-    // Condition recorded by the seller at quality check.
+    // Condition recorded by the seller at quality check. A quality check is an
+    // inspection record only — it can never reject a return that has already
+    // been received, so FAILED here never withdraws an accepted refund.
     qcResult: {
       type: String,
       enum: ['PENDING', 'PASSED', 'FAILED'],
@@ -61,15 +85,24 @@ export const RETURN_STATUS_FLOW = {
   REQUESTED: ['APPROVED', 'REJECTED', 'CANCELLED'],
   // HANDED_TO_SELLER is the IN_STORE shortcut: no rider, the customer walks it in.
   APPROVED: ['RIDER_ASSIGNED', 'HANDED_TO_SELLER', 'CANCELLED'],
-  RIDER_ASSIGNED: ['PICKED_UP', 'APPROVED', 'CANCELLED'], // back to APPROVED if the rider drops it
-  PICKED_UP: ['HANDED_TO_SELLER'],
-  HANDED_TO_SELLER: ['QUALITY_CHECKED'],
-  QUALITY_CHECKED: ['REFUND_INITIATED', 'REJECTED'], // rejected here = failed QC
+  // PICKUP_FAILED is the rider's NOT_SAME verdict at the customer's door.
+  RIDER_ASSIGNED: ['PICKED_UP', 'PICKUP_FAILED', 'APPROVED', 'CANCELLED'], // back to APPROVED if the rider drops it
+  // The rider's SAME verdict IS the acceptance, so the refund runs straight from
+  // here. The parcel still travels to the shop afterwards, but that handover is
+  // recorded on pickup.handedOverAt rather than holding the money up.
+  PICKED_UP: ['REFUND_INITIATED', 'HANDED_TO_SELLER'],
+  HANDED_TO_SELLER: ['QUALITY_CHECKED', 'REFUND_INITIATED'],
+  // A quality check records condition; it can no longer reject the return.
+  QUALITY_CHECKED: ['REFUND_INITIATED'],
   REFUND_INITIATED: ['COMPLETED'],
   COMPLETED: [],
   REJECTED: [],
   CANCELLED: [],
+  PICKUP_FAILED: [],
 };
+
+/** Statuses at which a return is finished, however it ended. */
+export const TERMINAL_RETURN_STATUSES = ['COMPLETED', 'REJECTED', 'CANCELLED', 'PICKUP_FAILED'];
 
 const returnRequestSchema = new mongoose.Schema(
   {
@@ -137,17 +170,38 @@ const returnRequestSchema = new mongoose.Schema(
       pointsRefund: { type: Number, default: 0, min: 0 },
       // Who actually pays: admin captured online money, the seller held COD cash.
       bearer: { type: String, enum: ['ADMIN', 'SELLER'], default: 'ADMIN' },
-      // ORIGINAL = back to the card/UPI via Razorpay; WALLET = Zeebac wallet credit.
-      method: { type: String, enum: ['ORIGINAL', 'WALLET'], default: 'ORIGINAL' },
+      // ORIGINAL = back to the card/UPI via Razorpay; WALLET = Zeebac wallet
+      // credit; SELLER_DIRECT = the seller hands the money back in person,
+      // because the customer paid them directly and ZeeBac never held it.
+      method: { type: String, enum: ['ORIGINAL', 'WALLET', 'SELLER_DIRECT'], default: 'ORIGINAL' },
       status: {
         type: String,
-        enum: ['PENDING', 'PROCESSING', 'COMPLETED', 'FAILED'],
+        // REFUNDED_BY_SELLER is settled money, not pending: the seller paid the
+        // customer at the counter and recorded it here. It is kept distinct from
+        // COMPLETED so an audit can tell ZeeBac-funded refunds from in-person ones.
+        enum: ['PENDING', 'PROCESSING', 'COMPLETED', 'FAILED', 'REFUNDED_BY_SELLER'],
         default: 'PENDING',
       },
       razorpayRefundId: String,
       failureReason: String,
       initiatedAt: Date,
       completedAt: Date,
+    },
+
+    // Proof of a refund the seller made in person, for an order whose money went
+    // straight to them (direct UPI, counter UPI, or cash at a store pickup).
+    // No wallet is credited and no admin refund is raised for these, so this
+    // record is the whole audit trail.
+    sellerRefund: {
+      // How the seller actually handed the money back.
+      method: { type: String, enum: ['UPI', 'CASH'] },
+      amount: { type: Number, min: 0 },
+      // UTR / UPI reference for a UPI refund; a receipt or bill number for cash.
+      transactionReference: { type: String, trim: true, maxlength: 120 },
+      note: { type: String, default: '', maxlength: 500 },
+      confirmedAt: Date,
+      confirmedBy: { type: String, enum: ['SELLER', 'ADMIN'] },
+      confirmedById: mongoose.Schema.Types.ObjectId,
     },
 
     // Where the customer wants the money, collected at request time. Only used
@@ -185,7 +239,9 @@ const returnRequestSchema = new mongoose.Schema(
       status: {
         type: String,
         // NOT_APPLICABLE on an in-store return; REFUNDED when we never collected.
-        enum: ['NOT_APPLICABLE', 'PENDING', 'PAID', 'FAILED', 'REFUNDED'],
+        // WAIVED when a charge was still outstanding and has been written off —
+        // a NOT_SAME pickup never charges the customer anything.
+        enum: ['NOT_APPLICABLE', 'PENDING', 'PAID', 'FAILED', 'REFUNDED', 'WAIVED'],
         default: 'NOT_APPLICABLE',
       },
       razorpayOrderId: String,
@@ -228,9 +284,30 @@ const returnRequestSchema = new mongoose.Schema(
       handedOverAt: Date,
       // Photo the rider takes at collection.
       proofImage: { type: String, get: sanitizeMediaUrl },
-      // Flat fee paid to the rider for this return, borne by admin.
+      // Flat fee paid to the rider for this return, borne by admin. On a
+      // NOT_SAME verdict this holds the failed-pickup fee instead, since the
+      // trip was still made.
       riderEarning: { type: Number, default: 0, min: 0 },
       riderPaid: { type: Boolean, default: false },
+    },
+
+    // ── The rider's check at the customer's door ──
+    // The customer photographed the item when raising the return; the rider holds
+    // the real thing next to those photos and says whether it is the same item.
+    // This verdict decides everything that follows, so it is recorded with its
+    // own evidence and timestamp rather than inferred from the status.
+    pickupVerification: {
+      result: { type: String, enum: ['SAME', 'NOT_SAME'] },
+      // Required on NOT_SAME: why the rider judged it a different item.
+      reason: { type: String, default: '', maxlength: 500 },
+      verifiedAt: Date,
+      verifiedById: { type: mongoose.Schema.Types.ObjectId, ref: 'DeliveryPartner' },
+      verifiedByName: String,
+      // Photos the rider took at the door, alongside the customer's own.
+      images: [{ type: String, get: sanitizeMediaUrl }],
+      // What admin owes the rider for a wasted NOT_SAME trip, frozen from the
+      // admin setting at the moment the verdict was recorded.
+      failedPickupPayout: { type: Number, default: 0, min: 0 },
     },
 
     // ── Quality check by the seller ──

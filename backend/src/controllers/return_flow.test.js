@@ -23,8 +23,12 @@ import {
   riderHandoverReturn,
   qualityCheckReturn,
   processReturnRefund,
+  riderRejectReturnPickup,
+  recordSellerDirectRefund,
+  getRiderReturns,
 } from './return.controller.js';
 import { cancelOrderByCustomer } from './order.controller.js';
+import { acceptDeliveryOrder } from './delivery.controller.js';
 import { sendNotification } from '../services/notification.service.js';
 
 // Mutable so individual tests can drive signature checks and payment state.
@@ -74,12 +78,15 @@ const setup = async ({
   deliveredDaysAgo = 1,
   storeCategory = 'Groceries & Supermarkets',
   returnPickupFee = 49,
+  failedReturnRiderPayment = 30,
+  fulfillmentType = 'delivery',
 } = {}) => {
   seq += 1;
   await RewardConfig.create({
     enableReturns: true,
     defaultReturnWindowDays: 7,
     riderReturnEarning: 30,
+    failedReturnRiderPayment,
     enableOrderTax: true,
     orderGstTaxPercent: 5,
     returnPickupFee,
@@ -146,7 +153,7 @@ const setup = async ({
     ...(paidOnline
       ? { razorpay: { status: 'CAPTURED', paymentId: 'pay_test_1', orderId: 'order_test_1', amountPaid: 562 } }
       : {}),
-    fulfillmentType: 'delivery',
+    fulfillmentType,
   });
 
   return { vendor, customer, order, returnable, nonReturnable };
@@ -287,6 +294,8 @@ describe('Whoever held the money refunds it', () => {
     const assigned = await ReturnRequest.findOne({ returnId });
     expect(assigned.pickup.riderEarning).toBe(30);
 
+    const walletBefore = await Wallet.findOne({ ownerId: customer._id });
+
     // Rider collects with the customer's OTP, then hands over with the seller's.
     const badOtp = makeRes();
     await riderPickupReturn({ user: { id: rider._id, role: 'delivery_partner' }, params: { returnId }, body: { otp: '0000' } }, badOtp);
@@ -301,20 +310,21 @@ describe('Whoever held the money refunds it', () => {
       makeRes()
     );
 
-    await qualityCheckReturn(asVendor(vendor, { returnId }, { result: 'PASSED' }), makeRes());
-
-    const walletBefore = await Wallet.findOne({ ownerId: customer._id });
+    // The refund already ran the moment the rider accepted the item, so pressing
+    // the button afterwards must not pay the customer a second time.
+    const walletAfterPickup = await Wallet.findOne({ ownerId: customer._id });
     const refundRes = makeRes();
     await processReturnRefund(asVendor(vendor, { returnId }), refundRes);
-    expect(body(refundRes).success).toBe(true);
+    expect(body(refundRes).code).toBe('ALREADY_REFUNDED');
+    const walletAfterSecondAttempt = await Wallet.findOne({ ownerId: customer._id });
+    expect(walletAfterSecondAttempt.balance).toBe(walletAfterPickup.balance);
 
     const done = await ReturnRequest.findOne({ returnId });
     expect(done.status).toBe('COMPLETED');
     expect(done.refund.status).toBe('COMPLETED');
 
     // Customer's wallet went up by the refund, net of the reversed points.
-    const walletAfter = await Wallet.findOne({ ownerId: customer._id });
-    expect(walletAfter.balance).toBeGreaterThan(walletBefore.balance);
+    expect(walletAfterPickup.balance).toBeGreaterThan(walletBefore.balance);
 
     // The seller's ledger carries the matching reversal.
     const reversal = await SellerLedger.findOne({ orderId: order._id, type: 'ORDER_REVERSAL' });
@@ -351,26 +361,227 @@ describe('Whoever held the money refunds it', () => {
       status: 'AVAILABLE',
     });
     await assignReturnRider(asVendor(vendor, { returnId }, { riderId: rider._id }), makeRes());
+
+    // A seller can never push an admin-borne refund through the gateway.
+    const blocked = makeRes();
+    await processReturnRefund(asVendor(vendor, { returnId }), blocked);
+    expect(blocked.status).toHaveBeenCalledWith(403);
+    expect(body(blocked).code).toBe('ADMIN_BEARS_REFUND');
+
+    // Admin's gateway refund is raised automatically once the rider accepts it,
+    // without waiting for the seller to check anything.
     const assigned = await ReturnRequest.findOne({ returnId });
     await riderPickupReturn(
       { user: { id: rider._id, role: 'delivery_partner' }, params: { returnId }, body: { otp: assigned.pickup.customerOtp } },
       makeRes()
     );
-    await riderHandoverReturn(
-      { user: { id: rider._id, role: 'delivery_partner' }, params: { returnId }, body: { otp: assigned.pickup.sellerOtp } },
-      makeRes()
-    );
-    await qualityCheckReturn(asVendor(vendor, { returnId }, { result: 'PASSED' }), makeRes());
-
-    const blocked = makeRes();
-    await processReturnRefund(asVendor(vendor, { returnId }), blocked);
-    expect(blocked.status).toHaveBeenCalledWith(403);
-    expect(body(blocked).code).toBe('ADMIN_BEARS_REFUND');
+    const refunded = await ReturnRequest.findOne({ returnId });
+    expect(refunded.status).toBe('COMPLETED');
+    expect(refunded.refund).toMatchObject({ status: 'COMPLETED', bearer: 'ADMIN', method: 'ORIGINAL' });
   });
 });
 
-describe('Failed quality check stops the refund', () => {
-  it('rejects the return and refunds nothing', async () => {
+describe('The rider verifies the item against the customer\'s photos', () => {
+  /** Walk a RIDER return up to the point where the rider is at the door. */
+  const upToDoorstep = async ({ paymentMethod = 'CASH', paidOnline = false, failedReturnRiderPayment = 30 } = {}) => {
+    const ctx = await setup({ paymentMethod, paidOnline, failedReturnRiderPayment });
+    const { vendor, customer, order } = ctx;
+    const created = makeRes();
+    await createReturnRequest(
+      asCustomer(customer, { orderId: order.orderId }, { items: [{ index: 0, quantity: 1 }], pickupMode: 'RIDER', reason: 'DAMAGED' }),
+      created
+    );
+    const returnId = body(created).data.returnId;
+    await payPickupFee(customer, returnId);
+    await approveReturn(asVendor(vendor, { returnId }), makeRes());
+    const rider = await DeliveryPartner.create({
+      riderId: `ZBR-${Math.floor(100000 + Math.random() * 899999)}`,
+      name: 'Rider Veri',
+      fullName: 'Rider Veri',
+      phone: `73${Math.floor(10000000 + Math.random() * 89999999)}`,
+      status: 'AVAILABLE',
+    });
+    await assignReturnRider(asVendor(vendor, { returnId }, { riderId: rider._id }), makeRes());
+    const assigned = await ReturnRequest.findOne({ returnId });
+    return { ...ctx, returnId, rider, assigned };
+  };
+
+  const asRider = (rider, returnId, bodyData = {}) => ({
+    user: { id: rider._id, role: 'delivery_partner' },
+    params: { returnId },
+    body: bodyData,
+  });
+
+  it('SAME records the verdict, accepts the return and refunds without seller QC', async () => {
+    const { rider, returnId, assigned, customer } = await upToDoorstep();
+    const walletBefore = await Wallet.findOne({ ownerId: customer._id });
+
+    const res = makeRes();
+    await riderPickupReturn(asRider(rider, returnId, { otp: assigned.pickup.customerOtp, proofImage: 'https://cdn.zeebac.test/door.jpg' }), res);
+    expect(body(res).success).toBe(true);
+
+    const doc = await ReturnRequest.findOne({ returnId });
+    expect(doc.pickupVerification).toMatchObject({ result: 'SAME', verifiedByName: 'Rider Veri' });
+    expect(doc.pickupVerification.verifiedAt).toBeTruthy();
+    expect(doc.pickup.proofImage).toBe('https://cdn.zeebac.test/door.jpg');
+    // Accepted and paid out, with no seller quality check anywhere in between.
+    expect(doc.status).toBe('COMPLETED');
+    expect(doc.refund.status).toBe('COMPLETED');
+    expect(doc.qualityCheck?.result).toBeUndefined();
+    const walletAfter = await Wallet.findOne({ ownerId: customer._id });
+    expect(walletAfter.balance).toBeGreaterThan(walletBefore.balance);
+    // The performed collection was paid for, so that fee is kept, not refunded.
+    expect(doc.pickupFee.status).toBe('PAID');
+    expect(doc.refund.pickupFeeRetained).toBe(49);
+  });
+
+  it('NOT_SAME collects nothing, charges nothing, refunds nothing and pays the rider', async () => {
+    const { rider, returnId, customer, returnable } = await upToDoorstep({ failedReturnRiderPayment: 45 });
+    const walletBefore = await Wallet.findOne({ ownerId: customer._id });
+
+    const missing = makeRes();
+    await riderRejectReturnPickup(asRider(rider, returnId, {}), missing);
+    expect(body(missing).code).toBe('VERIFICATION_REASON_REQUIRED');
+
+    const res = makeRes();
+    await riderRejectReturnPickup(
+      asRider(rider, returnId, { reason: 'Customer showed a different bottle', proofImage: '/uploads/mismatch.jpg' }),
+      res
+    );
+    expect(body(res).success).toBe(true);
+
+    const doc = await ReturnRequest.findOne({ returnId });
+    expect(doc.status).toBe('PICKUP_FAILED');
+    expect(doc.pickupVerification).toMatchObject({
+      result: 'NOT_SAME',
+      reason: 'Customer showed a different bottle',
+      failedPickupPayout: 45,
+    });
+    // Nothing was collected: no refund, and the pickup charge comes back.
+    expect(doc.refund.status).toBe('PENDING');
+    expect(doc.refund.totalAmount).toBe(0);
+    expect(doc.pickupFee.status).toBe('REFUNDED');
+    expect(doc.pickupFee.refundedAmount).toBe(49);
+    // The wallet only moved by that returned pickup charge, not by any refund.
+    const walletAfter = await Wallet.findOne({ ownerId: customer._id });
+    expect(walletAfter.balance).toBe(walletBefore.balance + 49);
+    // Stock stays where it was — the goods never came back.
+    expect((await Product.findById(returnable._id)).stock).toBe(10);
+
+    // Admin pays the rider the configured amount for the wasted trip.
+    const paidRider = await DeliveryPartner.findById(rider._id);
+    expect(paidRider.totalEarnings).toBe(45);
+    expect(paidRider.earningsLedger[0]).toMatchObject({ type: 'RETURN_FAILED_PICKUP_PAYOUT', amount: 45, orderId: doc.returnId });
+  });
+
+  it('lets the customer raise a fresh return after a failed pickup', async () => {
+    const { customer, order, rider, returnId } = await upToDoorstep();
+    await riderRejectReturnPickup(asRider(rider, returnId, { reason: 'Different item' }), makeRes());
+
+    // A closed failed pickup must not block the order forever.
+    const again = makeRes();
+    await createReturnRequest(
+      asCustomer(customer, { orderId: order.orderId }, { items: [{ index: 0, quantity: 1 }], pickupMode: 'IN_STORE', reason: 'DAMAGED' }),
+      again
+    );
+    expect(body(again).success).toBe(true);
+    expect(body(again).data.returnId).not.toBe(returnId);
+  });
+
+  it('leaves the rider free to take new deliveries while carrying the parcel', async () => {
+    const { rider, returnId, assigned, vendor, customer } = await upToDoorstep();
+    await riderPickupReturn(asRider(rider, returnId, { otp: assigned.pickup.customerOtp }), makeRes());
+
+    // The refund closes the return at pickup, but the parcel is still in the
+    // rider's bag — custody and money are tracked separately.
+    const carrying = await ReturnRequest.findOne({ returnId });
+    expect(carrying.status).toBe('COMPLETED');
+    expect(carrying.pickup.pickedUpAt).toBeTruthy();
+    expect(carrying.pickup.handedOverAt).toBeFalsy();
+
+    // Carrying a return must not look like an active delivery, because that is
+    // exactly what the accept-order gate reads.
+    const holder = await DeliveryPartner.findById(rider._id);
+    expect(holder.activeOrderId).toBeFalsy();
+    expect(holder.status).not.toBe('BUSY');
+
+    // And prove it for real: a fresh delivery is still acceptable.
+    await DeliveryPartner.updateOne(
+      { _id: rider._id },
+      { $set: { isOnline: true, applicationStatus: 'APPROVED', status: 'AVAILABLE', cashInHand: 0 } }
+    );
+    const freshOrder = await Order.create({
+      orderId: `ZBC-CARRY${seq}`,
+      customerId: customer._id,
+      customerName: customer.name,
+      customerPhone: customer.phone,
+      vendorId: vendor._id,
+      vendorZeebacId: vendor.zeebacId,
+      storeName: vendor.storeName,
+      items: [{ name: 'Soap', price: 40, quantity: 1 }],
+      itemTotal: 40,
+      totalAmount: 40,
+      finalPayableAmount: 40,
+      orderStatus: 'CONFIRMED',
+      fulfillmentType: 'delivery',
+      paymentMethod: 'CASH',
+    });
+
+    const accepted = makeRes();
+    await acceptDeliveryOrder(
+      { user: { id: rider._id, role: 'delivery_partner' }, params: { id: String(freshOrder._id) }, body: {} },
+      accepted
+    );
+    expect(body(accepted).success).toBe(true);
+
+    // The pending drop-off is still listed, as its own job.
+    const listed = makeRes();
+    await getRiderReturns({ user: { id: rider._id, role: 'delivery_partner' }, query: {} }, listed);
+    const row = body(listed).data.find((r) => r.returnId === returnId);
+    expect(row).toMatchObject({
+      stage: 'DROP_OFF',
+      blocksNewOrders: false,
+      awaitingOtpFrom: 'SELLER',
+      requiresVerification: false,
+      // The money is settled; the drop-off still is not. Both are true at once.
+      refundSettled: true,
+    });
+    expect(row.dropOffStoreName).toBe('Return Test Store');
+    expect(row.carryingSince).toBeTruthy();
+  });
+
+  it('refuses a mismatch report once the item has already been collected', async () => {
+    const { rider, returnId, assigned } = await upToDoorstep();
+    await riderPickupReturn(asRider(rider, returnId, { otp: assigned.pickup.customerOtp }), makeRes());
+
+    const res = makeRes();
+    await riderRejectReturnPickup(asRider(rider, returnId, { reason: 'Changed my mind' }), res);
+    expect(body(res).code).toBe('INVALID_RETURN_TRANSITION');
+  });
+
+  it('pays the rider the collection fee once, however often handover is retried', async () => {
+    const { rider, returnId, assigned } = await upToDoorstep();
+    await riderPickupReturn(asRider(rider, returnId, { otp: assigned.pickup.customerOtp }), makeRes());
+
+    const first = makeRes();
+    await riderHandoverReturn(asRider(rider, returnId, { otp: assigned.pickup.sellerOtp }), first);
+    expect(body(first).success).toBe(true);
+    const again = makeRes();
+    await riderHandoverReturn(asRider(rider, returnId, { otp: assigned.pickup.sellerOtp }), again);
+    expect(body(again).code).toBe('ALREADY_HANDED_OVER');
+
+    const paidRider = await DeliveryPartner.findById(rider._id);
+    expect(paidRider.totalEarnings).toBe(30);
+    expect(paidRider.earningsLedger.filter((e) => e.type === 'RETURN_PICKUP_PAYOUT')).toHaveLength(1);
+    // The handover is recorded without dragging a refunded return backwards.
+    const doc = await ReturnRequest.findOne({ returnId });
+    expect(doc.status).toBe('COMPLETED');
+    expect(doc.pickup.handedOverAt).toBeTruthy();
+  });
+});
+
+describe('A received return can no longer be rejected by the seller', () => {
+  it('refuses a FAILED quality check outright', async () => {
     const { vendor, customer, order } = await setup();
     const created = makeRes();
     await createReturnRequest(
@@ -398,13 +609,190 @@ describe('Failed quality check stops the refund', () => {
       makeRes()
     );
 
+    const res = makeRes();
     await qualityCheckReturn(
       asVendor(vendor, { returnId }, { result: 'FAILED', note: 'Item was used' }),
+      res
+    );
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(body(res).code).toBe('RETURN_QC_REJECTION_REMOVED');
+
+    // The rider accepted it at the door, so it stays accepted and refunded.
+    const doc = await ReturnRequest.findOne({ returnId });
+    expect(doc.status).toBe('COMPLETED');
+    expect(doc.refund.status).toBe('COMPLETED');
+    expect(doc.refund.totalAmount).toBe(236);
+  });
+
+  it('records a later quality check without touching the settled refund', async () => {
+    const { vendor, customer, order } = await setup();
+    const created = makeRes();
+    await createReturnRequest(
+      asCustomer(customer, { orderId: order.orderId }, { items: [{ index: 0, quantity: 1 }], pickupMode: 'RIDER', reason: 'QUALITY_ISSUE' }),
+      created
+    );
+    const returnId = body(created).data.returnId;
+    await payPickupFee(customer, returnId);
+    await approveReturn(asVendor(vendor, { returnId }), makeRes());
+    const rider = await DeliveryPartner.create({
+      riderId: `ZBR-${Math.floor(100000 + Math.random() * 899999)}`,
+      name: 'Rider Qc',
+      fullName: 'Rider Qc',
+      phone: `72${Math.floor(10000000 + Math.random() * 89999999)}`,
+      status: 'AVAILABLE',
+    });
+    await assignReturnRider(asVendor(vendor, { returnId }, { riderId: rider._id }), makeRes());
+    const assigned = await ReturnRequest.findOne({ returnId });
+    await riderPickupReturn(
+      { user: { id: rider._id, role: 'delivery_partner' }, params: { returnId }, body: { otp: assigned.pickup.customerOtp } },
       makeRes()
     );
-    const failed = await ReturnRequest.findOne({ returnId });
-    expect(failed.status).toBe('REJECTED');
-    expect(failed.refund.totalAmount).toBe(0);
+
+    // PARTIAL is still accepted as a record, but it may not shrink the refund.
+    const res = makeRes();
+    await qualityCheckReturn(
+      asVendor(vendor, { returnId }, { result: 'PARTIAL', note: 'Minor scuff', itemResults: [{ index: 0, qcResult: 'FAILED' }] }),
+      res
+    );
+    expect(body(res).success).toBe(true);
+    const doc = await ReturnRequest.findOne({ returnId });
+    expect(doc.qualityCheck.result).toBe('PARTIAL');
+    expect(doc.refund.totalAmount).toBe(236);
+    expect(doc.items[0].qcResult).toBe('PASSED');
+  });
+});
+
+describe('Orders paid straight to the seller are refunded by the seller', () => {
+  it('offers only a store drop-off and refuses a home pickup', async () => {
+    const { customer, order } = await setup({ paymentMethod: 'UPI_INTENT' });
+
+    const elig = makeRes();
+    await getOrderReturnEligibility(asCustomer(customer, { orderId: order.orderId }), elig);
+    const options = body(elig).data.pickupOptions;
+    expect(body(elig).data.sellerDirectRefund).toBe(true);
+    expect(options.find((o) => o.mode === 'RIDER')).toMatchObject({ available: false });
+    expect(options.find((o) => o.mode === 'RIDER').unavailableReason).toMatch(/directly to the store/i);
+    expect(options.find((o) => o.mode === 'IN_STORE')).toMatchObject({ available: true, fee: 0 });
+
+    const res = makeRes();
+    await createReturnRequest(
+      asCustomer(customer, { orderId: order.orderId }, { items: [{ index: 0, quantity: 1 }], pickupMode: 'RIDER', reason: 'DAMAGED' }),
+      res
+    );
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(body(res).code).toBe('RIDER_PICKUP_UNAVAILABLE');
+  });
+
+  it('treats cash at a store pickup as money the seller already holds', async () => {
+    const { customer, order } = await setup({ paymentMethod: 'CASH', fulfillmentType: 'pickup' });
+    const elig = makeRes();
+    await getOrderReturnEligibility(asCustomer(customer, { orderId: order.orderId }), elig);
+    expect(body(elig).data.sellerDirectRefund).toBe(true);
+    expect(body(elig).data.pickupOptions.find((o) => o.mode === 'RIDER').available).toBe(false);
+  });
+
+  it('records the seller\'s own UPI refund without crediting the wallet', async () => {
+    const { vendor, customer, order, returnable } = await setup({ paymentMethod: 'UPI_INTENT' });
+    const created = makeRes();
+    await createReturnRequest(
+      asCustomer(customer, { orderId: order.orderId }, { items: [{ index: 0, quantity: 1 }], pickupMode: 'IN_STORE', reason: 'DAMAGED' }),
+      created
+    );
+    const returnId = body(created).data.returnId;
+    expect(body(created).data.refund).toMatchObject({ bearer: 'SELLER', method: 'SELLER_DIRECT' });
+
+    await approveReturn(asVendor(vendor, { returnId }), makeRes());
+    const approved = await ReturnRequest.findOne({ returnId });
+    await receiveInStoreReturn(asVendor(vendor, { returnId }, { otp: approved.pickup.customerOtp }), makeRes());
+
+    // The platform refund path is closed for this money — ZeeBac never held it.
+    const viaPlatform = makeRes();
+    await processReturnRefund(asVendor(vendor, { returnId }), viaPlatform);
+    expect(body(viaPlatform).code).toBe('SELLER_DIRECT_REFUND');
+
+    // A UPI refund has to carry its reference, or it is not auditable.
+    const noRef = makeRes();
+    await recordSellerDirectRefund(asVendor(vendor, { returnId }, { method: 'UPI' }), noRef);
+    expect(body(noRef).code).toBe('REFUND_REFERENCE_REQUIRED');
+
+    const tooMuch = makeRes();
+    await recordSellerDirectRefund(
+      asVendor(vendor, { returnId }, { method: 'CASH', amount: 5000 }),
+      tooMuch
+    );
+    expect(body(tooMuch).code).toBe('REFUND_AMOUNT_TOO_HIGH');
+
+    const walletBefore = await Wallet.findOne({ ownerId: customer._id });
+    const res = makeRes();
+    await recordSellerDirectRefund(
+      asVendor(vendor, { returnId }, { method: 'UPI', transactionReference: 'UTR998877', note: 'Paid at counter' }),
+      res
+    );
+    expect(body(res).success).toBe(true);
+
+    const doc = await ReturnRequest.findOne({ returnId });
+    expect(doc.status).toBe('COMPLETED');
+    expect(doc.refund.status).toBe('REFUNDED_BY_SELLER');
+    expect(doc.sellerRefund).toMatchObject({
+      method: 'UPI',
+      amount: 236,
+      transactionReference: 'UTR998877',
+      confirmedBy: 'SELLER',
+    });
+    // No ZeeBac wallet credit, and no seller ledger reversal: the seller was
+    // never credited for this order, so there is nothing to reverse.
+    const walletAfter = await Wallet.findOne({ ownerId: customer._id });
+    expect(walletAfter.balance).toBe(walletBefore.balance);
+    expect(await SellerLedger.findOne({ orderId: order._id, type: 'ORDER_REVERSAL' })).toBeNull();
+    // The goods are still restocked and the order line marked returned.
+    expect((await Product.findById(returnable._id)).stock).toBe(11);
+    expect((await Order.findById(order._id)).items[0].returnedQuantity).toBe(1);
+
+    // And it cannot be refunded twice.
+    const twice = makeRes();
+    await recordSellerDirectRefund(
+      asVendor(vendor, { returnId }, { method: 'CASH', amount: 100 }),
+      twice
+    );
+    expect(body(twice).code).toBe('ALREADY_REFUNDED');
+  });
+});
+
+describe('Home pickup is withdrawn when the fee would swallow the refund', () => {
+  it('offers only the free store drop-off, and refuses a rider pickup', async () => {
+    // The whole returnable line is worth ₹472, so a ₹500 pickup charge can never
+    // be worth paying, however many units the customer ends up choosing.
+    const { customer, order } = await setup({ returnPickupFee: 500 });
+
+    const elig = makeRes();
+    await getOrderReturnEligibility(asCustomer(customer, { orderId: order.orderId }), elig);
+    const rider = body(elig).data.pickupOptions.find((o) => o.mode === 'RIDER');
+    expect(rider).toMatchObject({ available: false, fee: 500 });
+    expect(rider.unavailableReason).toMatch(/not worth it/i);
+    expect(body(elig).data.pickupOptions.find((o) => o.mode === 'IN_STORE')).toMatchObject({ available: true, fee: 0 });
+
+    const res = makeRes();
+    await createReturnRequest(
+      asCustomer(customer, { orderId: order.orderId }, { items: [{ index: 0, quantity: 1 }], pickupMode: 'RIDER', reason: 'DAMAGED' }),
+      res
+    );
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(body(res).code).toBe('RIDER_PICKUP_UNAVAILABLE');
+
+    // The free drop-off is still open.
+    const store = makeRes();
+    await createReturnRequest(
+      asCustomer(customer, { orderId: order.orderId }, { items: [{ index: 0, quantity: 1 }], pickupMode: 'IN_STORE', reason: 'DAMAGED' }),
+      store
+    );
+    expect(body(store).success).toBe(true);
+  });
+
+  it('still allows a rider pickup when the refund comfortably beats the fee', async () => {
+    const { customer, order } = await setup({ returnPickupFee: 49 });
+    const elig = makeRes();
+    await getOrderReturnEligibility(asCustomer(customer, { orderId: order.orderId }), elig);
+    expect(body(elig).data.pickupOptions.find((o) => o.mode === 'RIDER')).toMatchObject({ available: true, fee: 49 });
   });
 });
 

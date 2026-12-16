@@ -824,6 +824,48 @@ function PricingTab() {
           <button disabled={busy} className="w-full py-2.5 rounded-xl bg-[#7c3aed] text-white font-black text-[13px] disabled:opacity-50">{busy ? 'Saving…' : 'Save'}</button>
         </form>
       </Card>
+      <Card title="Returns & refunds">
+        <form onSubmit={save} className="p-4 space-y-3">
+          <label className="flex items-center gap-2 text-[12.5px] font-bold">
+            <input type="checkbox" checked={Boolean(cfg.enableReturns)} onChange={set('enableReturns')} /> Allow customers to raise returns
+          </label>
+          {field(
+            'returnPickupFee',
+            'Rider pickup fee (₹)',
+            'What the customer pays to have a return collected from home; a store drop-off is always free. Home pickup is hidden automatically when the refund would not exceed this fee.'
+          )}
+          {field(
+            'riderReturnEarning',
+            'Rider payment: completed pickup (₹)',
+            'Paid by admin to the rider who collects a return and delivers it to the store.'
+          )}
+          {field(
+            'failedReturnRiderPayment',
+            'Rider payment: failed pickup (₹)',
+            'Paid by admin when the rider rides out and finds the item does not match the customer\u2019s photos. Nothing is collected and the customer is charged nothing, but the trip is still paid for.'
+          )}
+          {field(
+            'defaultReturnWindowDays',
+            'Default return window (days)',
+            'Used when a seller marks a product returnable but names no window of its own. Capped at 90.'
+          )}
+          <label className="flex items-center gap-2 text-[12.5px] font-bold">
+            <input
+              type="checkbox"
+              checked={Boolean(cfg.refundDeliveryChargeOnReturn)}
+              onChange={set('refundDeliveryChargeOnReturn')}
+            />{' '}
+            Refund the delivery charge on a full return
+          </label>
+          <p className="text-[11px] text-slate-500">
+            Each return freezes the pickup fee in force when it is raised, so changing these never
+            alters a return already moving. Orders paid straight to the store (their own UPI,
+            counter UPI, or cash at a store pickup) are always store drop-off only and are refunded
+            by the store in person.
+          </p>
+          <button disabled={busy} className="w-full py-2.5 rounded-xl bg-[#7c3aed] text-white font-black text-[13px] disabled:opacity-50">{busy ? 'Saving…' : 'Save'}</button>
+        </form>
+      </Card>
       <Card title="Preview: ₹500 order, ₹10 packaging">
         <div className="p-4 text-[12.5px] space-y-1">
           {[

@@ -13,7 +13,7 @@ export default function VendorReturnsPage() {
             <span>Customer Returns</span>
           </h1>
           <p className="text-[11.5px] text-slate-500 font-medium">
-            Approve requests, assign riders, verify store drop-offs, run QC, and process COD refunds.
+            Approve requests, assign riders, receive store drop-offs, and settle refunds. A return the rider has accepted is already final.
           </p>
         </div>
         <button

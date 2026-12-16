@@ -1386,6 +1386,13 @@ export const updateRewardConfig = async (req, res) => {
     if (req.body.riderReturnEarning !== undefined) {
       config.riderReturnEarning = Math.max(0, Number(req.body.riderReturnEarning) || 0);
     }
+    // What admin pays a rider who made the trip and found the item did not match
+    // the customer's photos. The customer is charged nothing for such a pickup,
+    // but the rider still rode out, so admin covers it. Configurable here rather
+    // than hardcoded anywhere in the return flow.
+    if (req.body.failedReturnRiderPayment !== undefined) {
+      config.failedReturnRiderPayment = Math.max(0, Number(req.body.failedReturnRiderPayment) || 0);
+    }
     if (req.body.refundDeliveryChargeOnReturn !== undefined) {
       config.refundDeliveryChargeOnReturn = Boolean(req.body.refundDeliveryChargeOnReturn);
     }

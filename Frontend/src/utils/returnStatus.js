@@ -3,7 +3,7 @@
  * Mirrors the ReturnRequest lifecycle in backend/src/models/ReturnRequest.js.
  */
 
-export const TERMINAL_RETURN_STATUSES = ['COMPLETED', 'REJECTED', 'CANCELLED'];
+export const TERMINAL_RETURN_STATUSES = ['COMPLETED', 'REJECTED', 'CANCELLED', 'PICKUP_FAILED'];
 
 export const isActiveReturnStatus = (status) =>
   Boolean(status) && !TERMINAL_RETURN_STATUSES.includes(status);
@@ -55,8 +55,8 @@ const RETURN_STATUS_META = {
     tone: 'purple',
   },
   QUALITY_CHECKED: {
-    label: 'Quality Check Passed',
-    shortLabel: 'Return QC Passed',
+    label: 'Item Checked In at Store',
+    shortLabel: 'Checked In at Store',
     badgeClass: 'bg-teal-50 text-teal-800 border-teal-200',
     icon: 'fact_check',
     tone: 'teal',
@@ -89,9 +89,27 @@ const RETURN_STATUS_META = {
     icon: 'block',
     tone: 'slate',
   },
+  // The rider compared the item with the customer's photos and judged it a
+  // different item, so nothing was collected and nothing was charged.
+  PICKUP_FAILED: {
+    label: 'Return Pickup Failed — Item Did Not Match',
+    shortLabel: 'Pickup Failed',
+    badgeClass: 'bg-rose-50 text-rose-700 border-rose-200',
+    icon: 'report',
+    tone: 'rose',
+  },
 };
 
-export function getReturnStatusMeta(status, { pickupMode, pickupFeeStatus } = {}) {
+export function getReturnStatusMeta(status, { pickupMode, pickupFeeStatus, refundStatus } = {}) {
+  if (status === 'COMPLETED' && refundStatus === 'REFUNDED_BY_SELLER') {
+    return {
+      label: 'Refunded by the Store',
+      shortLabel: 'Refunded by Store',
+      badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+      icon: 'storefront',
+      tone: 'emerald',
+    };
+  }
   if (status === 'APPROVED' && pickupMode === 'RIDER' && pickupFeeStatus !== 'PAID') {
     return {
       label: 'Return Approved • Pay Pickup Fee',
@@ -121,12 +139,13 @@ export function getReturnStatusMeta(status, { pickupMode, pickupFeeStatus } = {}
   );
 }
 
+// The rider's SAME verdict at the door is the acceptance, so the refund follows
+// it directly: there is no "wait for the store to check it" step any more.
 const RIDER_STEPS = [
   { key: 'REQUESTED', label: 'Requested', icon: 'assignment_return' },
   { key: 'APPROVED', label: 'Approved', icon: 'thumb_up' },
   { key: 'RIDER_ASSIGNED', label: 'Rider', icon: 'two_wheeler' },
-  { key: 'PICKED_UP', label: 'Picked Up', icon: 'local_shipping' },
-  { key: 'QC', label: 'Store & QC', icon: 'fact_check' },
+  { key: 'PICKED_UP', label: 'Verified & Collected', icon: 'verified' },
   { key: 'REFUND', label: 'Refunded', icon: 'currency_rupee' },
 ];
 
@@ -143,10 +162,12 @@ const RIDER_STATUS_INDEX = {
   APPROVED: 1,
   RIDER_ASSIGNED: 2,
   PICKED_UP: 3,
-  HANDED_TO_SELLER: 4,
-  QUALITY_CHECKED: 4,
-  REFUND_INITIATED: 5,
-  COMPLETED: 5,
+  HANDED_TO_SELLER: 3,
+  QUALITY_CHECKED: 3,
+  REFUND_INITIATED: 4,
+  COMPLETED: 4,
+  // Stops at the rider's visit: that is where it ended.
+  PICKUP_FAILED: 2,
 };
 
 const IN_STORE_STATUS_INDEX = {
@@ -156,6 +177,7 @@ const IN_STORE_STATUS_INDEX = {
   QUALITY_CHECKED: 3,
   REFUND_INITIATED: 4,
   COMPLETED: 4,
+  PICKUP_FAILED: 1,
 };
 
 const formatRupees = (val) => {
@@ -181,24 +203,16 @@ export function getReturnProcessModel(returnRequest, order) {
   const isRejected = status === 'REJECTED';
   const isCancelled = status === 'CANCELLED';
   const isCompleted = status === 'COMPLETED';
+  const isPickupFailed = status === 'PICKUP_FAILED';
+  const refundedBySeller = returnRequest?.refund?.status === 'REFUNDED_BY_SELLER';
   const isTerminal = TERMINAL_RETURN_STATUSES.includes(status);
 
   let currentStepIndex = indexMap[status] ?? 0;
-  if (isRejected) {
-    currentStepIndex =
-      returnRequest?.qualityCheck?.result === 'FAILED'
-        ? pickupMode === 'IN_STORE'
-          ? 3
-          : 4
-        : 0;
-  }
+  // A rejection can now only happen on review, before anything moves.
+  if (isRejected) currentStepIndex = 0;
 
   const maxIndex = Math.max(1, steps.length - 1);
-  const progressPercent = isCompleted
-    ? 100
-    : isRejected || isCancelled
-    ? Math.round((currentStepIndex / maxIndex) * 100)
-    : Math.round((currentStepIndex / maxIndex) * 100);
+  const progressPercent = isCompleted ? 100 : Math.round((currentStepIndex / maxIndex) * 100);
 
   let headline = 'Return in Progress';
   let nextStep = {
@@ -257,11 +271,11 @@ export function getReturnProcessModel(returnRequest, order) {
       icon: 'two_wheeler',
     };
   } else if (status === 'PICKED_UP') {
-    headline = 'Return Picked Up by Rider';
+    headline = 'Item Verified & Collected';
     nextStep = {
-      label: 'Handover to Store',
-      description: `${riderName} is returning your item to ${storeName} for inspection.`,
-      icon: 'local_shipping',
+      label: `Refund of ₹${refundAmount}`,
+      description: `${riderName} checked your item against your photos, accepted it and collected it. Your ₹${refundAmount} refund to your ${refundDestination} is being processed — the store cannot reject it now.`,
+      icon: 'verified',
     };
   } else if (status === 'HANDED_TO_SELLER') {
     headline = 'Item Received by Store';
@@ -271,7 +285,7 @@ export function getReturnProcessModel(returnRequest, order) {
       icon: 'fact_check',
     };
   } else if (status === 'QUALITY_CHECKED') {
-    headline = 'Quality Check Passed';
+    headline = 'Item Checked In at Store';
     nextStep = {
       label: `Refund Initiation (₹${refundAmount})`,
       description: `${refundBearer} will initiate your ₹${refundAmount} refund to your ${refundDestination}.`,
@@ -286,11 +300,23 @@ export function getReturnProcessModel(returnRequest, order) {
     };
   } else if (status === 'COMPLETED') {
     headline = 'Return & Refund Completed';
-    nextStep = {
-      label: `₹${refundAmount} Refunded`,
-      description: `₹${refundAmount} has been refunded to your ${refundDestination}.`,
-      icon: 'task_alt',
-    };
+    nextStep = refundedBySeller
+      ? {
+          label: `₹${refundAmount} Refunded by ${storeName}`,
+          description: `You paid ${storeName} directly for this order, so they refunded you ₹${refundAmount} at the counter by ${
+            returnRequest?.sellerRefund?.method === 'CASH' ? 'cash' : 'UPI'
+          }${
+            returnRequest?.sellerRefund?.transactionReference
+              ? ` (ref ${returnRequest.sellerRefund.transactionReference})`
+              : ''
+          }. Nothing was added to your ZeeBac Wallet.`,
+          icon: 'storefront',
+        }
+      : {
+          label: `₹${refundAmount} Refunded`,
+          description: `₹${refundAmount} has been refunded to your ${refundDestination}.`,
+          icon: 'task_alt',
+        };
   } else if (status === 'REJECTED') {
     headline = 'Return Request Rejected';
     nextStep = {
@@ -308,6 +334,21 @@ export function getReturnProcessModel(returnRequest, order) {
       description: 'You cancelled this return request.',
       icon: 'block',
     };
+  } else if (status === 'PICKUP_FAILED') {
+    headline = 'Pickup Failed — Item Did Not Match';
+    nextStep = {
+      label: 'Nothing Collected, Nothing Charged',
+      description: `${riderName} compared the item with the photos you uploaded and could not confirm it was the same item, so it was not collected.${
+        returnRequest?.pickupVerification?.reason
+          ? ` Reason: ${returnRequest.pickupVerification.reason}`
+          : ''
+      } You have not been charged any pickup fee and no refund was issued.${
+        pickupFeeStatus === 'REFUNDED' && pickupFeeAmount > 0
+          ? ` The ₹${formatRupees(pickupFeeAmount)} you paid has been returned to your ZeeBac Wallet.`
+          : ''
+      }`,
+      icon: 'report',
+    };
   }
 
   return {
@@ -319,9 +360,15 @@ export function getReturnProcessModel(returnRequest, order) {
     isCompleted,
     isRejected,
     isCancelled,
+    isPickupFailed,
+    refundedBySeller,
     isTerminal,
     headline,
     nextStep,
-    meta: getReturnStatusMeta(status, { pickupMode, pickupFeeStatus }),
+    meta: getReturnStatusMeta(status, {
+      pickupMode,
+      pickupFeeStatus,
+      refundStatus: returnRequest?.refund?.status,
+    }),
   };
 }

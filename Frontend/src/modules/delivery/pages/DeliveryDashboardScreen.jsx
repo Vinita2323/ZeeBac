@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { DeliveryAPI, OrderAPI, getMediaUrl } from '../../../services/api';
 import useDeliveryStore from '../../../store/useDeliveryStore';
@@ -71,6 +71,33 @@ export default function DeliveryDashboardScreen() {
   const [assignedReturns, setAssignedReturns] = useState([]);
   const [returnOtpMap, setReturnOtpMap] = useState({});
   const [busyReturnId, setBusyReturnId] = useState('');
+  // The rider's verdict at the customer's door, per return: '' until they decide,
+  // then 'SAME' (collect) or 'NOT_SAME' (do not collect). Nothing else on the
+  // card unlocks until one of the two is chosen.
+  const [returnVerdictMap, setReturnVerdictMap] = useState({});
+  const [returnMismatchReasonMap, setReturnMismatchReasonMap] = useState({});
+
+  // Two distinct jobs. Collections are time-critical (a customer is waiting);
+  // drop-offs are not — the parcel rides along until the rider next passes the
+  // shop. Collections are therefore listed first.
+  const returnsToCollect = useMemo(
+    () =>
+      assignedReturns.filter((r) =>
+        r.stage ? r.stage === 'COLLECT' : r.status === 'RIDER_ASSIGNED'
+      ),
+    [assignedReturns]
+  );
+  const returnsToDropOff = useMemo(
+    () =>
+      assignedReturns.filter((r) =>
+        r.stage ? r.stage === 'DROP_OFF' : r.status === 'PICKED_UP'
+      ),
+    [assignedReturns]
+  );
+  const orderedReturns = useMemo(
+    () => [...returnsToCollect, ...returnsToDropOff],
+    [returnsToCollect, returnsToDropOff]
+  );
   const [isLoading, setIsLoading] = useState(true);
   const [isTogglingOnline, setIsTogglingOnline] = useState(false);
   const [actionLoadingId, setActionLoadingId] = useState(null);
@@ -1411,7 +1438,7 @@ export default function DeliveryDashboardScreen() {
                 <div className="flex items-center gap-2">
                   <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-ping" />
                   <h3 className="font-display font-black text-sm text-slate-900">
-                    Assigned Return Pickups ({assignedReturns.length})
+                    Return Jobs ({assignedReturns.length})
                   </h3>
                 </div>
                 <span className="text-[10.5px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200">
@@ -1419,15 +1446,43 @@ export default function DeliveryDashboardScreen() {
                 </span>
               </div>
 
-              {assignedReturns.map((ret) => {
-                const isAtCustomerLeg = ret.status === 'RIDER_ASSIGNED';
+              {/* Carrying a parcel never blocks anything: say so once, plainly,
+                  so a rider does not hold off on deliveries to rush a drop-off. */}
+              {returnsToDropOff.length > 0 && (
+                <div className="bg-emerald-50 border border-emerald-200 rounded-2xl px-3.5 py-2.5 flex items-start gap-2">
+                  <span className="material-symbols-outlined text-[18px] text-emerald-700 mt-0.5">
+                    info
+                  </span>
+                  <p className="text-[11.5px] text-emerald-900 leading-snug">
+                    You are carrying {returnsToDropOff.length} return parcel
+                    {returnsToDropOff.length > 1 ? 's' : ''}. There is no rush — keep taking
+                    deliveries as normal and drop{' '}
+                    {returnsToDropOff.length > 1 ? 'them' : 'it'} at the store whenever you next
+                    pass by.
+                  </p>
+                </div>
+              )}
+
+              {orderedReturns.map((ret) => {
+                const isAtCustomerLeg = ret.stage
+                  ? ret.stage === 'COLLECT'
+                  : ret.status === 'RIDER_ASSIGNED';
+                const dropOffStore =
+                  ret.dropOffStoreName || ret.returnLocation?.storeName || ret.storeName || 'the store';
                 const customerPickupAddr = formatAddress(ret.pickupAddress) || 'Customer address';
                 const storeReturnAddr = formatAddress(ret.returnLocation) || ret.storeName || 'Partner Store';
                 const otpVal = returnOtpMap[ret.returnId] || '';
                 const isBusy = busyReturnId === ret.returnId;
+                // At the customer's door the rider must first say whether the real
+                // item matches the photos the customer uploaded. Only SAME goes on
+                // to the OTP and the collection.
+                const verdict = returnVerdictMap[ret.returnId] || '';
+                const mismatchReason = returnMismatchReasonMap[ret.returnId] || '';
+                const needsVerdict = isAtCustomerLeg && !verdict;
 
                 const handleReturnStepSubmit = async () => {
                   if (!otpVal.trim() || isBusy) return;
+                  if (isAtCustomerLeg && verdict !== 'SAME') return;
                   setBusyReturnId(ret.returnId);
                   try {
                     const res = isAtCustomerLeg
@@ -1447,17 +1502,40 @@ export default function DeliveryDashboardScreen() {
                   }
                 };
 
+                /** NOT_SAME: report the mismatch, collect nothing, charge nobody. */
+                const handleReturnMismatch = async () => {
+                  if (!mismatchReason.trim() || isBusy) return;
+                  setBusyReturnId(ret.returnId);
+                  try {
+                    const res = await OrderAPI.riderRejectReturnPickup(ret.returnId, {
+                      reason: mismatchReason.trim(),
+                    });
+                    if (res?.success) {
+                      toast.success(res.message || 'Reported — do not collect this item.');
+                      setReturnVerdictMap((prev) => ({ ...prev, [ret.returnId]: '' }));
+                      setReturnMismatchReasonMap((prev) => ({ ...prev, [ret.returnId]: '' }));
+                      fetchDashboardData();
+                    } else {
+                      toast.error(res?.message || 'Could not report the mismatch');
+                    }
+                  } catch (err) {
+                    toast.error(err.response?.data?.message || 'Could not report the mismatch');
+                  } finally {
+                    setBusyReturnId('');
+                  }
+                };
+
                 return (
                   <div
                     key={ret.returnId}
                     className="bg-white rounded-3xl border-2 border-amber-400 shadow-lg overflow-hidden"
                   >
                     <div className="bg-slate-900 text-white px-4 py-3 flex items-center justify-between gap-2">
-                      <div>
+                      <div className="min-w-0">
                         <span className="text-[10px] font-black uppercase tracking-wider text-amber-400 block">
                           {isAtCustomerLeg
                             ? 'Step 1 of 2: Collect from Customer'
-                            : 'Step 2 of 2: Hand Over to Store'}
+                            : `Step 2 of 2: Drop at ${dropOffStore}`}
                         </span>
                         <span className="font-mono font-black text-xs text-white">
                           #{ret.returnId} • Order #{ret.orderCode}
@@ -1467,6 +1545,17 @@ export default function DeliveryDashboardScreen() {
                         +₹{ret.riderEarning || 0}
                       </span>
                     </div>
+
+                    {!isAtCustomerLeg && (
+                      <div className="bg-emerald-50 border-b border-emerald-200 px-4 py-2 flex items-center gap-1.5">
+                        <span className="material-symbols-outlined text-[15px] text-emerald-700">
+                          inventory_2
+                        </span>
+                        <span className="text-[11px] font-bold text-emerald-900">
+                          In your bag — drop anytime, no deadline
+                        </span>
+                      </div>
+                    )}
 
                     <div className="p-4 space-y-3">
                       {isAtCustomerLeg ? (
@@ -1499,9 +1588,11 @@ export default function DeliveryDashboardScreen() {
                       ) : (
                         <div className="bg-purple-50/80 border border-purple-200 rounded-2xl p-3 space-y-2">
                           <p className="text-[10px] font-black uppercase tracking-wider text-purple-800">
-                            Return Parcel To Store
+                            Drop This Parcel At
                           </p>
-                          <p className="font-bold text-sm text-slate-900">{ret.storeName || 'Partner Store'}</p>
+                          <p className="font-display font-black text-[15px] text-slate-900 leading-tight">
+                            {dropOffStore}
+                          </p>
                           <p className="text-xs text-slate-600 leading-snug">{storeReturnAddr}</p>
                           <div className="flex gap-2 pt-1">
                             <button
@@ -1529,7 +1620,8 @@ export default function DeliveryDashboardScreen() {
                       <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-2">
                         <div className="flex items-center justify-between text-[10.5px]">
                           <span className="font-black uppercase tracking-wider text-slate-500">
-                            Items to Collect ({ret.items?.length || 0})
+                            {isAtCustomerLeg ? 'Items to Collect' : 'Items in This Parcel'} (
+                            {ret.items?.length || 0})
                           </span>
                           <span className="font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded">
                             {String(ret.reason || '').replace(/_/g, ' ')}
@@ -1556,29 +1648,135 @@ export default function DeliveryDashboardScreen() {
                           ))}
                         </div>
                         {Array.isArray(ret.customerImages) && ret.customerImages.length > 0 && (
-                          <div className="flex items-center gap-1.5 pt-1">
-                            {ret.customerImages.map((img, i) => (
-                              <a
-                                key={i}
-                                href={getMediaUrl(img)}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="w-11 h-11 rounded-lg overflow-hidden border border-slate-200"
-                              >
-                                <img src={getMediaUrl(img)} alt="Customer proof" className="w-full h-full object-cover" />
-                              </a>
-                            ))}
+                          <div className="pt-2 border-t border-slate-200/80 space-y-1.5">
+                            <p className="text-[10px] font-black uppercase tracking-wider text-slate-500">
+                              Customer Uploaded Proof {ret.customerImages.length === 1 ? 'Photo' : 'Photos'} ({ret.customerImages.length})
+                            </p>
+                            <p className="text-[10.5px] text-slate-500 leading-snug">
+                              Verify the item matches what the customer uploaded before collecting.
+                            </p>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              {ret.customerImages.map((img, i) => (
+                                <a
+                                  key={i}
+                                  href={getMediaUrl(img)}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="w-12 h-12 rounded-xl overflow-hidden border border-amber-300 bg-white block"
+                                >
+                                  <img src={getMediaUrl(img)} alt={`Customer proof ${i + 1}`} className="w-full h-full object-cover" />
+                                </a>
+                              ))}
+                            </div>
                           </div>
                         )}
                       </div>
 
-                      {/* OTP Verification Input */}
+                      {/* ── Step 1 at the door: is it the same item? ──
+                          The rider holds the real product against the photos the
+                          customer uploaded above and commits to a verdict. This
+                          gates everything below it. */}
+                      {isAtCustomerLeg && (
+                        <div className="bg-white border-2 border-slate-900 rounded-2xl p-3 space-y-2.5">
+                          <p className="text-[11px] font-black uppercase tracking-wider text-slate-900">
+                            Compare the item with the customer&apos;s photos
+                          </p>
+                          <p className="text-[11px] text-slate-600 leading-snug">
+                            Hold the product next to the photos above. Does it match what the
+                            customer sent?
+                          </p>
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setReturnVerdictMap((prev) => ({ ...prev, [ret.returnId]: 'SAME' }))
+                              }
+                              className={`py-2.5 rounded-xl font-black text-[12px] border-2 cursor-pointer flex items-center justify-center gap-1 ${
+                                verdict === 'SAME'
+                                  ? 'bg-emerald-600 text-white border-emerald-600'
+                                  : 'bg-white text-emerald-800 border-emerald-300 hover:bg-emerald-50'
+                              }`}
+                            >
+                              <span className="material-symbols-outlined text-[17px]">check_circle</span>
+                              <span>Same Item</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setReturnVerdictMap((prev) => ({
+                                  ...prev,
+                                  [ret.returnId]: 'NOT_SAME',
+                                }))
+                              }
+                              className={`py-2.5 rounded-xl font-black text-[12px] border-2 cursor-pointer flex items-center justify-center gap-1 ${
+                                verdict === 'NOT_SAME'
+                                  ? 'bg-rose-600 text-white border-rose-600'
+                                  : 'bg-white text-rose-800 border-rose-300 hover:bg-rose-50'
+                              }`}
+                            >
+                              <span className="material-symbols-outlined text-[17px]">cancel</span>
+                              <span>Not The Same</span>
+                            </button>
+                          </div>
+
+                          {verdict === 'SAME' && (
+                            <p className="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl p-2 leading-snug">
+                              Collect the item and take the customer&apos;s OTP below. Their refund
+                              starts as soon as you confirm it.
+                            </p>
+                          )}
+
+                          {verdict === 'NOT_SAME' && (
+                            <div className="space-y-2 bg-rose-50 border border-rose-200 rounded-xl p-2.5">
+                              <p className="text-[11px] font-black text-rose-900 leading-snug">
+                                Do not collect this item. Say what is different — the customer and
+                                the store both see this.
+                              </p>
+                              <textarea
+                                rows={2}
+                                value={mismatchReason}
+                                onChange={(e) =>
+                                  setReturnMismatchReasonMap((prev) => ({
+                                    ...prev,
+                                    [ret.returnId]: e.target.value,
+                                  }))
+                                }
+                                placeholder="e.g. Customer showed a different brand of bottle"
+                                className="w-full px-3 py-2 rounded-xl border border-rose-300 bg-white text-[12px]"
+                              />
+                              <button
+                                type="button"
+                                disabled={isBusy || !mismatchReason.trim()}
+                                onClick={handleReturnMismatch}
+                                className="w-full py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-black text-[12px] cursor-pointer disabled:opacity-40"
+                              >
+                                {isBusy
+                                  ? 'Reporting…'
+                                  : `Report Mismatch & Close Pickup (+₹${ret.failedPickupPayout || 0})`}
+                              </button>
+                              <p className="text-[10.5px] text-rose-700 leading-snug">
+                                You are paid ₹{ret.failedPickupPayout || 0} for the trip. The
+                                customer is not charged a pickup fee and gets no refund.
+                              </p>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* OTP Verification Input — only once SAME is confirmed. */}
+                      {!needsVerdict && verdict !== 'NOT_SAME' && (
                       <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-2">
                         <p className="text-[11px] font-black text-slate-800">
                           {isAtCustomerLeg
                             ? 'Ask Customer for 4-Digit Return Pickup OTP'
-                            : 'Ask Store for 4-Digit Seller Handover OTP'}
+                            : `Ask ${dropOffStore} for their 4-Digit Handover OTP`}
                         </p>
+                        {!isAtCustomerLeg && (
+                          <p className="text-[10.5px] text-slate-500 leading-snug">
+                            The code is on the store&apos;s own returns screen for #{ret.returnId}.
+                            {storeReturnAddr ? ` ${storeReturnAddr}` : ''}
+                          </p>
+                        )}
                         <div className="flex gap-2">
                           <input
                             type="text"
@@ -1601,10 +1799,11 @@ export default function DeliveryDashboardScreen() {
                               ? 'Verifying…'
                               : isAtCustomerLeg
                               ? 'Verify & Pick Up'
-                              : 'Verify & Hand Over'}
+                              : 'Verify & Drop Off'}
                           </button>
                         </div>
                       </div>
+                      )}
                     </div>
                   </div>
                 );

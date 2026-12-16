@@ -23,6 +23,8 @@ const NON_CANCELLABLE_RETURN_STATUSES = [
   'COMPLETED',
   'REJECTED',
   'CANCELLED',
+  // The rider turned the pickup away as a mismatch; the request is closed.
+  'PICKUP_FAILED',
 ];
 
 /**
@@ -126,13 +128,18 @@ export default function ReturnStatusCard({ returnRequest, order, onRefresh }) {
     }
   };
 
-  const cardSurface = model.isRejected
+  // A return can now end badly in two ways: the store declined it on review, or
+  // the rider found the item did not match and never collected it. Both are
+  // closed and must not be painted as still in progress.
+  const endedBadly = model.isRejected || model.isPickupFailed;
+
+  const cardSurface = endedBadly
     ? 'bg-rose-50/70 border-rose-200'
     : model.isCompleted
     ? 'bg-emerald-50/60 border-emerald-200'
     : 'bg-white border-amber-200';
 
-  const progressBarColor = model.isRejected
+  const progressBarColor = endedBadly
     ? 'bg-rose-500'
     : model.isCompleted
     ? 'bg-emerald-500'
@@ -195,15 +202,15 @@ export default function ReturnStatusCard({ returnRequest, order, onRefresh }) {
             let labelClass = 'text-slate-400';
 
             if (isDone) {
-              circleClass = model.isRejected
+              circleClass = endedBadly
                 ? 'bg-rose-500 text-white border border-rose-500'
                 : 'bg-emerald-600 text-white border border-emerald-600 shadow-xs';
-              labelClass = model.isRejected ? 'text-rose-700' : 'text-emerald-800';
+              labelClass = endedBadly ? 'text-rose-700' : 'text-emerald-800';
             } else if (isCurrent) {
-              circleClass = model.isRejected
+              circleClass = endedBadly
                 ? 'bg-rose-600 text-white border border-rose-600 ring-4 ring-rose-100'
                 : 'btn-primary-gradient text-white ring-4 ring-purple-100 shadow-sm';
-              labelClass = model.isRejected ? 'text-rose-700' : 'text-purple-800';
+              labelClass = endedBadly ? 'text-rose-700' : 'text-purple-800';
             } else if (isNext) {
               circleClass =
                 'bg-amber-50 text-amber-700 border-2 border-dashed border-amber-400';
@@ -238,7 +245,7 @@ export default function ReturnStatusCard({ returnRequest, order, onRefresh }) {
       {/* Explicit Next Step Box */}
       <div
         className={`rounded-2xl p-3.5 border flex items-start gap-2.5 ${
-          model.isRejected
+          endedBadly
             ? 'bg-white border-rose-200 text-rose-900'
             : model.isCompleted
             ? 'bg-white border-emerald-200 text-emerald-950'
@@ -247,7 +254,7 @@ export default function ReturnStatusCard({ returnRequest, order, onRefresh }) {
       >
         <div
           className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
-            model.isRejected
+            endedBadly
               ? 'bg-rose-100 text-rose-700'
               : model.isCompleted
               ? 'bg-emerald-100 text-emerald-700'
@@ -257,7 +264,11 @@ export default function ReturnStatusCard({ returnRequest, order, onRefresh }) {
           <span className="material-symbols-outlined text-[18px]">{model.nextStep.icon}</span>
         </div>
         <div className="min-w-0 flex-1">
-          <p className="text-[10px] font-black uppercase tracking-wider text-purple-700">
+          <p
+            className={`text-[10px] font-black uppercase tracking-wider ${
+              endedBadly ? 'text-rose-700' : model.isCompleted ? 'text-emerald-700' : 'text-purple-700'
+            }`}
+          >
             {model.isCompleted ? 'Completed' : model.isTerminal ? 'Return Closed' : 'Next Step'}
           </p>
           <p className="font-bold text-[12.5px] text-slate-900 leading-snug">

@@ -13,7 +13,7 @@ export default function AdminReturnsPage() {
             <span>Customer Returns &amp; Refunds</span>
           </h1>
           <p className="text-sm text-slate-500 font-medium mt-0.5">
-            Monitor store returns, assign riders, verify QC outcomes, and process online Razorpay refunds.
+            Monitor store returns, assign riders, review rider verification outcomes, and process online Razorpay refunds.
           </p>
         </div>
         <button
