@@ -23,6 +23,7 @@ import { generateZeebacId } from './signup.controller.js';
 import { sendNotification } from '../services/notification.service.js';
 import { getIO } from '../socket/socket.js';
 import { checkAndNotifyFraud, notifyAdmins } from '../utils/adminNotification.js';
+import { listActiveCategoryNames } from '../utils/category.util.js';
 import { calculateCashback } from '../utils/cashback.util.js';
 import { creditStoreForRedemption } from '../utils/coinFlows.util.js';
 import { submitTopupRequest, TopupError } from '../utils/pointsTopup.util.js';
@@ -1104,8 +1105,21 @@ export const getCategories = async (req, res) => {
     
     // Combine them and ensure 'All' is first — de-dupe across both groups,
     // since a vendor's shopType and another vendor's category can collide.
-    const dynamicList = ['All', ...new Set([...shopTypes, ...categories])].filter(Boolean);
-    
+    // Ordered by the admin's arrangement, not by whatever order vendors came
+    // back in, and filtered to categories the admin still has active. A
+    // category with no visible store is left out so a customer never taps into
+    // an empty list; shop types are kept as they were.
+    const managed = await listActiveCategoryNames();
+    const liveCategories = new Set(categories);
+    const orderedCategories = managed.filter((name) => liveCategories.has(name));
+
+    // Anything a vendor is listed under that has no Category record yet (added
+    // before the collection existed, or created directly in the database)
+    // still shows, after the managed ones, so no store becomes unreachable.
+    const unmanaged = categories.filter((name) => !managed.includes(name));
+
+    const dynamicList = ['All', ...new Set([...shopTypes, ...orderedCategories, ...unmanaged])].filter(Boolean);
+
     res.status(200).json({ success: true, data: dynamicList });
   } catch (error) {
     logger.error(`getCategories error: ${error.message}`);

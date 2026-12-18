@@ -71,6 +71,7 @@ export default function AdminSidebar({ isCollapsed, onToggleCollapse, onMobileCl
     { label: 'Supply Chain & B2B', icon: 'hub', path: '/admin/supply-chain' },
     { label: 'Transactions', icon: 'receipt_long', path: '/admin/transactions' },
     { label: 'Payout Requests', icon: 'payments', path: '/admin/payouts' },
+    { label: 'Categories', icon: 'category', path: '/admin/categories' },
     { label: 'Cashback Rules', icon: 'tune', path: '/admin/rules' },
     { label: 'Platform Analytics', icon: 'analytics', path: '/admin/analytics' },
     { label: 'Wallet Monitor', icon: 'account_balance_wallet', path: '/admin/wallet' },

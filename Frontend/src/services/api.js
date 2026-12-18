@@ -462,6 +462,34 @@ export const AdminAPI = {
     return res.data;
   },
   // Phase A: Cashback Rules
+  // ── Business categories (admin-managed) ──
+  getCategories: async () => {
+    const res = await apiClient.get('/admin/categories');
+    return res.data;
+  },
+  createCategory: async (data) => {
+    const res = await apiClient.post('/admin/categories', data);
+    return res.data;
+  },
+  updateCategory: async (id, data) => {
+    const res = await apiClient.patch(`/admin/categories/${id}`, data);
+    return res.data;
+  },
+  deleteCategory: async (id, { reassignTo } = {}) => {
+    const res = await apiClient.delete(
+      `/admin/categories/${id}${reassignTo ? `?reassignTo=${encodeURIComponent(reassignTo)}` : ''}`
+    );
+    return res.data;
+  },
+  reorderCategories: async (ids) => {
+    const res = await apiClient.put('/admin/categories/reorder', { ids });
+    return res.data;
+  },
+  seedCategoriesFromVendors: async () => {
+    const res = await apiClient.post('/admin/categories/seed');
+    return res.data;
+  },
+
   getCashbackRules: async () => {
     const res = await apiClient.get('/admin/cashback-rules');
     return res.data;

@@ -5,6 +5,7 @@ import CashbackRule from '../models/CashbackRule.js';
 import { SHOP_TYPE_MIN_RATES } from '../utils/cashback.util.js';
 import { verifyOtpOnly } from './auth.controller.js';
 import { notifyAdmins, notifyAdminsOfNewUser } from '../utils/adminNotification.js';
+import { listActiveCategoryNames } from '../utils/category.util.js';
 import { sendTokens } from '../utils/token.utils.js';
 import logger from '../utils/logger.js';
 import { validatePersonName, validateIndianMobile, validateEmailAddress } from '../utils/documentValidators.js';
@@ -267,20 +268,16 @@ export const vendorRegister = async (req, res) => {
   }
 };
 
-// 3. Business categories for the vendor onboarding dropdown — derived from
-// existing vendors (any status, not just Verified, since a brand-new category
-// should still surface once any vendor has used it) plus a small seed list so
-// the dropdown isn't empty on a fresh database.
-const SEED_CATEGORIES = [
-  'Fashion & Apparel', 'Electronics', 'Groceries & Supermarkets', 'Restaurants & Cafes',
-  'Health & Pharmacy', 'Home & Furniture', 'Beauty & Personal Care', 'Other'
-];
-
+// 3. Business categories for the vendor onboarding dropdown.
+//
+// Read straight from the admin-managed Category collection. This used to merge
+// a hardcoded SEED_CATEGORIES array with Vendor.distinct('category'), which
+// meant no one could add or retire a category without a deploy, and every
+// casing or spacing variant a vendor saved became a new permanent entry.
 export const getVendorCategories = async (req, res) => {
   try {
-    const dbCategories = await Vendor.distinct('category', { category: { $ne: null } });
-    const merged = Array.from(new Set([...SEED_CATEGORIES.filter(c => c !== 'Other'), ...dbCategories, 'Other']));
-    res.status(200).json({ success: true, data: merged });
+    const names = await listActiveCategoryNames();
+    res.status(200).json({ success: true, data: names });
   } catch (error) {
     logger.error(`[getVendorCategories] Error: ${error.message}`);
     res.status(500).json({ success: false, message: 'Server Error' });

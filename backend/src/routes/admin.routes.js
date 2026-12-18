@@ -48,6 +48,14 @@ import { getReferralStats } from '../controllers/referral.controller.js';
 import { getAdminLegalContent, updateAdminLegalContent } from '../controllers/platformContent.controller.js';
 import { protect, requireRole } from '../middlewares/auth.middleware.js';
 import {
+  getAdminCategories,
+  createCategory,
+  updateCategory,
+  deleteCategory,
+  reorderCategories,
+  seedCategoriesFromVendors,
+} from '../controllers/category.controller.js';
+import {
   listFraudAlerts,
   getFraudAlertDetail,
   updateFraudAlertStatus,
@@ -186,6 +194,21 @@ router.route('/cashback-rules')
 router.route('/cashback-rules/:id')
   .put(updateCashbackRule)
   .delete(deleteCashbackRule);
+
+// ─── Business Categories ───
+// The list every category dropdown in the apps reads from. Reorder is declared
+// before /:id so "reorder" is never taken for a category id.
+router.put('/categories/reorder', reorderCategories);
+router.post('/categories/seed', seedCategoriesFromVendors);
+
+router.route('/categories')
+  .get(getAdminCategories)
+  .post(createCategory);
+
+router.route('/categories/:id')
+  .patch(updateCategory)
+  .put(updateCategory)
+  .delete(deleteCategory);
 
 // ─── Transactions (Phase B) ───
 router.get('/transactions', getAllTransactions);

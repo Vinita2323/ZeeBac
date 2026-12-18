@@ -15,6 +15,7 @@ import RiderCashLedgerPage from './pages/RiderCashLedgerPage';
 import RiderEarningsPage from './pages/RiderEarningsPage';
 import TransactionsPage from './pages/TransactionsPage';
 import CashbackRulesPage from './pages/CashbackRulesPage';
+import CategoriesPage from './pages/CategoriesPage';
 import AnalyticsPage from './pages/AnalyticsPage';
 import WalletMonitorPage from './pages/WalletMonitorPage';
 import FraudDetectionPage from './pages/FraudDetectionPage';
@@ -57,6 +58,7 @@ export default function AdminRoutes() {
         <Route path="/subscriptions" element={<SubscriptionPlansPage />} />
         <Route path="/transactions" element={<TransactionsPage />} />
         <Route path="/rules" element={<CashbackRulesPage />} />
+        <Route path="/categories" element={<CategoriesPage />} />
         <Route path="/analytics" element={<AnalyticsPage />} />
         <Route path="/wallet" element={<WalletMonitorPage />} />
         <Route path="/fraud" element={<FraudDetectionPage />} />

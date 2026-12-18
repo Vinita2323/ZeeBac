@@ -16,6 +16,7 @@ import { startSubscriptionActivationSweep } from './utils/subscriptionQueue.util
 import { startUnpaidOrderExpirySweep } from './utils/unpaidOrderExpiry.util.js';
 import './models/RewardConfig.js';
 import { assertQrSecretConfigured } from './utils/qr.util.js';
+import { seedCategories } from './utils/category.util.js';
 
 const PORT = process.env.PORT || 5000;
 
@@ -57,6 +58,12 @@ connectDB().then(() => {
 
   // Load admin's "hide stores at 0 coins" switch before serving store searches
   refreshZeroCoinGate();
+
+  // Fill the category list on a fresh database, and pull in anything existing
+  // vendors are listed under. Idempotent, so it is a no-op once the admin owns
+  // the list -- it exists so the dropdowns are never empty, not to override
+  // what the admin has arranged.
+  seedCategories().catch((err) => logger.error(`[seedCategories] ${err.message}`));
 
   httpServer.listen(PORT, () => {
     logger.info(`🚀 Server running in ${process.env.NODE_ENV} mode on port ${PORT}`);
