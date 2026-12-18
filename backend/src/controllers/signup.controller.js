@@ -140,6 +140,30 @@ export const customerSignup = async (req, res) => {
 // Creates a minimal DRAFT Vendor doc (name/phone/email only) and issues tokens
 // immediately so Steps 2-4 can be saved incrementally via authenticated
 // /api/vendor/application/* endpoints. Replaces the old one-shot vendorSignup.
+// The applicationStatus enum carries both casings ('DRAFT' and 'Draft') for
+// historical reasons, so never compare against one spelling by hand.
+const isDraftApplication = (status) => String(status || '').trim().toUpperCase() === 'DRAFT';
+
+// One shape for the vendor object returned by both the create and the resume
+// branch, so the app cannot tell them apart by what is missing.
+const vendorAuthPayload = (vendor) => ({
+  _id: vendor._id,
+  ownerName: vendor.ownerName,
+  phone: vendor.phone,
+  email: vendor.email,
+  zeebacId: vendor.zeebacId,
+  role: vendor.role,
+  status: vendor.status,
+  applicationStatus: vendor.applicationStatus,
+  businessType: vendor.businessType,
+  retailerSubtype: vendor.retailerSubtype,
+  shopType: vendor.shopType,
+  consent: {
+    acceptedAt: vendor.consent?.acceptedAt || null,
+    version: vendor.consent?.version || null,
+  },
+});
+
 export const vendorRegister = async (req, res) => {
   try {
     const { phone, otp, name, email, businessType, retailerSubtype, shopType } = req.body;
@@ -196,11 +220,65 @@ export const vendorRegister = async (req, res) => {
     // 1. Verify OTP
     await verifyOtpOnly(phone, otp, 'signup', 'vendor');
 
-    // 2. One mobile number = one account
+    // 2. One mobile number = one account -- but an abandoned signup must not
+    // lock the merchant out of their own number. A DRAFT is an account that
+    // exists only because the wizard was never finished: there is nothing to
+    // protect and nothing to duplicate, so the right answer is to hand it
+    // back, not to refuse. The OTP above already proved they own the number,
+    // which is the same proof vendorLogin asks for, so resuming here is no
+    // weaker than logging in.
     const existingVendor = await Vendor.findOne({ phone });
     if (existingVendor) {
-      logger.warn(`[vendorRegister] Failed: Vendor already exists for phone ${phone}`);
-      return res.status(400).json({ success: false, message: 'Vendor account already exists. Please login.' });
+      if (existingVendor.status === 'Suspended') {
+        logger.warn(`[vendorRegister] Blocked: suspended vendor ${existingVendor.zeebacId} re-registering`);
+        return res.status(403).json({
+          success: false,
+          code: 'VENDOR_SUSPENDED',
+          message: 'This mobile number belongs to a suspended merchant account. Please contact support.',
+        });
+      }
+
+      if (isDraftApplication(existingVendor.applicationStatus)) {
+        // Re-apply whatever they just typed on the signup screen. Only fields
+        // actually supplied are written, so a resume can never blank out
+        // details a half-finished draft already holds.
+        existingVendor.ownerName = name.trim();
+        if (email) existingVendor.email = email;
+        if (normalizedBusinessType) existingVendor.businessType = normalizedBusinessType;
+        if (normalizedRetailerSubtype !== null) existingVendor.retailerSubtype = normalizedRetailerSubtype;
+        if (normalizedShopType) existingVendor.shopType = normalizedShopType;
+        if (!existingVendor.consent?.acceptedAt) {
+          existingVendor.consent = { acceptedAt: new Date(), version: req.body?.consentVersion || null };
+        }
+
+        const resumeTokens = sendTokens(res, existingVendor);
+        existingVendor.refreshToken = resumeTokens.refreshToken;
+        await existingVendor.save({ validateModifiedOnly: true });
+
+        logger.info(`[vendorRegister] Resumed DRAFT application ${existingVendor.zeebacId} for phone ${phone}`);
+
+        // Deliberately no notifyAdmins here: the admins were already told when
+        // this draft was first created. Pinging them again on every resume
+        // would bury the applications that actually need a decision.
+        return res.status(200).json({
+          success: true,
+          resumed: true,
+          accessToken: resumeTokens.accessToken,
+          refreshToken: resumeTokens.refreshToken,
+          vendor: vendorAuthPayload(existingVendor),
+        });
+      }
+
+      // Past DRAFT the account is real and must not be overwritten. Say which
+      // stage it is at and let the app route them, instead of the old dead-end
+      // 400 that told them to log in without offering any way to do so.
+      logger.warn(`[vendorRegister] Rejected: vendor ${existingVendor.zeebacId} already at ${existingVendor.applicationStatus}`);
+      return res.status(409).json({
+        success: false,
+        code: 'VENDOR_EXISTS',
+        applicationStatus: existingVendor.applicationStatus,
+        message: 'A merchant account already exists for this mobile number. Please log in to continue.',
+      });
     }
 
     // 3. Generate Zeebac ID
@@ -235,32 +313,17 @@ export const vendorRegister = async (req, res) => {
     // must never fail the registration that has already been written.
     notifyAdmins(
       'VENDOR_KYC',
-      'New Vendor Registered',
-      `${vendor.ownerName} (${vendor.phone}) created a merchant account${vendor.businessType ? ` as a ${vendor.businessType}` : ''} and has started onboarding.`,
+      'Merchant Signup Started',
+      `${vendor.ownerName} (${vendor.phone}) created a merchant account${vendor.businessType ? ` as a ${vendor.businessType}` : ''}. Onboarding is not finished yet, so store details and documents are still blank -- no action needed until they submit.`,
       { referenceId: vendor._id, referenceType: 'vendor', url: `/admin/vendors/${vendor._id}` }
     ).catch((e) => logger.error(`notifyAdmins (vendor register) failed: ${e.message}`));
 
     res.status(201).json({
       success: true,
+      resumed: false,
       accessToken: tokens.accessToken,
       refreshToken: tokens.refreshToken,
-      vendor: {
-        _id: vendor._id,
-        ownerName: vendor.ownerName,
-        phone: vendor.phone,
-        email: vendor.email,
-        zeebacId: vendor.zeebacId,
-        role: vendor.role,
-        status: vendor.status,
-        applicationStatus: vendor.applicationStatus,
-        businessType: vendor.businessType,
-        retailerSubtype: vendor.retailerSubtype,
-        shopType: vendor.shopType,
-        consent: {
-          acceptedAt: vendor.consent?.acceptedAt || null,
-          version: vendor.consent?.version || null,
-        },
-      }
+      vendor: vendorAuthPayload(vendor),
     });
   } catch (error) {
     logger.error(`[vendorRegister] Error: ${error.message}`);

@@ -656,8 +656,26 @@ export default function VendorOnboardingWizard({ mode = 'register' }) {
             shopType={data.shopType}
             accountState={accountState}
             onUpdateAccountState={setAccountState}
-            onComplete={(vendor) => {
+            onComplete={(vendor, { resumed = false } = {}) => {
               setAccount(vendor);
+              // An unfinished draft was handed back rather than a fresh
+              // account, so pull in whatever the merchant had already saved.
+              // Without this they would be dropped into empty steps and would
+              // have to re-enter everything they got through last time.
+              if (resumed) {
+                VendorAPI.getProfile()
+                  .then((res) => {
+                    if (res.success) {
+                      setData(vendorToFormData(res.data));
+                      setPreviousSnapshotVendor(res.data);
+                      useUIStore.getState().showSnackbar(
+                        t('Welcome back — we restored your saved details.'),
+                        'success'
+                      );
+                    }
+                  })
+                  .catch(() => {});
+              }
               setStep(2);
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}

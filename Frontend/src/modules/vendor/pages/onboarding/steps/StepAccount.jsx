@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { AuthAPI } from '../../../../../services/api';
 import useAuthStore from '../../../../../store/useAuthStore';
 import useLanguageStore from '../../../../../store/useLanguageStore';
@@ -15,6 +16,7 @@ export default function StepAccount({
   onUpdateAccountState,
 }) {
   const { t } = useLanguageStore();
+  const navigate = useNavigate();
   const [phase, setPhase] = useState('form'); // 'form' | 'otp'
   const [name, setName] = useState(accountState?.name || '');
   const [phone, setPhone] = useState(accountState?.phone || '');
@@ -23,6 +25,10 @@ export default function StepAccount({
   const [errors, setErrors] = useState({});
   const [isLoading, setIsLoading] = useState(false);
   const [apiError, setApiError] = useState('');
+  // Set when the number already belongs to a submitted/approved merchant.
+  // That is not a validation error they can type their way out of, so it gets
+  // its own panel with a way through instead of a red line of text.
+  const [existingAccount, setExistingAccount] = useState(null);
 
   // Sync back to parent so back navigation preserves entered inputs
   useEffect(() => {
@@ -53,6 +59,7 @@ export default function StepAccount({
     if (!validateForm() || isLoading) return;
     setIsLoading(true);
     setApiError('');
+    setExistingAccount(null);
     try {
       await AuthAPI.sendOtp({ phone, purpose: 'signup', role: 'vendor' });
       setPhase('otp');
@@ -81,12 +88,21 @@ export default function StepAccount({
         shopType,
       });
       useAuthStore.getState().login(res.vendor, res.accessToken, res.refreshToken, 'vendor');
-      onComplete(res.vendor);
+      // `resumed` means the server handed back an unfinished draft rather than
+      // creating a new account. The wizard needs to know so it can reload what
+      // was already filled in instead of starting from blank fields.
+      onComplete(res.vendor, { resumed: Boolean(res.resumed) });
     } catch (err) {
-      const message = err.response?.data?.message || 'Failed to create account. Please try again.';
+      const data = err.response?.data;
+      if (data?.code === 'VENDOR_EXISTS' || data?.code === 'VENDOR_SUSPENDED') {
+        setExistingAccount({ code: data.code, message: data.message, applicationStatus: data.applicationStatus });
+        setApiError('');
+        return;
+      }
+      const message = data?.message || 'Failed to create account. Please try again.';
       setApiError(message);
       // A field the server rejected (e.g. name format) belongs on that field.
-      const field = err.response?.data?.field;
+      const field = data?.field;
       if (field) setErrors((prev) => ({ ...prev, [field]: message }));
       if (field) setPhase('form');
       useUIStore.getState().showSnackbar(message, 'error');
@@ -245,6 +261,29 @@ export default function StepAccount({
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '12px' }}>
               <span className="material-symbols-outlined" style={{ fontSize: '16px', color: '#ef4444' }}>error</span>
               <span style={{ fontSize: '13px', fontWeight: '600', color: '#ef4444' }}>{apiError}</span>
+            </div>
+          )}
+
+          {existingAccount && (
+            <div className="mt-3 rounded-2xl border border-amber-200 bg-amber-50 p-4">
+              <div className="flex items-start gap-2">
+                <span className="material-symbols-outlined text-[18px] text-amber-600">info</span>
+                <div className="flex-1">
+                  <p className="text-[13px] font-bold text-amber-900">{t('This number is already registered')}</p>
+                  <p className="mt-1 text-[12.5px] font-medium leading-snug text-amber-800">
+                    {existingAccount.message}
+                  </p>
+                </div>
+              </div>
+              {existingAccount.code === 'VENDOR_EXISTS' && (
+                <button
+                  type="button"
+                  onClick={() => navigate('/vendor-app/login', { state: { phone } })}
+                  className="mt-3 h-11 w-full cursor-pointer rounded-xl btn-primary-gradient text-[13px] font-bold text-white active:scale-[0.98]"
+                >
+                  {t('Log In to Continue')}
+                </button>
+              )}
             </div>
           )}
 
