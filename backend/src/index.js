@@ -17,6 +17,7 @@ import { startUnpaidOrderExpirySweep } from './utils/unpaidOrderExpiry.util.js';
 import './models/RewardConfig.js';
 import { assertQrSecretConfigured } from './utils/qr.util.js';
 import { seedCategories } from './utils/category.util.js';
+import { assertTestOtpSafe } from './utils/testOtp.util.js';
 
 const PORT = process.env.PORT || 5000;
 
@@ -27,6 +28,9 @@ try {
   logger.error(err.message);
   process.exit(1);
 }
+
+// Loud banner if every OTP in the platform is currently the fixed test code.
+assertTestOtpSafe({ log: logger });
 
 connectDB().then(() => {
   const httpServer = createServer(app);

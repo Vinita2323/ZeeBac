@@ -68,11 +68,18 @@ export default function WalletMonitorPage() {
     link.click();
   };
 
+  const money = (n) => `₹${Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+  const coins = (n) => `${Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })} coins`;
+
+  // Real money and cashback coins are counted separately, as the vendor wallet
+  // shows them. "Total Platform Float" used to add the two together and print
+  // the result with a rupee sign, so the headline figure was not an amount of
+  // money the platform actually holds.
   const stats = [
-    { label: 'Total Platform Float', value: `₹${(walletStats?.totalFloat || 0).toLocaleString()}`, icon: 'account_balance', color: 'text-primary', bg: 'bg-primary/10' },
-    { label: 'Pending Payouts', value: `₹${(walletStats?.pendingPayouts || 0).toLocaleString()}`, icon: 'schedule', color: 'text-orange-500', bg: 'bg-orange-500/10' },
-    { label: 'Today\'s Credits', value: `₹${(walletStats?.todaysCredits || 0).toLocaleString()}`, icon: 'arrow_downward', color: 'text-green-600', bg: 'bg-green-500/10' },
-    { label: 'Today\'s Debits', value: `₹${(walletStats?.todaysDebits || 0).toLocaleString()}`, icon: 'arrow_upward', color: 'text-red-600', bg: 'bg-red-500/10' },
+    { label: 'Real Money Held', value: money(walletStats?.totalRealMoney), sub: 'Cash earnings + purchased coins — withdrawable', icon: 'payments', color: 'text-emerald-600', bg: 'bg-emerald-500/10' },
+    { label: 'Cashback Coins', value: coins(walletStats?.totalCoins), sub: 'Earned + welcome coins — never withdrawable', icon: 'toll', color: 'text-amber-600', bg: 'bg-amber-500/10' },
+    { label: 'Pending Payouts', value: money(walletStats?.pendingPayouts), sub: 'Awaiting approval', icon: 'schedule', color: 'text-orange-500', bg: 'bg-orange-500/10' },
+    { label: 'Today\'s Credits', value: money(walletStats?.todaysCredits), sub: `Debits today: ${money(walletStats?.todaysDebits)}`, icon: 'arrow_downward', color: 'text-green-600', bg: 'bg-green-500/10' },
   ];
 
   return (
@@ -123,9 +130,63 @@ export default function WalletMonitorPage() {
             </div>
             <p className="text-[12px] font-bold text-on-surface-variant uppercase tracking-wider">{stat.label}</p>
             <h3 className="font-display text-[24px] font-black text-on-surface leading-none mt-1">{stat.value}</h3>
+            {stat.sub && <p className="text-[11px] text-on-surface-variant mt-1.5 leading-snug">{stat.sub}</p>}
           </div>
         ))}
       </div>
+
+      {/* What the two headline figures are made of */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="bg-white p-5 rounded-2xl border border-outline-variant/10 shadow-[0_2px_8px_rgba(0,0,0,0.02)]">
+          <div className="flex items-center gap-2 mb-3">
+            <span className="material-symbols-outlined text-[18px] text-emerald-600">payments</span>
+            <h3 className="font-title-lg font-bold text-on-surface text-[15px]">Real money</h3>
+          </div>
+          <div className="space-y-2 text-[13px]">
+            <div className="flex justify-between">
+              <span className="text-on-surface-variant">Cash earnings <span className="text-[11px]">(customer & B2B payments)</span></span>
+              <span className="font-mono font-bold text-on-surface">{money(walletStats?.cashEarnings)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-on-surface-variant">Purchased coins <span className="text-[11px]">(paid for — withdrawable)</span></span>
+              <span className="font-mono font-bold text-on-surface">{money(walletStats?.purchasedPoints)}</span>
+            </div>
+            <div className="flex justify-between pt-2 border-t border-outline-variant/15">
+              <span className="font-bold text-on-surface">Total</span>
+              <span className="font-mono font-black text-emerald-700">{money(walletStats?.totalRealMoney)}</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="bg-white p-5 rounded-2xl border border-outline-variant/10 shadow-[0_2px_8px_rgba(0,0,0,0.02)]">
+          <div className="flex items-center gap-2 mb-3">
+            <span className="material-symbols-outlined text-[18px] text-amber-600">toll</span>
+            <h3 className="font-title-lg font-bold text-on-surface text-[15px]">Cashback coins</h3>
+          </div>
+          <div className="space-y-2 text-[13px]">
+            <div className="flex justify-between">
+              <span className="text-on-surface-variant">Earned coins <span className="text-[11px]">(spent by customers in store)</span></span>
+              <span className="font-mono font-bold text-on-surface">{coins(walletStats?.earnedCoins)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-on-surface-variant">Welcome coins <span className="text-[11px]">(promotional grants)</span></span>
+              <span className="font-mono font-bold text-on-surface">{coins(walletStats?.welcomeCoins)}</span>
+            </div>
+            <div className="flex justify-between pt-2 border-t border-outline-variant/15">
+              <span className="font-bold text-on-surface">Total</span>
+              <span className="font-mono font-black text-amber-700">{coins(walletStats?.totalCoins)}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {walletStats?.unmigratedWallets > 0 && (
+        <div className="bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3 text-[12.5px] text-amber-900">
+          <strong>{walletStats.unmigratedWallets} wallet(s)</strong> predate the money/coins split and hold a combined
+          balance of {money(walletStats.unmigratedBalance)} that cannot be attributed to either column. They are counted
+          in neither figure above.
+        </div>
+      )}
 
       {/* Tabs & Table */}
       <div className="bg-white rounded-2xl border border-outline-variant/10 shadow-[0_2px_8px_rgba(0,0,0,0.02)] overflow-hidden flex flex-col">

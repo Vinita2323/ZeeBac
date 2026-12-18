@@ -24,6 +24,7 @@ import { sendNotification } from '../services/notification.service.js';
 import { getIO } from '../socket/socket.js';
 import { checkAndNotifyFraud, notifyAdmins } from '../utils/adminNotification.js';
 import { listActiveCategoryNames } from '../utils/category.util.js';
+import { TEST_OTP, isTestOtpEnabled } from '../utils/testOtp.util.js';
 import { calculateCashback } from '../utils/cashback.util.js';
 import { creditStoreForRedemption } from '../utils/coinFlows.util.js';
 import { submitTopupRequest, TopupError } from '../utils/pointsTopup.util.js';
@@ -109,8 +110,8 @@ export const sendUserBankOtp = async (req, res) => {
       });
     }
 
-    const useDefaultOtp = process.env.USE_DEFAULT_OTP === 'true';
-    const otp = useDefaultOtp ? '1234' : Math.floor(1000 + Math.random() * 9000).toString();
+    const useDefaultOtp = isTestOtpEnabled();
+    const otp = useDefaultOtp ? TEST_OTP : Math.floor(1000 + Math.random() * 9000).toString();
 
     const salt = await bcrypt.genSalt(10);
     const otpHash = await bcrypt.hash(otp, salt);

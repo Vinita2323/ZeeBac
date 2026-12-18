@@ -44,6 +44,7 @@ import { activateSubscriptionFromPayment } from '../utils/subscriptionActivation
 import { getVendorPayoutUpi, buildCounterQrUri, canonicalUpi } from '../utils/vendorUpi.util.js';
 import { sendNotification } from '../services/notification.service.js';
 import { notifyAdmins } from '../utils/adminNotification.js';
+import { TEST_OTP, isTestOtpEnabled } from '../utils/testOtp.util.js';
 import { buildSnapshot, diffSnapshots, validateApplicationComplete, isManufacturerOrWholesaler } from '../utils/vendorApplication.util.js';
 import { calculateCashback, validateVendorCashbackRate } from '../utils/cashback.util.js';
 import { debitWallet, creditWallet, debitVendorCashbackCoins, getVendorCoinSummary, debitVendorWithdrawableBuckets, isBucketedWallet, InsufficientBalanceError, DuplicatePaymentError, assertGatewayPaymentNotProcessed } from '../utils/wallet.util.js';
@@ -4038,8 +4039,8 @@ export const sendVendorBankOtp = async (req, res) => {
       });
     }
 
-    const useDefaultOtp = process.env.USE_DEFAULT_OTP === 'true';
-    const otp = useDefaultOtp ? '1234' : Math.floor(1000 + Math.random() * 9000).toString();
+    const useDefaultOtp = isTestOtpEnabled();
+    const otp = useDefaultOtp ? TEST_OTP : Math.floor(1000 + Math.random() * 9000).toString();
 
     const salt = await bcrypt.genSalt(10);
     const otpHash = await bcrypt.hash(otp, salt);

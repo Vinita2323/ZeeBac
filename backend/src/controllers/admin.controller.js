@@ -26,6 +26,10 @@ import { rechainScheduledSubscriptions } from '../utils/subscriptionQueue.util.j
 import { writeAudit } from '../utils/sellerSettlement.util.js';
 
 // ─── Dashboard Stats ───
+// Money rounded to paise. The dashboard sums several sources; rounding each
+// the same way keeps the totals from drifting by a paisa.
+const r2money = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
 export const getDashboardStats = async (req, res) => {
   try {
     const totalUsers = await User.countDocuments();
@@ -68,6 +72,33 @@ export const getDashboardStats = async (req, res) => {
     const totalPlatformBaseFee = Math.round((totalPlatformFees / 1.18) * 100) / 100;
     const totalWithdrawalGST = Math.round((totalPlatformFees - totalPlatformBaseFee) * 100) / 100;
 
+    // Extra-order fees: charged to vendors for every completed order past their
+    // plan's free limit, debited straight from the vendor wallet. These were
+    // taken but counted nowhere -- absent from totalPlatformFees (withdrawal
+    // fees only) and from totalGrossPlatformIncome -- so overage income was
+    // invisible on this dashboard. Reversals (refunded/returned orders) are
+    // netted off, otherwise the figure would overstate what the platform kept.
+    const extraOrderFeeAgg = await WalletTransaction.aggregate([
+      { $match: { category: { $in: ['extra_order_fee', 'extra_order_fee_reversal'] }, status: { $in: ['Success', 'Pending'] } } },
+      {
+        $group: {
+          _id: '$category',
+          total: { $sum: '$amount' },
+          count: { $sum: 1 },
+        },
+      },
+    ]);
+    const extraOrderFeeRow = extraOrderFeeAgg.find((r) => r._id === 'extra_order_fee');
+    const extraOrderReversalRow = extraOrderFeeAgg.find((r) => r._id === 'extra_order_fee_reversal');
+    const extraOrderFeesCharged = r2money(extraOrderFeeRow?.total || 0);
+    const extraOrderFeesReversed = r2money(extraOrderReversalRow?.total || 0);
+    const totalExtraOrderFees = r2money(extraOrderFeesCharged - extraOrderFeesReversed);
+    const totalExtraOrderFeeCount = (extraOrderFeeRow?.count || 0) - (extraOrderReversalRow?.count || 0);
+    // Same GST treatment as withdrawal fees and subscriptions: the charge the
+    // vendor pays is GST-inclusive.
+    const extraOrderFeeBase = r2money(totalExtraOrderFees / 1.18);
+    const extraOrderFeeGST = r2money(totalExtraOrderFees - extraOrderFeeBase);
+
     // Vendor Subscription Payments
     const subAgg = await SubscriptionPayment.aggregate([
       { $match: { paymentStatus: 'SUCCESS' } },
@@ -83,12 +114,12 @@ export const getDashboardStats = async (req, res) => {
     const pendingVendorsPayouts = await mongoose.model('WithdrawalRequest').countDocuments({ status: 'Pending' });
     const totalPendingPayouts = pendingUsers + pendingVendorsPayouts;
 
-    // Total GST across platform (Fees + Subscriptions)
-    const totalGSTCollected = Math.round((totalWithdrawalGST + totalSubscriptionGST) * 100) / 100;
+    // Total GST across platform (Withdrawal fees + Subscriptions + Extra-order fees)
+    const totalGSTCollected = r2money(totalWithdrawalGST + totalSubscriptionGST + extraOrderFeeGST);
     // Total Net Platform Earnings (Excluding GST)
-    const totalNetPlatformRevenue = Math.round((totalPlatformBaseFee + totalSubscriptionBase) * 100) / 100;
-    // Total Gross Inflow to Platform (Fees + Subscriptions)
-    const totalGrossPlatformIncome = Math.round((totalPlatformFees + totalSubscriptionRevenue) * 100) / 100;
+    const totalNetPlatformRevenue = r2money(totalPlatformBaseFee + totalSubscriptionBase + extraOrderFeeBase);
+    // Total Gross Inflow to Platform (Withdrawal fees + Subscriptions + Extra-order fees)
+    const totalGrossPlatformIncome = r2money(totalPlatformFees + totalSubscriptionRevenue + totalExtraOrderFees);
 
     // Multi-period Sales & Collections with Cash vs Digital breakdown (IST based)
     const now = new Date();
@@ -234,6 +265,12 @@ export const getDashboardStats = async (req, res) => {
         totalSubscriptionCount,
         totalSubscriptionBase,
         totalSubscriptionGST,
+        totalExtraOrderFees,
+        totalExtraOrderFeeCount,
+        extraOrderFeesCharged,
+        extraOrderFeesReversed,
+        extraOrderFeeBase,
+        extraOrderFeeGST,
         totalGSTCollected,
         totalNetPlatformRevenue,
         totalGrossPlatformIncome,
@@ -1213,8 +1250,41 @@ export const getVendorCategoryBreakdown = async (req, res) => {
 
 export const getWalletStats = async (req, res) => {
   try {
-    const floatResult = await Wallet.aggregate([{ $group: { _id: null, total: { $sum: "$balance" } } }]);
-    const totalFloat = floatResult[0]?.total || 0;
+    // "Float" on its own mixed real money with cashback coins and printed the
+    // sum with a rupee sign, so the headline number was not an amount of money.
+    // Split the same way the vendor wallet already shows it:
+    //   money  = cashEarnings + purchasedPoints  (withdrawable)
+    //   coins  = earnedCoins + welcomeCoins      (cashback only, never money)
+    // Wallets not yet migrated to buckets (bucketsVersion 0) have no split to
+    // report, so they are surfaced separately instead of being guessed at.
+    const floatResult = await Wallet.aggregate([
+      {
+        $group: {
+          _id: null,
+          total: { $sum: '$balance' },
+          cashEarnings: { $sum: { $ifNull: ['$cashEarnings', 0] } },
+          purchasedPoints: { $sum: { $ifNull: ['$purchasedPoints', 0] } },
+          earnedCoins: { $sum: { $ifNull: ['$earnedCoins', 0] } },
+          welcomeCoins: { $sum: { $ifNull: ['$welcomeCoins', 0] } },
+          unmigratedBalance: {
+            $sum: { $cond: [{ $gte: [{ $ifNull: ['$bucketsVersion', 0] }, 1] }, 0, { $ifNull: ['$balance', 0] }] },
+          },
+          unmigratedWallets: {
+            $sum: { $cond: [{ $gte: [{ $ifNull: ['$bucketsVersion', 0] }, 1] }, 0, 1] },
+          },
+        },
+      },
+    ]);
+    const f = floatResult[0] || {};
+    const totalFloat = r2money(f.total || 0);
+    const cashEarnings = r2money(f.cashEarnings);
+    const purchasedPoints = r2money(f.purchasedPoints);
+    const earnedCoins = r2money(f.earnedCoins);
+    const welcomeCoins = r2money(f.welcomeCoins);
+    const totalRealMoney = r2money(cashEarnings + purchasedPoints);
+    const totalCoins = r2money(earnedCoins + welcomeCoins);
+    const unmigratedBalance = r2money(f.unmigratedBalance);
+    const unmigratedWallets = f.unmigratedWallets || 0;
 
     const today = new Date();
     today.setHours(0, 0, 0, 0);
@@ -1243,7 +1313,23 @@ export const getWalletStats = async (req, res) => {
 
     res.status(200).json({
       success: true,
-      data: { totalFloat, todaysCredits, todaysDebits, pendingPayouts }
+      data: {
+        totalFloat,
+        todaysCredits,
+        todaysDebits,
+        pendingPayouts,
+        // Real money the platform is holding, and what of it is withdrawable.
+        totalRealMoney,
+        cashEarnings,
+        purchasedPoints,
+        // Cashback coins. A liability in coins, not rupees — never shown with ₹.
+        totalCoins,
+        earnedCoins,
+        welcomeCoins,
+        // Legacy wallets with no bucket split yet.
+        unmigratedBalance,
+        unmigratedWallets,
+      }
     });
   } catch (error) {
     logger.error(`Error in getWalletStats: ${error.message}`);

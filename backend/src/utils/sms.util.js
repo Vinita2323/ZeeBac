@@ -1,4 +1,5 @@
 import logger from './logger.js';
+import { isTestOtpEnabled } from './testOtp.util.js';
 
 // Sends a 4-digit OTP via SMS India Hub's pushsms gateway.
 //
@@ -32,9 +33,9 @@ const buildMessage = (otp) => {
 };
 
 export const sendOtpSms = async (phone, otp) => {
-  // Matches auth.controller's useTestOtp(): in production the real gateway is
-  // always used, so a stale USE_DEFAULT_OTP never silently stops OTP delivery.
-  if (process.env.USE_DEFAULT_OTP === 'true' && process.env.NODE_ENV !== 'production') {
+  // Matches isTestOtpEnabled(): while the fixed test OTP is on there is nothing
+  // worth sending, in any environment. assertTestOtpSafe() warns at boot.
+  if (isTestOtpEnabled()) {
     logger.warn(`[OTP] Default OTP mode enabled — OTP for ${phone}: ${otp}`);
     return { delivered: true, dev: true };
   }

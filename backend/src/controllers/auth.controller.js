@@ -12,12 +12,7 @@ import logger from '../utils/logger.js';
 import DeliveryPartner from '../models/DeliveryPartner.js';
 import { restoreAccount, anonymiseCustomer, isDeletionActive } from '../utils/accountDeletion.util.js';
 import { notifyAdminsOfNewUser } from '../utils/adminNotification.js';
-
-// The fixed test OTP is a development convenience only. Honouring it in
-// production would let anyone sign in to any number with '1234', so the flag is
-// ignored outside development however the environment is configured.
-const useTestOtp = () =>
-  process.env.USE_DEFAULT_OTP === 'true' && process.env.NODE_ENV !== 'production';
+import { TEST_OTP, isTestOtpEnabled } from '../utils/testOtp.util.js';
 
 // 1. Send OTP
 export const sendOtp = async (req, res) => {
@@ -66,8 +61,8 @@ export const sendOtp = async (req, res) => {
     }
 
     // Generate OTP: if USE_DEFAULT_OTP=true, use '1234', else generate random 4-digit OTP
-    const useDefaultOtp = useTestOtp();
-    const otp = useDefaultOtp ? '1234' : Math.floor(1000 + Math.random() * 9000).toString();
+    const useDefaultOtp = isTestOtpEnabled();
+    const otp = useDefaultOtp ? TEST_OTP : Math.floor(1000 + Math.random() * 9000).toString();
 
     const salt = await bcrypt.genSalt(10);
     const otpHash = await bcrypt.hash(otp, salt);
@@ -93,8 +88,8 @@ export const sendOtp = async (req, res) => {
 
 // Internal helper to verify OTP
 export const verifyOtpOnly = async (phone, otp, purpose, role) => {
-  const useDefaultOtp = useTestOtp();
-  if (useDefaultOtp && otp === '1234') {
+  const useDefaultOtp = isTestOtpEnabled();
+  if (useDefaultOtp && String(otp || '').trim() === TEST_OTP) {
     return true;
   }
 

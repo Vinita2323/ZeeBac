@@ -30,12 +30,13 @@ import { getIO } from '../socket/index.js';
 import { haversineDistanceMeters } from '../utils/geo.util.js';
 import { enrichOrderItems } from '../utils/orderItemEnricher.util.js';
 import { distanceKmBetween } from '../utils/geo.util.js';
+import { TEST_OTP, isTestOtpEnabled } from '../utils/testOtp.util.js';
 
-// Handover codes: a fixed test code is accepted outside production only, so
-// local and staging runs stay easy to drive while live orders cannot be closed
-// without the real code from the store or the customer.
-const TEST_OTP = '1234';
-const ALLOW_TEST_OTP = process.env.NODE_ENV !== 'production';
+// Handover codes: the shared test code is accepted whenever USE_DEFAULT_OTP is
+// on, matching every other OTP in the platform. Read per request, not captured
+// at import time, so flipping the flag does not need a code change to take
+// effect in a fresh process.
+const ALLOW_TEST_OTP_FN = isTestOtpEnabled;
 
 // Product fields a rider needs to identify an item at the pickup counter.
 const RIDER_ITEM_POPULATE = 'image images sku unit variant brandName';
@@ -1533,7 +1534,7 @@ export const updateDeliveryOrderStatus = async (req, res) => {
         const isOtpValid =
           (expectedPickupOtp && enteredPickupOtp === expectedPickupOtp) ||
           (legacyPickupCode && enteredPickupOtp === legacyPickupCode) ||
-          (ALLOW_TEST_OTP && enteredPickupOtp === TEST_OTP);
+          (ALLOW_TEST_OTP_FN() && enteredPickupOtp === TEST_OTP);
 
         if (!isOtpValid) {
           return res.status(400).json({
@@ -1641,7 +1642,7 @@ export const updateDeliveryOrderStatus = async (req, res) => {
       const isDeliveryOtpValid =
         (expectedDeliveryOtp && enteredDeliveryOtp === expectedDeliveryOtp) ||
         (legacyDeliveryCode && enteredDeliveryOtp === legacyDeliveryCode) ||
-        (ALLOW_TEST_OTP && enteredDeliveryOtp === TEST_OTP);
+        (ALLOW_TEST_OTP_FN() && enteredDeliveryOtp === TEST_OTP);
 
       if (!isDeliveryOtpValid) {
         return res.status(400).json({
