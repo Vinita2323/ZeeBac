@@ -107,9 +107,9 @@ export default function DeliveryLoginScreen() {
   };
 
   return (
-    <div className="mesh-gradient min-h-screen flex flex-col justify-between p-4 sm:p-6 text-on-surface">
+    <div className="mesh-gradient min-h-screen flex flex-col justify-center gap-6 p-4 sm:p-6 text-on-surface">
       {/* Top Brand Header */}
-      <div className="pt-8 text-center space-y-2">
+      <div className="text-center space-y-2">
         <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-primary via-purple-700 to-indigo-800 text-white flex items-center justify-center mx-auto shadow-lg shadow-primary/25">
           <span className="material-symbols-outlined text-[32px]">two_wheeler</span>
         </div>
@@ -119,6 +119,26 @@ export default function DeliveryLoginScreen() {
         <p className="text-[13px] text-slate-500 font-medium">
           Deliver orders, earn per trip, and track routes
         </p>
+      </div>
+
+      {/* What the partner gets. The page is a flex column with
+          justify-between, so with only a header and a card it left a tall
+          empty band down the middle of the screen. */}
+      <div className="max-w-[420px] w-full mx-auto grid grid-cols-3 gap-2 py-4">
+        {[
+          { icon: 'payments', title: 'Earn per trip', sub: 'Paid for every delivery' },
+          { icon: 'schedule', title: 'Flexible slots', sub: 'Book the hours you want' },
+          { icon: 'account_balance_wallet', title: 'Fast payouts', sub: 'Straight to your account' },
+        ].map((f) => (
+          <div
+            key={f.title}
+            className="bg-white/70 backdrop-blur-sm border border-white/60 rounded-2xl px-2 py-3 text-center shadow-sm"
+          >
+            <span className="material-symbols-outlined text-[22px] text-primary">{f.icon}</span>
+            <p className="text-[11.5px] font-black text-slate-800 mt-1 leading-tight">{f.title}</p>
+            <p className="text-[10px] text-slate-500 leading-snug mt-0.5">{f.sub}</p>
+          </div>
+        ))}
       </div>
 
       {/* Main Card */}

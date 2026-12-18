@@ -10,35 +10,54 @@ export default function AdminSidebar({ isCollapsed, onToggleCollapse, onMobileCl
   const location = useLocation();
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const [openTicketsCount, setOpenTicketsCount] = useState(0);
+  // Applications waiting on an admin decision, shown as badges on Vendors and
+  // Delivery Partners so a new registration is visible without opening a page.
+  const [pendingVendorCount, setPendingVendorCount] = useState(0);
+  const [pendingRiderCount, setPendingRiderCount] = useState(0);
   const [openGroups, setOpenGroups] = useState({});
   const [pageSearch, setPageSearch] = useState('');
 
   useEffect(() => {
-    const fetchOpenTickets = async () => {
+    let cancelled = false;
+
+    const fetchCounts = async () => {
       try {
         const res = await AdminAPI.getDashboardStats();
-        if (res.success && res.data?.openSupportTickets) {
-          setOpenTicketsCount(res.data.openSupportTickets);
-        } else {
-          setOpenTicketsCount(0);
-        }
-      } catch (e) {}
+        if (cancelled) return;
+        const data = res.success ? res.data || {} : {};
+        setOpenTicketsCount(Number(data.openSupportTickets) || 0);
+        setPendingVendorCount(Number(data.pendingVendorApplications) || 0);
+        setPendingRiderCount(Number(data.pendingRiderApplications) || 0);
+      } catch {
+        // Leave the last known counts alone: a transient failure should not
+        // flash the badges away as if the queues had been cleared.
+      }
     };
-    fetchOpenTickets();
+
+    fetchCounts();
+
+    // Refreshed on a timer as well as on navigation, so a registration that
+    // arrives while an admin sits on one page still shows up.
+    const id = setInterval(fetchCounts, 60000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
   }, [location.pathname]);
 
   const navItems = [
     { label: 'Dashboard', icon: 'dashboard', path: '/admin' },
     { label: 'Users', icon: 'group', path: '/admin/users' },
-    { label: 'Vendors', icon: 'storefront', path: '/admin/vendors' },
+    { label: 'Vendors', icon: 'storefront', path: '/admin/vendors', badge: pendingVendorCount > 0 ? pendingVendorCount : null },
     { label: 'Vendor Settlements', icon: 'account_balance', path: '/admin/seller-settlements' },
     { label: 'Zeebac Coins', icon: 'toll', path: '/admin/coins' },
     {
       label: 'Delivery Partners',
       icon: 'two_wheeler',
       path: '/admin/delivery-partners',
+      badge: pendingRiderCount > 0 ? pendingRiderCount : null,
       children: [
-        { label: 'All Partners', icon: 'groups', path: '/admin/delivery-partners' },
+        { label: 'All Partners', icon: 'groups', path: '/admin/delivery-partners', badge: pendingRiderCount > 0 ? pendingRiderCount : null },
         { label: 'Deposits & Payouts', icon: 'account_balance_wallet', path: '/admin/rider-settlements' },
         { label: 'Rider Cash Ledger', icon: 'payments', path: '/admin/rider-cash-ledger' },
         { label: 'Rider Earnings', icon: 'savings', path: '/admin/rider-earnings' },
@@ -226,13 +245,23 @@ export default function AdminSidebar({ isCollapsed, onToggleCollapse, onMobileCl
                       <span className={`font-title-md text-[13px] ${childActive ? 'font-bold' : 'font-medium'}`}>
                         {item.label}
                       </span>
+                      {item.badge ? (
+                        <span className="ml-auto bg-amber-500 text-white text-[10px] font-black px-1.5 py-0.5 rounded-full shadow-sm leading-none">
+                          {item.badge}
+                        </span>
+                      ) : null}
                       <span
-                        className={`material-symbols-outlined text-[18px] ml-auto transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`}
+                        className={`material-symbols-outlined text-[18px] ${item.badge ? 'ml-1.5' : 'ml-auto'} transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`}
                       >
                         expand_more
                       </span>
                     </>
                   )}
+                  {isCollapsed && item.badge ? (
+                    <span className="absolute top-1 right-1 bg-amber-500 text-white text-[10px] font-black px-1.5 py-0.5 rounded-full shadow-sm leading-none">
+                      {item.badge}
+                    </span>
+                  ) : null}
                 </button>
                 {!isCollapsed && isOpen && (
                   <div className="ml-5 pl-3 border-l border-[#cbbedf] space-y-1">
@@ -255,6 +284,11 @@ export default function AdminSidebar({ isCollapsed, onToggleCollapse, onMobileCl
                             {child.icon}
                           </span>
                           <span className="font-title-md text-[12.5px]">{child.label}</span>
+                          {child.badge ? (
+                            <span className="ml-auto bg-amber-500 text-white text-[10px] font-black px-1.5 py-0.5 rounded-full shadow-sm leading-none">
+                              {child.badge}
+                            </span>
+                          ) : null}
                         </button>
                       );
                     })}
@@ -291,13 +325,16 @@ export default function AdminSidebar({ isCollapsed, onToggleCollapse, onMobileCl
                   {item.label}
                 </span>
               )}
-              {item.label === 'Support' && openTicketsCount > 0 && (
+              {/* Was `item.label === 'Support'`, but the item is labelled
+                  'Support Tickets', so the badge never rendered for anything.
+                  Driven by item.badge now, which every item can set. */}
+              {item.badge ? (
                 <span className={`${
                   isCollapsed ? 'absolute top-1 right-1' : 'ml-auto'
                 } bg-amber-500 text-white text-[10px] font-black px-1.5 py-0.5 rounded-full shadow-sm leading-none`}>
-                  {openTicketsCount}
+                  {item.badge}
                 </span>
-              )}
+              ) : null}
             </button>
           );
         }))}

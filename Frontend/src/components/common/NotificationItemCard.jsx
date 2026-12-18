@@ -46,6 +46,8 @@ const ADMIN_TYPE_STYLES = {
   HIGH_VALUE_REQUEST: { icon: 'priority_high', color: '#dc2626' },
   SUPPORT_TICKET: { icon: 'support_agent', color: '#2563eb' },
   VENDOR_KYC: { icon: 'storefront', color: '#059669' },
+  RIDER_KYC: { icon: 'two_wheeler', color: '#7c3aed' },
+  NEW_USER: { icon: 'person_add', color: '#0891b2' },
   PAYOUT_REQUEST: { icon: 'payments', color: '#d97706' },
 };
 
@@ -348,7 +350,11 @@ export default function NotificationItemCard({ notif, onMarkAsRead, onCardClick,
   // 3. CARD 3: SUBSCRIPTION ACTIVE / SYSTEM / ADMIN ALERT / REGULAR NOTIFICATION
   const adminStyle = ADMIN_TYPE_STYLES[notif.type];
   const accentColor = adminStyle?.color || '#7c3aed';
-  const iconName = notif.icon || adminStyle?.icon || 'info';
+  // The per-type icon wins over the stored one: notifyAdmins stamps every admin
+  // notification with the same generic 'admin_panel_settings', which meant this
+  // map never actually applied and KYC, fraud and signup alerts all looked
+  // identical. Types not in the map still fall back to whatever was stored.
+  const iconName = adminStyle?.icon || notif.icon || 'info';
   const isAdminType = Boolean(adminStyle);
 
   return (

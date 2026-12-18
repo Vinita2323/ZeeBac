@@ -11,6 +11,7 @@ import { sendOtpSms } from '../utils/sms.util.js';
 import logger from '../utils/logger.js';
 import DeliveryPartner from '../models/DeliveryPartner.js';
 import { restoreAccount, anonymiseCustomer, isDeletionActive } from '../utils/accountDeletion.util.js';
+import { notifyAdminsOfNewUser } from '../utils/adminNotification.js';
 
 // The fixed test OTP is a development convenience only. Honouring it in
 // production would let anyone sign in to any number with '1234', so the flag is
@@ -227,7 +228,13 @@ export const customerLogin = async (req, res) => {
           logger.warn(`[customerLogin] Referral tracking error: ${refErr.message}`);
         }
       }
-      logger.info(`[customerLogin] Instant account auto-created for new customer: ${phone} (${zeebacId})`);
+      logger.info(`[customerLogin] Account created for new customer: ${phone} (${zeebacId})`);
+
+      // This is the path the app registers through, so without it a new user
+      // raised no admin alert at all.
+      notifyAdminsOfNewUser(user).catch((e) =>
+        logger.error(`notifyAdmins (customer register) failed: ${e.message}`)
+      );
     } else if (inputName?.trim() && (user.name?.startsWith('User ') || !user.name)) {
       user.name = inputName.trim();
       await user.save();

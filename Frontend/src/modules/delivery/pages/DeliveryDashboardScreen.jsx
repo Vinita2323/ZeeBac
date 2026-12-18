@@ -3,6 +3,9 @@ import { useNavigate } from 'react-router-dom';
 import { DeliveryAPI, OrderAPI, getMediaUrl } from '../../../services/api';
 import useDeliveryStore from '../../../store/useDeliveryStore';
 import DeliveryTopBar from '../components/DeliveryTopBar';
+import DeliveryBottomNav from '../components/DeliveryBottomNav';
+import reverseGeocode from '../../../utils/reverseGeocode';
+import { calculateDistance } from '../../../utils/distance';
 import OrderItemRow from '../components/OrderItemRow';
 import { toast } from 'react-hot-toast';
 import { getSocket } from '../../../services/socket';
@@ -218,6 +221,13 @@ export default function DeliveryDashboardScreen() {
 
   // Rider location coordinates (Default Indore Central)
   const [riderCoords, setRiderCoords] = useState({ lat: 22.7176, lng: 75.8720 });
+  // Whereabouts resolved from GPS, so the header reports where the rider
+  // actually is instead of a hardcoded locality name.
+  const [currentArea, setCurrentArea] = useState('');
+  const [isLocatingArea, setIsLocatingArea] = useState(false);
+  // Coordinates the area name was last resolved for, so a stationary rider
+  // does not re-query the geocoder on every GPS tick.
+  const lastGeocodedRef = useRef(null);
   const watchIdRef = useRef(null);
 
   // OTP Input references
@@ -410,6 +420,54 @@ export default function DeliveryDashboardScreen() {
       }
     };
   }, [isOnline]);
+
+  // Resolve the GPS fix into an area name. Nominatim asks for at most one
+  // request a second, and a rider on a bike produces a fix every few seconds,
+  // so this only re-queries after a real move (300m) and never more than once
+  // a minute.
+  useEffect(() => {
+    if (!riderCoords?.lat || !riderCoords?.lng) return;
+
+    const last = lastGeocodedRef.current;
+    if (last) {
+      const movedKm = Number(calculateDistance(last.lat, last.lng, riderCoords.lat, riderCoords.lng)) || 0;
+      if (movedKm < 0.3 && Date.now() - last.at < 60000) return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      setIsLocatingArea(true);
+      try {
+        const place = await reverseGeocode(riderCoords.lat, riderCoords.lng, { signal: controller.signal });
+        const name = place.area || place.city;
+        if (name) {
+          setCurrentArea(name);
+          lastGeocodedRef.current = { lat: riderCoords.lat, lng: riderCoords.lng, at: Date.now() };
+        }
+      } catch {
+        // Offline, rate-limited or no match: keep the last known area rather
+        // than blanking a name the rider is reading.
+      } finally {
+        setIsLocatingArea(false);
+      }
+    }, 1200);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [riderCoords]);
+
+  // One-shot fix on open, so the area shows before the rider goes online (the
+  // continuous watch below only runs while online).
+  useEffect(() => {
+    if (!('geolocation' in navigator)) return;
+    navigator.geolocation.getCurrentPosition(
+      (pos) => setRiderCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+      (err) => console.warn('Initial geolocation unavailable:', err.message),
+      { enableHighAccuracy: false, maximumAge: 300000, timeout: 10000 }
+    );
+  }, []);
 
   // 1-Tap Book Current Gig Slot
   const handleBookCurrentGig = () => {
@@ -783,15 +841,26 @@ export default function DeliveryDashboardScreen() {
               title="Change Delivery Zone"
             >
               <span className="material-symbols-outlined text-[15px] text-emerald-600">near_me</span>
-              <span>{riderDetails?.workingZone || 'Gomti Nagar'}</span>
-              <span className="text-[10px] text-amber-600 bg-amber-50 px-1.5 py-0.2 rounded font-black">🔥</span>
+              {/* The rider's chosen zone, else wherever GPS says they are.
+                  It used to fall back to a hardcoded 'Gomti Nagar', which told
+                  every rider in the country they were in one Lucknow suburb. */}
+              <span>
+                {riderDetails?.workingZone || currentArea || (isLocatingArea ? 'Locating…' : 'Set working area')}
+              </span>
+              {!riderDetails?.workingZone && currentArea && (
+                <span className="text-[9px] text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded font-black">GPS</span>
+              )}
               <span className="material-symbols-outlined text-[14px] text-slate-400">expand_more</span>
             </button>
 
             {/* Live GPS & Zone Badge */}
             <div className="absolute bottom-3 left-4 bg-white/95 backdrop-blur-xs px-3 py-1 rounded-full text-[10px] font-black text-slate-700 shadow-xs flex items-center gap-1.5 border border-slate-200">
               <span className={`w-2 h-2 rounded-full ${isOnline ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'}`} />
-              <span>{isOnline ? `GPS Active • ${riderDetails?.workingZone || riderDetails?.city || 'Gomti Nagar'}` : 'GPS Idle • Offline'}</span>
+              <span>
+                {isOnline
+                  ? `GPS Active • ${currentArea || riderDetails?.workingZone || riderDetails?.city || (isLocatingArea ? 'Locating…' : 'Area unknown')}`
+                  : `GPS Idle • ${currentArea ? `Last seen in ${currentArea}` : 'Offline'}`}
+              </span>
             </div>
           </div>
         </div>
@@ -2473,6 +2542,10 @@ export default function DeliveryDashboardScreen() {
           </div>
         </div>
       )}
+
+      {/* Bottom Nav — the home screen was the one rider page without it, so
+          there was no way back to Gigs, Pocket or Updates from here. */}
+      <DeliveryBottomNav />
     </div>
   );
 }

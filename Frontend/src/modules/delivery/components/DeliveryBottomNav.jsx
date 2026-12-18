@@ -75,6 +75,7 @@ export default function DeliveryBottomNav() {
     { label: 'Pocket', icon: 'account_balance_wallet', path: '/delivery/earnings' },
     { label: 'Gigs', icon: 'event_available', path: '/delivery/gigs' },
     { label: 'Updates', icon: 'notifications', path: '/delivery/updates' },
+    { label: 'Profile', icon: 'person', path: '/delivery/profile' },
   ];
 
   return (

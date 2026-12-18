@@ -4,7 +4,7 @@ import Referral from '../models/Referral.js';
 import CashbackRule from '../models/CashbackRule.js';
 import { SHOP_TYPE_MIN_RATES } from '../utils/cashback.util.js';
 import { verifyOtpOnly } from './auth.controller.js';
-import { notifyAdmins } from '../utils/adminNotification.js';
+import { notifyAdmins, notifyAdminsOfNewUser } from '../utils/adminNotification.js';
 import { sendTokens } from '../utils/token.utils.js';
 import logger from '../utils/logger.js';
 import { validatePersonName, validateIndianMobile, validateEmailAddress } from '../utils/documentValidators.js';
@@ -111,6 +111,10 @@ export const customerSignup = async (req, res) => {
     await user.save();
 
     logger.info(`[customerSignup] Success: User created with ID ${user._id}`);
+
+    notifyAdminsOfNewUser(user).catch((e) =>
+      logger.error(`notifyAdmins (customer signup) failed: ${e.message}`)
+    );
     res.status(201).json({
       success: true,
       accessToken: tokens.accessToken,
@@ -222,6 +226,18 @@ export const vendorRegister = async (req, res) => {
     await vendor.save();
 
     logger.info(`[vendorRegister] Success: Vendor account created with ID ${vendor._id}`);
+
+    // Tell the admins a new merchant signed up. notifyAdmins was imported here
+    // but never called, so a brand-new vendor account raised nothing at all --
+    // admins only heard about it later, if and when the onboarding wizard was
+    // finished and submitApplication fired. Not awaited: a notification problem
+    // must never fail the registration that has already been written.
+    notifyAdmins(
+      'VENDOR_KYC',
+      'New Vendor Registered',
+      `${vendor.ownerName} (${vendor.phone}) created a merchant account${vendor.businessType ? ` as a ${vendor.businessType}` : ''} and has started onboarding.`,
+      { referenceId: vendor._id, referenceType: 'vendor', url: `/admin/vendors/${vendor._id}` }
+    ).catch((e) => logger.error(`notifyAdmins (vendor register) failed: ${e.message}`));
 
     res.status(201).json({
       success: true,

@@ -217,6 +217,11 @@ export const sendNotification = async ({
       }
       logger.info(`FCM: Sent to ${response.successCount}/${fcmTokens.length} devices`);
     }
+
+    // Returned so a caller can tell a stored notification from a swallowed
+    // failure. Nothing comes back from the catch below, which is how
+    // notifyAdmins reports a partial delivery instead of a false success.
+    return notification;
   } catch (error) {
     // Notification failure should NOT break the main flow
     logger.error(`sendNotification error: ${error.message}`);

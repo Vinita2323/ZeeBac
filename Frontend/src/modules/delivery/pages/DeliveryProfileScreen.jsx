@@ -7,6 +7,7 @@ import { validateVehicleNo, validateUpi } from '../../../utils/documentValidator
 import { playDeliveryOrderAlarm } from '../../../utils/voiceUtils';
 import LogoutConfirmModal from '../../../components/common/LogoutConfirmModal';
 import DeleteAccountModal from '../../../components/common/DeleteAccountModal';
+import DeliveryBottomNav from '../components/DeliveryBottomNav';
 
 import useSupportConfig, { toTelHref } from '../../../hooks/useSupportConfig';
 
@@ -111,7 +112,7 @@ export default function DeliveryProfileScreen() {
   const riderId = rider?.riderId || rider?.zeebacId || `ZBD-${(rider?._id || '1001').slice(-6).toUpperCase()}`;
 
   return (
-    <div className="min-h-screen bg-[#f5f6f8] text-slate-900 pb-20 font-sans">
+    <div className="min-h-screen bg-[#f5f6f8] text-slate-900 pb-24 font-sans">
       {/* ─── Top Bar with Back Arrow ─── */}
       <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md px-4 py-3 border-b border-slate-100 flex items-center justify-between shadow-2xs">
         <button
@@ -582,6 +583,9 @@ export default function DeliveryProfileScreen() {
           navigate('/delivery/login');
         }}
       />
+
+      {/* Bottom Nav */}
+      <DeliveryBottomNav />
     </div>
   );
 }

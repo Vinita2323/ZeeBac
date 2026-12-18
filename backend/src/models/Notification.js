@@ -14,7 +14,7 @@ const notificationSchema = new mongoose.Schema(
     type: {
       type: String,
       required: true,
-      enum: ['approval', 'credit', 'cashback_credited', 'referral', 'system', 'promotion', 'VENDOR_KYC', 'RIDER_KYC', 'FRAUD_ALERT', 'SUPPORT_TICKET', 'PAYOUT_REQUEST', 'HIGH_VALUE_REQUEST', 'INVENTORY_EXPIRY_ALERT', 'rider_order', 'rider_payout', 'rider_account', 'rider_cash', 'announcement', 'admin_message'],
+      enum: ['approval', 'credit', 'cashback_credited', 'referral', 'system', 'promotion', 'VENDOR_KYC', 'RIDER_KYC', 'NEW_USER', 'FRAUD_ALERT', 'SUPPORT_TICKET', 'PAYOUT_REQUEST', 'HIGH_VALUE_REQUEST', 'INVENTORY_EXPIRY_ALERT', 'rider_order', 'rider_payout', 'rider_account', 'rider_cash', 'announcement', 'admin_message'],
     },
     title: {
       type: String,
@@ -32,8 +32,15 @@ const notificationSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
     },
     referenceType: {
+      // Deliberately not an enum. It is a free-text hint saying what
+      // referenceId points at, used only for deep-linking. The old enum listed
+      // 9 values while the code was already sending 'DeliveryPartner',
+      // 'Cashout', 'WithdrawalRequest', 'B2BInvoice', 'Manual' and 'User' --
+      // every one of those notifications failed validation and was dropped,
+      // which is why new-rider alerts never reached the admins. A list that has
+      // to be kept in step with every call site is a trap for a field nothing
+      // validates against.
       type: String,
-      enum: ['transaction', 'Transaction', 'cashback_request', 'vendor', 'referral', 'conversation', 'product', 'order', 'Order', null],
     },
     isRead: {
       type: Boolean,

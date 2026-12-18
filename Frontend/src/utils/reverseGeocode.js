@@ -31,6 +31,11 @@ const buildStreetAddress = (a = {}) => {
     .join(', ');
 };
 
+/** The locality a rider would name if asked "which area are you in?". */
+const pickArea = (a = {}) =>
+  a.suburb || a.neighbourhood || a.city_district || a.residential ||
+  a.village || a.town || a.hamlet || a.county || '';
+
 const pickCity = (a = {}) =>
   a.city || a.town || a.municipality || a.village || a.county || a.state_district || '';
 
@@ -43,7 +48,7 @@ const cleanPlace = (v) =>
     .trim();
 
 /**
- * @returns {Promise<{fullAddress, landmark, city, state, pincode, displayName, country}>}
+ * @returns {Promise<{fullAddress, landmark, area, city, state, pincode, displayName, country}>}
  * @throws  when the lookup fails or returns no address — callers must surface
  *          that, never silently substitute placeholder data.
  */
@@ -69,6 +74,7 @@ export async function reverseGeocode(lat, lng, { signal } = {}) {
   return {
     fullAddress: buildStreetAddress(a) || json.display_name || '',
     landmark: (a.amenity || a.shop || a.building || '').trim(),
+    area: cleanPlace(pickArea(a)),
     city: cleanPlace(pickCity(a)),
     state: cleanPlace(a.state || a.region || ''),
     pincode: String(a.postcode || '').replace(/\D/g, '').slice(0, 6),

@@ -12,6 +12,7 @@ import { getMaxUnpaidDues, refreshVendorDuesState } from '../utils/orderDues.uti
 import SubscriptionPayment from '../models/SubscriptionPayment.js';
 import SupportTicket from '../models/SupportTicket.js';
 import Order from '../models/Order.js';
+import DeliveryPartner from '../models/DeliveryPartner.js';
 import Review from '../models/Review.js';
 import logger from '../utils/logger.js';
 import { enrichOrderItems } from '../utils/orderItemEnricher.util.js';
@@ -31,6 +32,16 @@ export const getDashboardStats = async (req, res) => {
     const totalVendors = await Vendor.countDocuments();
     const pendingVendors = await Vendor.countDocuments({ status: 'Pending' });
     const openSupportTickets = await SupportTicket.countDocuments({ status: { $in: ['Open', 'In Progress'] } });
+
+    // KYC queues, for the sidebar badges. These count applications actually
+    // waiting on an admin decision -- not Vendor.status, which starts at
+    // 'Pending' for every signup including ones that never submitted anything.
+    const pendingVendorApplications = await Vendor.countDocuments({
+      applicationStatus: { $in: ['PENDING_REVIEW', 'RESUBMITTED'] },
+    });
+    const pendingRiderApplications = await DeliveryPartner.countDocuments({
+      applicationStatus: { $in: ['PENDING_REVIEW', 'UNDER_REVIEW', 'RESUBMITTED'] },
+    });
 
     const totalTransactions = await Transaction.countDocuments({ status: { $in: ['Approved', 'Success'] } });
     const revenueAggregation = await Transaction.aggregate([
@@ -211,6 +222,8 @@ export const getDashboardStats = async (req, res) => {
         totalUsers,
         totalVendors,
         pendingVendors,
+        pendingVendorApplications,
+        pendingRiderApplications,
         openSupportTickets,
         totalTransactions,
         totalRevenue,

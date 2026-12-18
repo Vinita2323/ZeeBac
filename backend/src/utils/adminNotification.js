@@ -22,8 +22,9 @@ export const notifyAdmins = async (type, title, message, extra = {}) => {
     }
 
     // 2. Use sendNotification to handle both DB save and FCM push for all admins
+    let delivered = 0;
     for (const admin of admins) {
-      await sendNotification({
+      const saved = await sendNotification({
         recipientId: admin._id,
         recipientType: 'admin',
         fcmTokens: admin.fcmTokens || [],
@@ -36,13 +37,45 @@ export const notifyAdmins = async (type, title, message, extra = {}) => {
         url: extra.url,
         data: extra.data || {},
       });
+      if (saved) delivered += 1;
     }
 
-    logger.info(`notifyAdmins: Successfully sent ${type} push notification to ${admins.length} admin(s).`);
+    // sendNotification catches its own errors and returns nothing on failure,
+    // so counting what came back is the only way to tell. Reporting
+    // admins.length regardless used to log a confident success for
+    // notifications that were never stored.
+    if (delivered === admins.length) {
+      logger.info(`notifyAdmins: sent ${type} to ${delivered} admin(s).`);
+    } else {
+      logger.error(
+        `notifyAdmins: ${type} reached only ${delivered} of ${admins.length} admin(s) — see the sendNotification error above.`
+      );
+    }
     
   } catch (error) {
     logger.error(`notifyAdmins error: ${error.message}`);
   }
+};
+
+/**
+ * Tells the admins a new customer signed up. Shared by both paths that can
+ * create a customer -- /auth/customer/signup and the register flow of
+ * /auth/customer/login -- so the alert reads the same whichever one is used.
+ *
+ * Never awaited by its callers and never throws: the account is already saved
+ * by the time this runs, and a notification problem must not fail a signup.
+ *
+ * @param {Object} user - The freshly created User document
+ */
+export const notifyAdminsOfNewUser = async (user) => {
+  if (!user) return;
+  const via = user.referredBy ? ' via a referral' : '';
+  await notifyAdmins(
+    'NEW_USER',
+    'New User Registered',
+    `${user.name || 'A new customer'} (${user.phone}) joined ZeeBac${via}.`,
+    { referenceId: user._id, referenceType: 'User', url: '/admin/users' }
+  );
 };
 
 /**
