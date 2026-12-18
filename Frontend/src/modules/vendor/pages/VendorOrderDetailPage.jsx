@@ -365,11 +365,11 @@ export default function VendorOrderDetailPage() {
     ? 1
     : 2;
 
-  const pickupOtp =
-    order.pickupOtp ||
-    order.riderDetails?.pickupOtp ||
-    String(order.orderId || '').replace(/\D/g, '').slice(-4) ||
-    '1234';
+  // Only ever the OTP the server actually minted. The old fallbacks invented a
+  // code (last 4 of the order id, else '1234') when none had been issued yet,
+  // which the rider would then type and have rejected -- the server holds a
+  // different value. An un-issued OTP must read as absent, not as a number.
+  const pickupOtp = order.pickupOtp || order.riderDetails?.pickupOtp || '';
 
   const steps = [
     { label: 'Placed', icon: 'receipt' },
@@ -647,7 +647,7 @@ export default function VendorOrderDetailPage() {
                 Store Pickup OTP
               </span>
               <span className="text-[10.5px] font-semibold text-amber-800 block">Rider handover code</span>
-              <p className="text-2xl font-mono font-black text-amber-950 tracking-widest">{pickupOtp}</p>
+              <p className="text-2xl font-mono font-black text-amber-950 tracking-widest">{pickupOtp || '----'}</p>
             </div>
           </div>
           <p className="text-[12px] text-amber-900 font-medium max-w-sm">
@@ -666,7 +666,7 @@ export default function VendorOrderDetailPage() {
                 🚨 Delivery Partner {order.riderDetails?.name || 'Partner'} has reached your store!
               </p>
               <p className="text-[11.5px] text-amber-100">
-                Match OTP: <strong className="font-mono text-white">{pickupOtp}</strong> and handover parcel.
+                Match OTP: <strong className="font-mono text-white">{pickupOtp || '----'}</strong> and handover parcel.
               </p>
             </div>
           </div>

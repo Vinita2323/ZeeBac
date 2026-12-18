@@ -78,9 +78,10 @@ describe('Customer account deletion', () => {
     const order = await Order.findOne({ customerId: u._id }).lean();
     expect(order).toMatchObject({ customerName: 'Deleted User', customerPhone: 'deleted', deliveryAddress: '' });
 
-    // Same number signs up as a brand-new account
+    // Same number signs up as a brand-new account (register flow: signing in is
+    // refused for a number with no account)
     const r = res();
-    await customerLogin({ body: { phone: PHONE, otp: '1234' } }, r);
+    await customerLogin({ body: { phone: PHONE, otp: '1234', flow: 'register' } }, r);
     expect(r.body.isNewUser).toBe(true);
     expect(String(r.body.user._id)).not.toBe(String(u._id));
   });

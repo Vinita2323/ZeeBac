@@ -12,16 +12,47 @@ import logger from '../utils/logger.js';
 import DeliveryPartner from '../models/DeliveryPartner.js';
 import { restoreAccount, anonymiseCustomer, isDeletionActive } from '../utils/accountDeletion.util.js';
 
+// The fixed test OTP is a development convenience only. Honouring it in
+// production would let anyone sign in to any number with '1234', so the flag is
+// ignored outside development however the environment is configured.
+const useTestOtp = () =>
+  process.env.USE_DEFAULT_OTP === 'true' && process.env.NODE_ENV !== 'production';
+
 // 1. Send OTP
 export const sendOtp = async (req, res) => {
   try {
-    const { phone, purpose = 'login', role = 'customer' } = req.body;
+    const { phone, purpose: rawPurpose = 'login', role = 'customer' } = req.body;
     if (!phone) return res.status(400).json({ message: 'Phone is required' });
+
+    // Clients say 'register'/'signup' for the same thing; the stored enum is
+    // 'signup'. Normalise so an unrecognised value cannot reach the schema.
+    const purpose = rawPurpose === 'register' ? 'signup' : rawPurpose;
 
     if (purpose === 'login' && role === 'vendor') {
       const accountExists = await Vendor.exists({ phone });
       if (!accountExists) {
-        return res.status(404).json({ success: false, message: 'Vendor account not found. Please register.' });
+        return res.status(404).json({ success: false, code: 'ACCOUNT_NOT_FOUND', message: 'Vendor account not found. Please register.' });
+      }
+    }
+
+    // Signing in is only for numbers that already have an account. Without this
+    // an unregistered number could ask for an OTP on the Sign In tab and be
+    // silently signed up by customerLogin, so "sign in" doubled as "register".
+    if (role === 'customer') {
+      const accountExists = await User.exists({ phone });
+      if (purpose === 'login' && !accountExists) {
+        return res.status(404).json({
+          success: false,
+          code: 'ACCOUNT_NOT_FOUND',
+          message: 'No ZeeBac account found for this number. Please register first.',
+        });
+      }
+      if (purpose === 'signup' && accountExists) {
+        return res.status(409).json({
+          success: false,
+          code: 'ACCOUNT_EXISTS',
+          message: 'This number is already registered. Please sign in instead.',
+        });
       }
     }
 
@@ -34,7 +65,7 @@ export const sendOtp = async (req, res) => {
     }
 
     // Generate OTP: if USE_DEFAULT_OTP=true, use '1234', else generate random 4-digit OTP
-    const useDefaultOtp = process.env.USE_DEFAULT_OTP === 'true';
+    const useDefaultOtp = useTestOtp();
     const otp = useDefaultOtp ? '1234' : Math.floor(1000 + Math.random() * 9000).toString();
 
     const salt = await bcrypt.genSalt(10);
@@ -61,7 +92,7 @@ export const sendOtp = async (req, res) => {
 
 // Internal helper to verify OTP
 export const verifyOtpOnly = async (phone, otp, purpose, role) => {
-  const useDefaultOtp = process.env.USE_DEFAULT_OTP === 'true';
+  const useDefaultOtp = useTestOtp();
   if (useDefaultOtp && otp === '1234') {
     return true;
   }
@@ -69,7 +100,7 @@ export const verifyOtpOnly = async (phone, otp, purpose, role) => {
   let otpRecord = await OtpVerification.findOne({
     phone,
     role,
-    ...(purpose ? { purpose: { $in: [purpose, 'login', 'register'] } } : {})
+    ...(purpose ? { purpose: { $in: [purpose, 'login', 'signup'] } } : {})
   }).sort({ createdAt: -1 });
   if (!otpRecord) {
     otpRecord = await OtpVerification.findOne({ phone, role }).sort({ createdAt: -1 });
@@ -95,6 +126,19 @@ export const customerLogin = async (req, res) => {
     const { phone, otp, referralCode: inputReferralCode, name: inputName, restoreAccount: wantsRestore } = req.body;
     let user = await User.findOne({ phone });
     let isNewUser = false;
+
+    // Only the register flow may create an account. The sign-in flow must fail
+    // for an unknown number instead of quietly registering it. Enforced here as
+    // well as in sendOtp, because this endpoint is reachable on its own.
+    const flow = String(req.body.flow || req.body.purpose || 'login').toLowerCase();
+    const isRegisterFlow = flow === 'register' || flow === 'signup';
+    if (!user && !isRegisterFlow) {
+      return res.status(404).json({
+        success: false,
+        code: 'ACCOUNT_NOT_FOUND',
+        message: 'No ZeeBac account found for this number. Please register first.',
+      });
+    }
 
     // Account in its 30-day deletion grace period: ask before restoring.
     // Checked before the OTP is consumed so the same OTP can be resent with restoreAccount=true.

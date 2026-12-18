@@ -108,7 +108,9 @@ export default function AuthLoginScreen({ role = 'customer', initialMode = 'logi
 
       await AuthAPI.sendOtp({
         phone: mobileNumber,
-        purpose: 'login',
+        // The server uses this to tell "sign in" from "register": a login OTP is
+        // refused for an unknown number instead of creating an account for it.
+        purpose: isVendor ? 'login' : authMode === 'register' ? 'register' : 'login',
         role,
       });
 
@@ -123,9 +125,22 @@ export default function AuthLoginScreen({ role = 'customer', initialMode = 'logi
       });
     } catch (err) {
       const status = err.response?.status;
+      const code = err.response?.data?.code;
       const msg = err.response?.data?.message || 'Failed to send OTP. Please try again.';
-      if (isVendor && (status === 404 || msg.toLowerCase().includes('not found') || msg.toLowerCase().includes('please register'))) {
+      const notRegistered =
+        status === 404 ||
+        code === 'ACCOUNT_NOT_FOUND' ||
+        msg.toLowerCase().includes('not found') ||
+        msg.toLowerCase().includes('please register');
+
+      if (notRegistered) {
+        // No account for this number: prompt to register rather than sign in.
         setIsNotFound(true);
+        if (!isVendor) setError('');
+      } else if (!isVendor && (status === 409 || code === 'ACCOUNT_EXISTS')) {
+        // Already registered: send them to the Sign In tab with the number kept.
+        setAuthMode('login');
+        setError('This number is already registered. Please sign in.');
       } else {
         setError(msg);
       }
@@ -171,6 +186,7 @@ export default function AuthLoginScreen({ role = 'customer', initialMode = 'logi
               onClick={() => {
                 setAuthMode('login');
                 setError('');
+                setIsNotFound(false);
               }}
               className={`py-2 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
                 authMode === 'login'
@@ -185,6 +201,7 @@ export default function AuthLoginScreen({ role = 'customer', initialMode = 'logi
               onClick={() => {
                 setAuthMode('register');
                 setError('');
+                setIsNotFound(false);
               }}
               className={`py-2 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
                 authMode === 'register'
@@ -308,6 +325,26 @@ export default function AuthLoginScreen({ role = 'customer', initialMode = 'logi
             </div>
           )}
 
+          {/* Unregistered Customer Prompt */}
+          {isNotFound && !isVendor && (
+            <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl space-y-2 text-xs">
+              <p className="text-amber-800">
+                No Zeebac account found for <strong>+91 {mobileNumber}</strong>. Create one to continue.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode('register');
+                  setIsNotFound(false);
+                  setError('');
+                }}
+                className="w-full py-2 bg-purple-700 text-white rounded-lg font-semibold hover:bg-purple-800 transition-colors"
+              >
+                Create an account
+              </button>
+            </div>
+          )}
+
           {/* Unregistered Vendor Prompt */}
           {isNotFound && isVendor && (
             <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl space-y-2 text-xs">
@@ -375,6 +412,7 @@ export default function AuthLoginScreen({ role = 'customer', initialMode = 'logi
                     onClick={() => {
                       setAuthMode('login');
                       setError('');
+                      setIsNotFound(false);
                     }}
                     className="font-semibold text-purple-700 hover:underline cursor-pointer"
                   >
@@ -389,6 +427,7 @@ export default function AuthLoginScreen({ role = 'customer', initialMode = 'logi
                     onClick={() => {
                       setAuthMode('register');
                       setError('');
+                      setIsNotFound(false);
                     }}
                     className="font-semibold text-purple-700 hover:underline cursor-pointer"
                   >

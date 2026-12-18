@@ -321,7 +321,7 @@ export default function DarkStorePickerModal({ isOpen, onClose, order, onOrderUp
                 <div className="text-left">
                   <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Store Handover OTP</p>
                   <p className="font-mono font-black text-xl text-purple-900 tracking-widest">
-                    {order.pickupOtp || '1234'}
+                    {order.pickupOtp || '----'}
                   </p>
                 </div>
                 <span className="text-[11px] font-bold text-emerald-700 bg-emerald-100 px-2.5 py-1 rounded-full">

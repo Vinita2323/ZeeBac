@@ -57,6 +57,16 @@
         ]
       }
     </script>
+    <!-- A real stylesheet, not an inline <style>: Vite turns an inline style
+         block in index.html into an html-proxy module, which breaks a clean
+         production build. Files in public/ are served verbatim, and a <link> in
+         <head> is still render-blocking, so the background is painted before any
+         JS runs -- which is the whole point of it.
+         index.css is imported by main.jsx and so lands only with the JS bundle;
+         until then the page had no background and flashed white (black inside
+         the Android webview) before the React splash screen mounted. -->
+    <link rel="stylesheet" href="/boot.css" />
+
     <!-- Warm up the font origins before the stylesheets are requested. Without
          these, a slow network pays DNS + TLS to two Google hosts *before* any
          font CSS arrives, which is what made the UI look unstyled on refresh. -->
@@ -94,6 +104,10 @@
     </script>
   </head>
   <body>
+    <div id="boot-splash">
+      <img src="/Logo (6).png" alt="Zeebac" />
+      <div class="boot-bar"><span></span></div>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>

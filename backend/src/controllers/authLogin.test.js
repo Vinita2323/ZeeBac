@@ -61,15 +61,44 @@ describe('customerLogin / vendorLogin — security field included at login (QA r
     expect(res.body.vendor.security.hasPin).toBe(true);
     expect(res.body.vendor.security.securityPin).toBeUndefined();
   });
-  it('sendOtp: seamlessly sends OTP to a brand new customer without 404', async () => {
+  it('sendOtp: refuses a login OTP for a number with no account', async () => {
     const res = mockRes();
     await sendOtp({ body: { phone: '9899887766', purpose: 'login', role: 'customer' } }, res);
+
+    expect(res.statusCode).toBe(404);
+    expect(res.body.success).toBe(false);
+    expect(res.body.code).toBe('ACCOUNT_NOT_FOUND');
+  });
+
+  it('sendOtp: sends a register OTP to a brand new customer', async () => {
+    const res = mockRes();
+    await sendOtp({ body: { phone: '9899887766', purpose: 'register', role: 'customer' } }, res);
 
     expect(res.statusCode).toBe(200);
     expect(res.body.success).toBe(true);
   });
 
-  it('customerLogin: auto-creates brand new customer on OTP verification (1-step onboarding)', async () => {
+  it('sendOtp: refuses a register OTP for a number that already has an account', async () => {
+    await User.create({ zeebacId: 'ZBC-DUP01', name: 'Existing', phone: '9899887766', referralCode: 'ZEEBACDUP150' });
+
+    const res = mockRes();
+    await sendOtp({ body: { phone: '9899887766', purpose: 'register', role: 'customer' } }, res);
+
+    expect(res.statusCode).toBe(409);
+    expect(res.body.code).toBe('ACCOUNT_EXISTS');
+  });
+
+  it('customerLogin: refuses to sign in a number that has no account', async () => {
+    const res = mockRes();
+    await customerLogin({ body: { phone: '9899887766', otp: '1234', flow: 'login' } }, res);
+
+    expect(res.statusCode).toBe(404);
+    expect(res.body.code).toBe('ACCOUNT_NOT_FOUND');
+    expect(res.body.accessToken).toBeUndefined();
+    expect(await User.findOne({ phone: '9899887766' })).toBeNull();
+  });
+
+  it('customerLogin: creates the account on the register flow', async () => {
     const referrer = await User.create({ zeebacId: 'ZBC-REF01', name: 'Original User', phone: '9811223344', referralCode: 'ZEEBACORIG150' });
 
     const res = mockRes();
@@ -77,6 +106,7 @@ describe('customerLogin / vendorLogin — security field included at login (QA r
       body: {
         phone: '9899887766',
         otp: '1234',
+        flow: 'register',
         referralCode: 'ZEEBACORIG150',
       }
     }, res);

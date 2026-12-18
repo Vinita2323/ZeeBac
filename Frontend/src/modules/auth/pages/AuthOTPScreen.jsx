@@ -69,6 +69,9 @@ export default function AuthOTPScreen() {
         response = await AuthAPI.customerLogin({
           phone: mobileNumber,
           otp: otpString,
+          // Tells the server whether this is a sign-in or a sign-up. Only the
+          // register flow is allowed to create an account.
+          flow,
           referralCode,
           name: fullName || undefined,
           ...(restoreAccount ? { restoreAccount: true } : {}),
@@ -174,7 +177,11 @@ export default function AuthOTPScreen() {
   const handleResend = async () => {
     if (timeLeft === 0) {
       try {
-        await AuthAPI.sendOtp({ phone: mobileNumber, purpose: 'login', role });
+        await AuthAPI.sendOtp({
+          phone: mobileNumber,
+          purpose: role === 'customer' && flow === 'register' ? 'register' : 'login',
+          role,
+        });
         setTimeLeft(45);
         setOtp(['', '', '', '']);
         inputRefs.current[0]?.focus();

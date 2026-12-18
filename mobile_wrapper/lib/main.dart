@@ -4,6 +4,11 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'native/native_auth_bridge.dart';
 
+// Shared with android/app/src/main/res/values/colors.xml and the web app's own
+// background. Every layer of the boot sequence paints this, so handing over
+// from the launch window to Flutter to the webview never flashes white or black.
+const Color _bootBackground = Color(0xFFFCFAFF);
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
@@ -105,7 +110,9 @@ class _ZeeBacWebViewScreenState extends State<ZeeBacWebViewScreen>
     return WillPopScope(
       onWillPop: _handleWillPop,
       child: Scaffold(
-        backgroundColor: Colors.white,
+        // Matches the Android launch window and the web app's own background,
+        // so the boot sequence never flashes white or black between handovers.
+        backgroundColor: _bootBackground,
         body: SafeArea(
           child: Stack(
             children: [
@@ -124,6 +131,11 @@ class _ZeeBacWebViewScreenState extends State<ZeeBacWebViewScreen>
                   cacheEnabled: true,
                   supportMultipleWindows: false,
                   useHybridComposition: true,
+                  // A webview paints its own background before the page's first
+                  // paint — black on Android by default, which is the flash seen
+                  // before the app's splash screen appeared. Transparent lets the
+                  // Scaffold's brand background show through until then instead.
+                  transparentBackground: true,
                 ),
                 onWebViewCreated: (controller) {
                   _webViewController = controller;

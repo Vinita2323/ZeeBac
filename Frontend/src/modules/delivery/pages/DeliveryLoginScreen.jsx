@@ -18,8 +18,12 @@ export default function DeliveryLoginScreen() {
   }, [location.state?.phone]);
   const [isLoading, setIsLoading] = useState(false);
   const [showOtpStep, setShowOtpStep] = useState(false);
-  const [otp, setOtp] = useState('1234');
+  // Blank, not a pre-filled '1234': the OTP step is only reached when restoring
+  // a deleted account, and that OTP is verified by the server.
+  const [otp, setOtp] = useState('');
   const [notRegisteredError, setNotRegisteredError] = useState(false);
+  // Inline validation shown under the number field, on this same screen.
+  const [phoneError, setPhoneError] = useState('');
   // Account in its 30-day deletion grace period: { scheduledFor, otpSent }
   const [restoreState, setRestoreState] = useState(null);
 
@@ -37,26 +41,18 @@ export default function DeliveryLoginScreen() {
     }
   };
 
-  const handlePhoneSubmit = (e) => {
-    e.preventDefault();
-    const clean = phone.replace(/\D/g, '');
-    if (clean.length < 10) {
-      toast.error('Please enter a valid 10-digit mobile number');
-      return;
-    }
-    setNotRegisteredError(false);
-    setShowOtpStep(true);
-  };
-
-  const handleVerifyAndLogin = async (e) => {
-    e.preventDefault();
+  // One login attempt, shared by the phone step and the restore step. Whatever
+  // goes wrong is reported on whichever step the rider is looking at, rather
+  // than moving them forward first and failing there.
+  const attemptLogin = async ({ withRestore = false } = {}) => {
     setIsLoading(true);
     setNotRegisteredError(false);
+    setPhoneError('');
 
     try {
       const cleanPhone = phone.replace(/\D/g, '').slice(-10);
       const res = await DeliveryAPI.login(
-        restoreState?.otpSent ? { phone: cleanPhone, otp, restoreAccount: true } : { phone: cleanPhone }
+        withRestore ? { phone: cleanPhone, otp, restoreAccount: true } : { phone: cleanPhone }
       );
 
       if (res.success && res.data) {
@@ -71,21 +67,43 @@ export default function DeliveryLoginScreen() {
           navigate('/delivery/status');
         }
       } else {
-        toast.error(res.message || 'Login failed');
+        setPhoneError(res.message || 'Login failed');
       }
     } catch (err) {
       console.error('Rider login failed', err);
       if (err.response?.data?.code === 'ACCOUNT_PENDING_DELETION') {
+        // The only path that needs an OTP: restoring takes a server-verified one.
         setRestoreState({ scheduledFor: err.response.data.data?.scheduledFor, otpSent: false });
+        setShowOtpStep(true);
       } else if (err.response?.status === 404) {
         setNotRegisteredError(true);
-        toast.error('No partner account found with this number. Please register first.');
       } else {
-        toast.error(err.response?.data?.message || 'Login failed, please try again');
+        setPhoneError(err.response?.data?.message || 'Login failed, please try again');
       }
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const handlePhoneSubmit = async (e) => {
+    e.preventDefault();
+    const clean = phone.replace(/\D/g, '');
+    if (clean.length !== 10) {
+      setPhoneError('Please enter a valid 10-digit mobile number');
+      return;
+    }
+    if (!/^[6-9]\d{9}$/.test(clean)) {
+      setPhoneError('Indian mobile numbers start with 6, 7, 8 or 9');
+      return;
+    }
+    // Checked here, on this screen. Previously the step advanced unconditionally
+    // and an unregistered number only failed on the next screen.
+    await attemptLogin();
+  };
+
+  const handleVerifyAndLogin = async (e) => {
+    e.preventDefault();
+    await attemptLogin({ withRestore: Boolean(restoreState?.otpSent) });
   };
 
   return (
@@ -122,6 +140,7 @@ export default function DeliveryLoginScreen() {
                   onChange={(e) => {
                     setPhone(e.target.value.replace(/\D/g, ''));
                     setNotRegisteredError(false);
+                    setPhoneError('');
                   }}
                   placeholder="98765 43210"
                   className="flex-1 py-3 px-4 rounded-2xl bg-slate-50 border border-slate-200 text-[15px] font-bold text-slate-900 focus:outline-none focus:border-primary transition-all font-mono"
@@ -130,13 +149,41 @@ export default function DeliveryLoginScreen() {
               </div>
             </div>
 
+            {phoneError && (
+              <p className="text-[11.5px] font-bold text-red-600 flex items-center gap-1">
+                <span className="material-symbols-outlined text-[14px]">error</span>
+                {phoneError}
+              </p>
+            )}
+
+            {notRegisteredError && (
+              <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-left space-y-2">
+                <p className="text-[12px] text-amber-800 font-medium">
+                  No delivery partner account found for <strong>+91 {phone}</strong>. Register to become a partner.
+                </p>
+                <Link
+                  to="/delivery/onboarding"
+                  className="w-full py-2.5 rounded-xl btn-primary-gradient text-white text-center font-bold text-[12px] shadow-sm flex items-center justify-center gap-1"
+                >
+                  <span className="material-symbols-outlined text-[16px]">app_registration</span>
+                  <span>Register Now</span>
+                </Link>
+              </div>
+            )}
+
             <button
               type="submit"
-              disabled={phone.length < 10}
+              disabled={isLoading || phone.length < 10}
               className="w-full py-3.5 rounded-2xl btn-primary-gradient text-white font-bold text-[14px] shadow-lg shadow-primary/25 active:scale-[0.98] transition-all cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
             >
-              <span>Get OTP to Login</span>
-              <span className="material-symbols-outlined text-[18px]">arrow_forward</span>
+              {isLoading ? (
+                <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+              ) : (
+                <>
+                  <span>Login</span>
+                  <span className="material-symbols-outlined text-[18px]">arrow_forward</span>
+                </>
+              )}
             </button>
 
             {/* Registration Banner */}
@@ -154,8 +201,8 @@ export default function DeliveryLoginScreen() {
         ) : (
           <form onSubmit={handleVerifyAndLogin} className="space-y-4 text-left">
             <div className="text-center space-y-1">
-              <p className="text-[13px] font-bold text-slate-800">Verify OTP sent to +91 {phone}</p>
-              <p className="text-[11.5px] text-slate-500">Auto-filled demo OTP: <strong>1234</strong></p>
+              <p className="text-[13px] font-bold text-slate-800">Restore account for +91 {phone}</p>
+              <p className="text-[11.5px] text-slate-500">Confirm with the OTP sent to this number</p>
             </div>
 
             <div>
@@ -167,7 +214,7 @@ export default function DeliveryLoginScreen() {
                 maxLength={4}
                 value={otp}
                 onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))}
-                placeholder="1234"
+                placeholder="----"
                 className="w-full py-3 text-center text-[22px] tracking-[1em] font-black rounded-2xl bg-slate-50 border-2 border-primary/40 focus:border-primary outline-none font-mono"
                 autoFocus
               />
@@ -193,19 +240,11 @@ export default function DeliveryLoginScreen() {
               </div>
             )}
 
-            {notRegisteredError && (
-              <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-left space-y-2">
-                <p className="text-[12px] text-amber-800 font-medium">
-                  We could not find an account with +91 {phone}. Please register to become a partner.
-                </p>
-                <Link
-                  to="/delivery/onboarding"
-                  className="w-full py-2.5 rounded-xl btn-primary-gradient text-white text-center font-bold text-[12px] shadow-sm flex items-center justify-center gap-1"
-                >
-                  <span className="material-symbols-outlined text-[16px]">app_registration</span>
-                  <span>Register Now</span>
-                </Link>
-              </div>
+            {phoneError && (
+              <p className="text-[11.5px] font-bold text-red-600 flex items-center gap-1">
+                <span className="material-symbols-outlined text-[14px]">error</span>
+                {phoneError}
+              </p>
             )}
 
             <button
@@ -218,7 +257,7 @@ export default function DeliveryLoginScreen() {
               ) : (
                 <>
                   <span className="material-symbols-outlined text-[18px]">check_circle</span>
-                  <span>Verify & Login</span>
+                  <span>Verify &amp; Restore</span>
                 </>
               )}
             </button>
@@ -228,6 +267,7 @@ export default function DeliveryLoginScreen() {
               onClick={() => {
                 setShowOtpStep(false);
                 setNotRegisteredError(false);
+                setPhoneError('');
                 setRestoreState(null);
               }}
               className="w-full py-2 text-center text-xs font-bold text-slate-500 hover:text-slate-800 cursor-pointer"

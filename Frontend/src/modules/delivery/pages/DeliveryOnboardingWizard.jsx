@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { validateAadhaar, validatePan, validateDrivingLicence, validateVehicleNo, validateAccountNumber, validateIfsc, validateUpi, validateDateOfBirth, maxDateOfBirthFor } from '../../../utils/documentValidators';
 import { useNavigate, Link } from 'react-router-dom';
 import { DeliveryAPI } from '../../../services/api';
@@ -8,11 +8,68 @@ import { toast } from 'react-hot-toast';
 // Computed once per page load; the rider cannot pick a date after this.
 const MAX_DOB = maxDateOfBirthFor(18);
 
+// ── Draft persistence ──────────────────────────────────────────────────────
+// Registration is five steps of typing plus document photos. Losing all of it
+// to a refresh -- or to simply opening the Terms page -- made the form hostile
+// to fill in, so every change is mirrored to localStorage and restored on mount.
+const DRAFT_KEY = 'zeebac_rider_onboarding_draft';
+
+// Document photos are base64 data URLs and can run to hundreds of KB each.
+// They are saved when they fit, and dropped (keeping the typed fields, which
+// are what a refresh must never lose) when localStorage runs out of room.
+const DOC_FIELDS = [
+  'profilePhoto', 'aadhaarDoc', 'panDoc', 'drivingLicenceDoc', 'vehicleRcDoc', 'insuranceDoc',
+];
+
+const saveDraft = (formData, currentStep) => {
+  const write = (data) =>
+    localStorage.setItem(DRAFT_KEY, JSON.stringify({ v: 1, savedAt: Date.now(), currentStep, formData: data }));
+  try {
+    write(formData);
+  } catch {
+    try {
+      const lean = { ...formData };
+      for (const f of DOC_FIELDS) lean[f] = '';
+      write(lean);
+    } catch {
+      // Storage unavailable (private mode, quota): the form still works, it
+      // just will not survive a refresh. Never break typing over this.
+    }
+  }
+};
+
+const readDraft = () => {
+  try {
+    const raw = localStorage.getItem(DRAFT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed.formData !== 'object' || parsed.formData === null) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+};
+
+const clearRiderOnboardingDraft = () => {
+  try {
+    localStorage.removeItem(DRAFT_KEY);
+  } catch {
+    // nothing to clean up
+  }
+};
+
 export default function DeliveryOnboardingWizard() {
   const navigate = useNavigate();
   const setAuth = useDeliveryStore((state) => state.setAuth);
 
-  const [currentStep, setCurrentStep] = useState(1);
+  // Read once, synchronously, so the first paint already shows the saved draft
+  // instead of an empty form that fills in a frame later.
+  const draftRef = useRef(readDraft());
+
+  const [currentStep, setCurrentStep] = useState(() => {
+    const step = draftRef.current?.currentStep;
+    return Number.isInteger(step) && step >= 1 && step <= 5 ? step : 1;
+  });
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submittingRef = useRef(false);
 
@@ -68,7 +125,28 @@ export default function DeliveryOnboardingWizard() {
 
     // Declaration
     acceptedTerms: false,
+
+    // Restored draft last, so a saved value wins over the blank default while
+    // any field added since the draft was written keeps its default.
+    ...(draftRef.current?.formData || {}),
   });
+
+  // Mirror every change back to storage. Writing on a timer rather than on each
+  // keystroke keeps a large base64 document photo from stringifying on every
+  // character typed.
+  useEffect(() => {
+    const id = setTimeout(() => saveDraft(formData, currentStep), 300);
+    return () => clearTimeout(id);
+  }, [formData, currentStep]);
+
+  // Tell the rider their work came back, once, so a half-filled form is never
+  // mistaken for a bug.
+  const draftNoticeShown = useRef(false);
+  useEffect(() => {
+    if (draftNoticeShown.current || !draftRef.current) return;
+    draftNoticeShown.current = true;
+    toast.success('Your saved details were restored', { id: 'rider-draft-restored' });
+  }, []);
 
   const handleChange = (field, value) => {
     setFormData((prev) => ({ ...prev, [field]: value }));
@@ -439,6 +517,7 @@ export default function DeliveryOnboardingWizard() {
         } catch (authErr) {
           console.warn('[DeliveryOnboarding] setAuth warning (non-fatal):', authErr);
         }
+        clearRiderOnboardingDraft();
         toast.success('Registration successful! Application submitted for review.');
         navigate('/delivery/status');
         return;
@@ -511,7 +590,7 @@ export default function DeliveryOnboardingWizard() {
                 className="w-full py-3.5 px-4 rounded-2xl btn-primary-gradient text-white font-bold text-[13.5px] shadow-md shadow-primary/25 active:scale-[0.98] transition-all flex items-center justify-center gap-2 cursor-pointer"
               >
                 <span className="material-symbols-outlined text-[18px]">login</span>
-                <span>Log In with OTP (1234)</span>
+                <span>Log In with OTP</span>
               </button>
               <button
                 type="button"
@@ -1030,7 +1109,7 @@ export default function DeliveryOnboardingWizard() {
                   maxLength={10}
                   value={formData.panNo}
                   onChange={(e) => handleChange('panNo', e.target.value.toUpperCase())}
-                  placeholder="ABCPE1234F"
+                  placeholder="ABCDE1234F"
                   className={`w-full py-2.5 px-3 rounded-xl bg-white border text-[13px] font-mono font-bold text-slate-900 focus:outline-none uppercase transition-all ${
                     errors.panNo ? 'border-red-500' : 'border-slate-200 focus:border-primary'
                   }`}
@@ -1423,9 +1502,30 @@ export default function DeliveryOnboardingWizard() {
                   />
                   <span className="text-[11.5px] text-slate-700 leading-snug">
                     I hereby declare that the documents and information provided are true to the best of my knowledge. I agree to ZeeBac delivery partner{' '}
-                    <a href="/terms/delivery" target="_blank" rel="noopener noreferrer" className="underline font-bold text-purple-700" onClick={(e) => e.stopPropagation()}>Terms &amp; Conditions</a>{' '}
+                    {/* In-app links, not target="_blank": a new tab starts with no
+                        history, so the legal page's back button fell through to its
+                        fallback -- the protected /delivery/profile -- and bounced an
+                        applicant who has no account yet out to the login screen. The
+                        Android webview has multiple windows disabled, so _blank also
+                        replaced the wizard outright. returnTo brings them back here,
+                        where the saved draft restores every field. */}
+                    <Link
+                      to="/terms/delivery"
+                      state={{ returnTo: '/delivery/onboarding' }}
+                      className="underline font-bold text-purple-700"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      Terms &amp; Conditions
+                    </Link>{' '}
                     and{' '}
-                    <a href="/privacy/delivery" target="_blank" rel="noopener noreferrer" className="underline font-bold text-purple-700" onClick={(e) => e.stopPropagation()}>Privacy Policy</a>.
+                    <Link
+                      to="/privacy/delivery"
+                      state={{ returnTo: '/delivery/onboarding' }}
+                      className="underline font-bold text-purple-700"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      Privacy Policy
+                    </Link>.
                   </span>
                 </label>
                 {errors.acceptedTerms && (

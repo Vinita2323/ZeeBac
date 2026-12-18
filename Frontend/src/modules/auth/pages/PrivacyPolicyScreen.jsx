@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useLocation } from 'react-router-dom';
 import { AuthAPI } from '../../../services/api';
 import { safeNavigateBack } from '../../../utils/navigationUtils';
 
@@ -17,6 +17,11 @@ We take reasonable measures to help protect information about you from loss, the
 
 export default function PrivacyPolicyScreen() {
   const navigate = useNavigate();
+  const location = useLocation();
+  // Where the caller wants to be sent back to, e.g. the rider onboarding wizard.
+  // Takes priority over the audience fallbacks below, which are all protected
+  // routes and so bounce a signed-out visitor to a login screen.
+  const returnTo = location.state?.returnTo;
   // /privacy, /privacy/vendor, /privacy/delivery (same for /terms) — each audience has its own document
   const { audience: audienceParam } = useParams();
   const audience = ['vendor', 'delivery'].includes(audienceParam) ? audienceParam : 'customer';
@@ -87,7 +92,11 @@ export default function PrivacyPolicyScreen() {
     <div className="bg-[#f8f9fc] min-h-screen flex flex-col font-body-lg text-on-surface">
       <header className="sticky top-0 z-30 bg-white/80 backdrop-blur-md px-4 py-3 flex items-center gap-3 border-b border-outline-variant/10 shadow-sm">
         <button 
-          onClick={() => safeNavigateBack(navigate, { customer: '/profile', vendor: '/vendor/profile', delivery: '/delivery/profile' }[audience])}
+          onClick={() =>
+            returnTo
+              ? navigate(returnTo, { replace: true })
+              : safeNavigateBack(navigate, { customer: '/profile', vendor: '/vendor/profile', delivery: '/delivery/profile' }[audience])
+          }
           className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-surface-container-low transition-colors cursor-pointer"
           title="Go Back"
         >

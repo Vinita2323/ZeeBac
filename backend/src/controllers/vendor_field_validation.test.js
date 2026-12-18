@@ -6,7 +6,8 @@ import {
   validatePersonName, validateBusinessName, validateCategoryName,
   validateCity, validateState, validatePincode, validateBankName,
   validateAccountHolderName, validateIndianMobile, validateEmailAddress,
-  validateAadhaar, validateDrivingLicence, validateDateOfBirth, maxDateOfBirthFor,
+  validateAadhaar, aadhaarChecksumValid, validatePan,
+  validateDrivingLicence, validateDateOfBirth, maxDateOfBirthFor,
 } from '../utils/documentValidators.js';
 
 beforeAll(connectTestDb, 60000);
@@ -222,20 +223,96 @@ describe('Driving licence numbers across Indian states', () => {
   });
 });
 
-describe('Aadhaar checksum', () => {
+// Registration checks the FORMAT only: 12 digits, first digit 2-9. Enforcing the
+// Verhoeff checksum here meant a correctly formatted number was rejected unless
+// it happened to be a genuine (or checksum-crafted) Aadhaar, which blocked rider
+// registration outright.
+describe('Aadhaar format', () => {
   it("accepts UIDAI's own published test numbers", () => {
     for (const n of ['999941057058', '999971658847', '999933119666']) {
       expect(validateAadhaar(n)).toBeNull();
     }
   });
 
-  it('rejects a 12-digit number that fails the checksum, and says so', () => {
-    expect(validateAadhaar('999941057059')).toMatch(/checksum/);
+  it('accepts any correctly formatted 12-digit number, checksum or not', () => {
+    for (const n of ['999941057059', '234567890123', '987654321098']) {
+      expect(validateAadhaar(n)).toBeNull();
+    }
+  });
+
+  it('accepts spaced input as printed on the card', () => {
+    expect(validateAadhaar('2345 6789 0123')).toBeNull();
   });
 
   it('rejects wrong lengths and reserved leading digits', () => {
     expect(validateAadhaar('99994105705')).toMatch(/exactly 12 digits/);
+    expect(validateAadhaar('9999410570581')).toMatch(/exactly 12 digits/);
     expect(validateAadhaar('199994105705')).toMatch(/cannot start with 0 or 1/);
+    expect(validateAadhaar('099994105705')).toMatch(/cannot start with 0 or 1/);
+  });
+
+  it('is required only when asked for', () => {
+    expect(validateAadhaar('')).toBeNull();
+    expect(validateAadhaar('', { required: true })).toMatch(/required/);
+  });
+
+  it('aadhaarChecksumValid still reports the UIDAI checksum for a real KYC step', () => {
+    expect(aadhaarChecksumValid('999941057058')).toBe(true);
+    expect(aadhaarChecksumValid('999941057059')).toBe(false);
+  });
+});
+
+// The partner (vendor) path and the rider path both call the same shared
+// validators, so this pins the partner-side entry point too: a correctly
+// formatted Aadhaar/PAN must reach the server without being rejected.
+describe('Partner (vendor) Aadhaar / PAN reach the server', () => {
+  it('accepts a format-correct Aadhaar and PAN through getVendorDocNumberErrors', () => {
+    const errors = getVendorDocNumberErrors({
+      storeName: 'Sharma General Store',
+      aadhaarNumber: '234567890123', // correct format, not a real checksum
+      panNumber: 'ABCDE1234F',       // the 4th char the old whitelist rejected
+    });
+
+    expect(errors.aadhaarNumber).toBeUndefined();
+    expect(errors.panNumber).toBeUndefined();
+  });
+
+  it('still reports a malformed partner Aadhaar and PAN', () => {
+    const errors = getVendorDocNumberErrors({
+      storeName: 'Sharma General Store',
+      aadhaarNumber: '123456789012', // leading 1 is reserved
+      panNumber: 'ABCD1234F',        // only 4 letters
+    });
+
+    expect(errors.aadhaarNumber).toMatch(/cannot start with 0 or 1/);
+    expect(errors.panNumber).toMatch(/Invalid PAN/);
+  });
+});
+
+describe('PAN format', () => {
+  it('accepts any 5 letters + 4 digits + 1 letter, whatever the 4th character', () => {
+    // ABCDE1234F is the example the app's own placeholders show; the old
+    // holder-type whitelist rejected it, so nobody could enter a PAN.
+    for (const n of ['ABCDE1234F', 'ABCPE1234F', 'AAAAA0000A', 'ZZZZZ9999Z']) {
+      expect(validatePan(n)).toBeNull();
+    }
+  });
+
+  it('normalises case and spacing', () => {
+    expect(validatePan(' abcde1234f ')).toBeNull();
+  });
+
+  it('rejects anything that is not that shape', () => {
+    expect(validatePan('ABCD1234F')).toMatch(/Invalid PAN/);      // 4 letters
+    expect(validatePan('ABCDE1234')).toMatch(/Invalid PAN/);      // no trailing letter
+    expect(validatePan('ABCDE12345')).toMatch(/Invalid PAN/);     // 5 digits
+    expect(validatePan('ABCDEF234F')).toMatch(/Invalid PAN/);     // letter among the digits
+    expect(validatePan('ABCDE1234FG')).toMatch(/Invalid PAN/);    // too long
+  });
+
+  it('is required only when asked for', () => {
+    expect(validatePan('')).toBeNull();
+    expect(validatePan('', { required: true })).toMatch(/required/);
   });
 });
 

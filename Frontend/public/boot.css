@@ -1,0 +1,47 @@
+/* Boot splash, shown from the first paint until React mounts.
+   Loaded by a <link> in index.html so it applies with no JS: index.css is
+   imported by main.jsx and arrives only with the JS bundle, which is why the
+   app used to flash a white (in the Android webview, black) screen before the
+   splash screen appeared. main.jsx fades #boot-splash out once React paints. */
+html, body { background-color: #fcfaff; }
+#boot-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 28px;
+  background-color: #fcfaff;
+  background-image:
+    radial-gradient(circle at 15% 15%, rgba(124, 58, 237, 0.18), transparent 45%),
+    radial-gradient(circle at 85% 80%, rgba(96, 0, 218, 0.14), transparent 45%);
+  transition: opacity 260ms ease-out;
+}
+#boot-splash.is-hidden { opacity: 0; pointer-events: none; }
+#boot-splash img { width: 160px; max-width: 45vw; height: auto; }
+#boot-splash .boot-bar {
+  position: relative;
+  width: 140px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(124, 58, 237, 0.12);
+  overflow: hidden;
+}
+#boot-splash .boot-bar span {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #7c3aed, #6000da);
+  animation: boot-shimmer 1.8s infinite ease-in-out;
+}
+@keyframes boot-shimmer {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(100%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #boot-splash .boot-bar span { animation: none; }
+  #boot-splash { transition: none; }
+}
+    

@@ -542,10 +542,7 @@ export default function RequestsPage() {
                   order.fulfillmentType !== 'pickup' &&
                   ['CONFIRMED', 'PREPARING', 'READY_FOR_PICKUP', 'RIDER_ASSIGNED', 'ARRIVED_AT_PICKUP'].includes(st);
                 const pickupOtp =
-                  order.pickupOtp ||
-                  order.riderDetails?.pickupOtp ||
-                  String(order.orderId || '').replace(/\D/g, '').slice(-4) ||
-                  '1234';
+                  order.pickupOtp || order.riderDetails?.pickupOtp || '';
 
                 const meta = {
                   PLACED: { label: 'New Order', sub: 'Waiting for you to accept', cls: 'bg-amber-500 text-white', icon: 'notifications_active' },
@@ -703,7 +700,7 @@ export default function RequestsPage() {
                       <div className="flex items-center justify-between bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
                         <span className="text-[10.5px] font-bold text-amber-900">Pickup OTP</span>
                         <span className="font-mono font-black text-[13px] text-amber-950 bg-amber-200/70 px-2 py-0.5 rounded tracking-widest">
-                          {pickupOtp}
+                          {pickupOtp || '----'}
                         </span>
                       </div>
                     )}
@@ -762,10 +759,7 @@ export default function RequestsPage() {
                       const orderKey = order.orderId || order._id;
                       const isCancelled = order.orderStatus === 'CANCELLED';
                       const pickupOtp =
-                        order.pickupOtp ||
-                        order.riderDetails?.pickupOtp ||
-                        String(order.orderId || '').replace(/\D/g, '').slice(-4) ||
-                        '1234';
+                        order.pickupOtp || order.riderDetails?.pickupOtp || '';
 
                       const statusBadgeText =
                         order.orderStatus === 'PLACED'
@@ -827,7 +821,7 @@ export default function RequestsPage() {
                               {order.fulfillmentType !== 'pickup' &&
                                 ['CONFIRMED', 'PREPARING', 'READY_FOR_PICKUP', 'RIDER_ASSIGNED', 'ARRIVED_AT_PICKUP'].includes(order.orderStatus) && (
                                 <span className="bg-amber-100 text-amber-950 border border-amber-300 px-1.5 py-0.2 rounded text-[10px] font-mono font-black">
-                                  OTP: {pickupOtp}
+                                  OTP: {pickupOtp || '----'}
                                 </span>
                               )}
                             </div>

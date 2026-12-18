@@ -180,8 +180,9 @@ describe('Real-User End-to-End Complete Flow (Customer, Vendor, Delivery, Admin)
     // PHASE 2: CUSTOMER LOGIN & ORDER PLACEMENT
     // ═════════════════════════════════════════════════════════════════════════
     const customerPhone = '9988776655';
-    // Customer instant auto-login via verified OTP
-    const custLoginReq = { body: { phone: customerPhone, otp: '1234' } };
+    // Customer registers via verified OTP (the register flow creates the account;
+    // the sign-in flow is refused for a number with no account)
+    const custLoginReq = { body: { phone: customerPhone, otp: '1234', flow: 'register' } };
     const custLoginRes = mockRes();
     await customerLogin(custLoginReq, custLoginRes);
     expect(custLoginRes.statusCode).toBe(200);

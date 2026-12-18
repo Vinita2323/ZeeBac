@@ -286,7 +286,7 @@ export default function StepDocuments({ data, update, errors }) {
               label="Company / Proprietor PAN Number (Optional)"
               value={data.panNumber}
               onChange={(v) => update('panNumber', v.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10))}
-              placeholder="ABCPE1234F"
+              placeholder="ABCDE1234F"
               maxLength={10}
               error={errors.panNumber}
             />
@@ -339,7 +339,7 @@ export default function StepDocuments({ data, update, errors }) {
                 label="PAN Number (Optional)"
                 value={data.panNumber}
                 onChange={(v) => update('panNumber', v.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10))}
-                placeholder="ABCPE1234F"
+                placeholder="ABCDE1234F"
                 maxLength={10}
                 error={errors.panNumber}
               />

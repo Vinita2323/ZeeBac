@@ -32,7 +32,9 @@ const buildMessage = (otp) => {
 };
 
 export const sendOtpSms = async (phone, otp) => {
-  if (process.env.USE_DEFAULT_OTP === 'true') {
+  // Matches auth.controller's useTestOtp(): in production the real gateway is
+  // always used, so a stale USE_DEFAULT_OTP never silently stops OTP delivery.
+  if (process.env.USE_DEFAULT_OTP === 'true' && process.env.NODE_ENV !== 'production') {
     logger.warn(`[OTP] Default OTP mode enabled — OTP for ${phone}: ${otp}`);
     return { delivered: true, dev: true };
   }

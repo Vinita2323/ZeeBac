@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Shared boot background. The launch window, the Flutter scaffold and the
+     webview all use this so booting never flashes white or black between them. -->
+<resources>
+    <color name="zeebac_surface">#FCFAFF</color>
+</resources>

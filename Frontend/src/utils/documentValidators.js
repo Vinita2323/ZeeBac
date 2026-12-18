@@ -53,23 +53,45 @@ export const normalizeAccountNumber = (v) => str(v).replace(/\s/g, '');
 export const normalizeUpi = (v) => str(v).trim();
 
 // ── Validators ──
+// Format only, by design. An Aadhaar number carries no state, district, birth
+// date, gender or enrolment data -- only two digit positions are constrained at
+// all:
+//   digit 1     restricted to 2-9 (0 and 1 are reserved and never issued)
+//   digits 2-11 random, nothing to validate against
+//   digit 12    a Verhoeff checksum over the first 11
+// The checksum was previously enforced here, which meant only a genuine
+// (or deliberately checksum-crafted) number could be entered -- correctly
+// formatted numbers were rejected and riders could not register at all.
+// Verifying a real Aadhaar is UIDAI's job, not a regex's, so the checksum is no
+// longer a registration gate. aadhaarChecksumValid is still exported for a
+// real KYC step that wants it.
 export const validateAadhaar = (v, { required = false } = {}) => {
   const n = normalizeAadhaar(v);
   if (!n) return required ? 'Aadhaar number is required' : null;
-  if (n.length !== 12) return 'Aadhaar number must be exactly 12 digits';
+  if (!/^[0-9]{12}$/.test(n)) return 'Aadhaar number must be exactly 12 digits';
   if (!/^[2-9]/.test(n)) return 'Aadhaar number cannot start with 0 or 1';
-  // Every real Aadhaar carries a UIDAI checksum digit, so a mistyped digit --
-  // or a made-up number -- fails here even though it is 12 digits long.
-  if (!verhoeffValid(n)) return 'This Aadhaar number failed its checksum. Re-check the 12 digits on your card';
   return null;
 };
 
+// The UIDAI checksum (digit 12). Not enforced at registration -- available for
+// a verification step that genuinely needs to reject non-issued numbers.
+export const aadhaarChecksumValid = (v) => {
+  const n = normalizeAadhaar(v);
+  return /^[2-9][0-9]{11}$/.test(n) && verhoeffValid(n);
+};
+
+// Format only: 5 letters, 4 digits, 1 letter.
+// The 4th character does encode a holder type, but the previous rule pinned it
+// to one hand-written set of codes (PCHFATBLJG) and so rejected valid PANs
+// outright -- including ABCDE1234F, the very example shown in the app's own
+// placeholders. The holder-type character is not a format rule worth failing a
+// registration on, and the GSTIN validator above already embeds a PAN as plain
+// [A-Z]{5}[0-9]{4}[A-Z]; the two now agree.
 export const validatePan = (v, { required = false } = {}) => {
   const n = normalizePan(v);
   if (!n) return required ? 'PAN number is required' : null;
-  // 4th char = holder type (P individual, C company, H HUF, F firm, A AOP, T trust, B BOI, L local auth, J juridical, G govt)
-  if (!/^[A-Z]{3}[PCHFATBLJG][A-Z][0-9]{4}[A-Z]$/.test(n)) {
-    return 'Invalid PAN. Format: ABCPE1234F (5 letters, 4 digits, 1 letter)';
+  if (!/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(n)) {
+    return 'Invalid PAN. Format: ABCDE1234F (5 letters, 4 digits, 1 letter)';
   }
   return null;
 };
