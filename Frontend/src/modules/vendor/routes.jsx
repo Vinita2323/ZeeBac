@@ -27,6 +27,7 @@ import VendorSubscriptionPage from './pages/VendorSubscriptionPage';
 import VendorLoanPage from './pages/VendorLoanPage';
 import MerchantPaymentPage from './pages/MerchantPaymentPage';
 import B2BBillingPage from './pages/B2BBillingPage';
+import SupplierStorePage from './pages/SupplierStorePage';
 import GSTTaxPage from './pages/GSTTaxPage';
 import VendorPutawayPage from './pages/VendorPutawayPage';
 
@@ -101,6 +102,8 @@ export default function VendorRoutes() {
             <Route path="tax" element={<GSTTaxPage />} />
             <Route path="b2b-billing" element={<B2BBillingPage />} />
             <Route path="b2b" element={<B2BBillingPage />} />
+            {/* Buyer side of B2B: order stock from a supplier's catalogue. */}
+            <Route path="buy-stock" element={<SupplierStorePage />} />
             <Route path="support" element={<SupportPage />} />
             <Route path="apply-loan" element={<VendorLoanPage />} />
             <Route path="loans" element={<VendorLoanPage />} />

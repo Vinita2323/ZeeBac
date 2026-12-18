@@ -870,6 +870,23 @@ export const getDashboardStats = async (req, res) => {
         totalRevenue: allTime.totalRevenue || 0,
         businessType: vendor.businessType || 'Retailer',
         storeName: vendor.storeName || '',
+        // What still stands between this merchant and trading on B2B. A UPI ID
+        // is required: B2B payment is merchant-to-merchant, so without one
+        // there is literally nowhere for a buyer's money to go, and both
+        // invoice paths refuse to create anything.
+        tradeReadiness: (() => {
+          const upiId = String(vendor.bankDetails?.upiId || vendor.upiId || '').trim();
+          const missing = [];
+          if (!upiId) missing.push('UPI ID');
+          return {
+            canReceivePayment: Boolean(upiId),
+            upiVerified: Boolean(
+              vendor.bankDetails?.upiVerifiedValue &&
+              vendor.bankDetails.upiVerifiedValue === vendor.bankDetails.upiId
+            ),
+            missingForTrade: missing,
+          };
+        })(),
         totalCustomers: totalCustomersCount,
         totalTransactions: allTime.totalTransactions || 0,
         avgRating: vendor.stats?.avgRating || 0,

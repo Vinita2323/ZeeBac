@@ -165,6 +165,23 @@ const b2bInvoiceSchema = new mongoose.Schema({
     default: 'ISSUED',
   },
   notes: String,
+  // Who raised it. 'SELLER' is a supplier billing a buyer at the counter --
+  // the original flow. 'BUYER' is a retailer ordering stock from a supplier's
+  // catalogue, which is the only way a first trade can start: before this,
+  // discovery existed but a buyer had no way to act on it.
+  initiatedBy: {
+    type: String,
+    enum: ['SELLER', 'BUYER'],
+    default: 'SELLER',
+    index: true,
+  },
+  // Snapshot of where the money was sent, so a dispute can be settled from the
+  // invoice alone rather than from whatever the vendor's profile says today.
+  payeeSnapshot: {
+    upiId: String,
+    // False means the supplier never confirmed this UPI ID with an OTP.
+    isVerified: { type: Boolean, default: false },
+  },
 }, {
   timestamps: true,
   toJSON: { getters: true },

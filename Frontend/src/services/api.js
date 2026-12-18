@@ -1604,6 +1604,17 @@ export const B2BAPI = {
     const res = await apiClient.get('/b2b/dashboard-stats');
     return res.data;
   },
+  // Supplier discovery for a retailer looking to restock.
+  searchSuppliers: async (params) => {
+    const res = await apiClient.get('/b2b/suppliers/search', { params });
+    return res.data;
+  },
+  // Buyer-initiated: order stock from a supplier's catalogue. Payment is a
+  // direct UPI intent to that supplier, with no platform settlement.
+  createPurchaseOrder: async (data) => {
+    const res = await apiClient.post('/b2b/purchase-orders', data);
+    return res.data;
+  },
   createInvoice: async (data) => {
     const res = await apiClient.post('/b2b/invoices', data);
     return res.data;

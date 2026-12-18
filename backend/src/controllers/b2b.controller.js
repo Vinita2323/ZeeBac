@@ -6,6 +6,52 @@ import StockMovement from '../models/StockMovement.js';
 import logger from '../utils/logger.js';
 import { getIO } from '../socket/index.js';
 
+/** Business types that may sell stock into the supply chain. */
+const SUPPLIER_TYPES = ['Manufacturer', 'Wholesaler', 'Distributor', 'manufacturer', 'wholesaler', 'distributor'];
+
+/**
+ * Where a buyer's money should go for this seller.
+ *
+ * B2B payment is merchant-to-merchant: the UPI intent names the supplier's own
+ * UPI ID, so funds land with them directly and the platform never holds or
+ * settles anything. If the supplier has not set a UPI ID there is no honest
+ * payee -- the original invoice path quietly fell back to the platform's own
+ * `zeebac@icici`, which would take a buyer's money with no route onward to the
+ * supplier. A buyer-initiated order refuses to be created in that state
+ * instead.
+ */
+const resolveSellerPayee = (seller) => {
+  const upiId = String(seller?.bankDetails?.upiId || seller?.upiId || '').trim();
+  if (!upiId) return null;
+  // The UPI ID counts as confirmed only while it still equals the value the
+  // supplier verified by OTP; any later edit silently un-verifies it.
+  const isVerified = Boolean(
+    seller?.bankDetails?.upiVerifiedValue &&
+    seller.bankDetails.upiVerifiedValue === seller.bankDetails.upiId
+  );
+  return { upiId, isVerified };
+};
+
+const buildUpiIntent = ({ payeeUpi, payeeName, amount, invoiceNumber }) =>
+  `upi://pay?pa=${payeeUpi}`
+  + `&pn=${encodeURIComponent(payeeName || 'Zeebac Merchant')}`
+  + `&am=${amount.toFixed(2)}&cu=INR&tr=${invoiceNumber}`
+  + `&tn=${encodeURIComponent(`B2B Invoice ${invoiceNumber}`)}`;
+
+const makeInvoiceNumber = () => {
+  const randomSuffix = Math.floor(100000 + Math.random() * 900000);
+  return `INV-B2B-${Date.now().toString().slice(-4)}${randomSuffix.toString().slice(-3)}`;
+};
+
+const partyDetails = (v, fallbackType) => ({
+  storeName: v.storeName || v.ownerName,
+  zeebacId: v.zeebacId,
+  phone: v.phone,
+  businessType: v.businessType || fallbackType,
+  address: v.address?.street || v.address?.fullAddress || '',
+  city: v.address?.city || v.city || '',
+});
+
 // Helper to emit socket events safely
 const safeSocketEmit = (room, event, data) => {
   try {
@@ -158,14 +204,34 @@ export const searchB2BSuppliers = async (req, res) => {
     }
 
     const suppliers = await Vendor.find(filter)
-      .select('zeebacId storeName ownerName phone email businessType category address city storeLogo')
+      .select('zeebacId storeName ownerName phone email businessType category address city storeLogo bankDetails upiId')
       .limit(40)
       .lean();
 
+    // A supplier with no UPI ID has nowhere to be paid, so a buyer must see
+    // that before building a basket they cannot check out. Listed, not hidden:
+    // hiding them would leave the buyer wondering where the supplier went, and
+    // it is the supplier who needs chasing.
+    const data = suppliers.map((v) => {
+      const payee = resolveSellerPayee(v);
+      const missing = [];
+      if (!payee) missing.push('UPI ID');
+      const { bankDetails, upiId, ...rest } = v;
+      return {
+        ...rest,
+        canReceivePayment: Boolean(payee),
+        upiVerified: Boolean(payee?.isVerified),
+        // Never the full UPI ID: a buyer has no need for it until an order
+        // exists, and it is the supplier's banking handle.
+        missingForTrade: missing,
+      };
+    });
+
     return res.status(200).json({
       success: true,
-      count: suppliers.length,
-      data: suppliers,
+      count: data.length,
+      readyCount: data.filter((v) => v.canReceivePayment).length,
+      data,
     });
   } catch (error) {
     logger.error(`[searchB2BSuppliers] Error: ${error.message}`);
@@ -267,11 +333,28 @@ export const createB2BInvoice = async (req, res) => {
     const randomSuffix = Math.floor(100000 + Math.random() * 900000);
     const invoiceNumber = `INV-B2B-${Date.now().toString().slice(-4)}${randomSuffix.toString().slice(-3)}`;
 
-    // Direct UPI Intent URI
-    const sellerUpi = seller.bankDetails?.upiId || process.env.MERCHANT_UPI_ID || 'zeebac@icici';
-    const upiPayeeName = encodeURIComponent(seller.storeName || 'Zeebac Merchant');
-    const upiNote = encodeURIComponent(`B2B Invoice ${invoiceNumber}`);
-    const upiIntentUri = `upi://pay?pa=${sellerUpi}&pn=${upiPayeeName}&am=${totalAmount.toFixed(2)}&cu=INR&tr=${invoiceNumber}&tn=${upiNote}`;
+    // Direct UPI Intent URI, payable to this seller and nobody else.
+    //
+    // This used to fall back to `process.env.MERCHANT_UPI_ID || 'zeebac@icici'`
+    // when the seller had no UPI ID, which quietly sent the buyer's money to
+    // the platform with no route onward to the merchant who was owed it. B2B
+    // payment is merchant-to-merchant, so a missing UPI ID is a blocker, not
+    // something to paper over.
+    const payee = resolveSellerPayee(seller);
+    if (!payee) {
+      return res.status(409).json({
+        success: false,
+        code: 'SELLER_NO_UPI',
+        missingForTrade: ['UPI ID'],
+        message: 'Add your UPI ID in bank details before raising a B2B invoice — there is nowhere to receive the payment.',
+      });
+    }
+    const upiIntentUri = buildUpiIntent({
+      payeeUpi: payee.upiId,
+      payeeName: seller.storeName || seller.ownerName,
+      amount: totalAmount,
+      invoiceNumber,
+    });
 
     const invoice = await B2BInvoice.create({
       invoiceNumber,
@@ -303,8 +386,10 @@ export const createB2BInvoice = async (req, res) => {
       upiDetails: {
         intentUri: upiIntentUri,
       },
+      payeeSnapshot: { upiId: payee.upiId, isVerified: payee.isVerified },
       isTransferred: false,
       status: 'ISSUED',
+      initiatedBy: 'SELLER',
       notes,
     });
 
@@ -333,6 +418,206 @@ export const createB2BInvoice = async (req, res) => {
 };
 
 /**
+ * 3b. A retailer orders stock from a supplier's catalogue.
+ *
+ * The missing half of the B2B flow. Supplier discovery and a shared catalogue
+ * already existed, but only `createB2BInvoice` could start a trade and that is
+ * seller-initiated (`sellerId = req.user.id`) -- so a retailer could find a
+ * manufacturer and browse their stock with no way to buy any of it, and the
+ * first order always had to be arranged off the platform.
+ *
+ * Payment is a direct UPI intent to the supplier. No platform settlement, no
+ * escrow, no admin step: the buyer pays the supplier, submits the UTR, and
+ * stock moves through the existing verify-and-transfer path.
+ *
+ * @route POST /api/b2b/purchase-orders
+ */
+export const createPurchaseOrder = async (req, res) => {
+  try {
+    const buyerId = req.user.id;
+    const { sellerId, sellerZeebacId, items, notes } = req.body;
+
+    if (!items || !Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({ success: false, message: 'Add at least one product to the order' });
+    }
+
+    const buyer = await Vendor.findById(buyerId);
+    if (!buyer) {
+      return res.status(404).json({ success: false, message: 'Your merchant account was not found' });
+    }
+    if (buyer.status !== 'Verified') {
+      return res.status(403).json({
+        success: false,
+        code: 'BUYER_NOT_VERIFIED',
+        message: 'Your account must be verified before you can order stock.',
+      });
+    }
+
+    let seller = null;
+    if (sellerId && mongoose.Types.ObjectId.isValid(sellerId)) {
+      seller = await Vendor.findById(sellerId);
+    } else if (sellerZeebacId) {
+      seller = await Vendor.findOne({ zeebacId: String(sellerZeebacId).trim().toUpperCase() });
+    }
+    if (!seller) {
+      return res.status(404).json({ success: false, message: 'Supplier not found' });
+    }
+    if (String(seller._id) === String(buyer._id)) {
+      return res.status(400).json({ success: false, message: 'You cannot order from your own account' });
+    }
+    if (seller.status !== 'Verified') {
+      return res.status(400).json({ success: false, message: 'That supplier is not verified for B2B trade' });
+    }
+    if (!SUPPLIER_TYPES.includes(String(seller.businessType || ''))) {
+      return res.status(400).json({
+        success: false,
+        code: 'NOT_A_SUPPLIER',
+        message: `${seller.storeName || 'That account'} is a retail store, not a supplier. You can only order stock from a manufacturer, wholesaler or distributor.`,
+      });
+    }
+
+    // Decide the payee before validating the basket: there is no point pricing
+    // an order that cannot be paid for.
+    const payee = resolveSellerPayee(seller);
+    if (!payee) {
+      return res.status(409).json({
+        success: false,
+        code: 'SUPPLIER_NO_UPI',
+        message: `${seller.storeName || 'This supplier'} has not added a UPI ID yet, so there is nowhere to send the payment. Ask them to add one in their bank details.`,
+      });
+    }
+
+    const validatedItems = [];
+    let subtotal = 0;
+    let totalQuantity = 0;
+
+    for (const item of items) {
+      if (!mongoose.Types.ObjectId.isValid(item.productId)) {
+        return res.status(400).json({ success: false, message: `Invalid product reference in the order` });
+      }
+      // Scoped to this seller, so a buyer cannot name someone else's product
+      // and have it deducted from this supplier's stock.
+      const product = await Product.findOne({ _id: item.productId, vendorId: seller._id });
+      if (!product) {
+        return res.status(404).json({
+          success: false,
+          message: `"${item.name || 'A product'}" is not in ${seller.storeName || 'this supplier'}'s catalogue`,
+        });
+      }
+      if (product.isActive === false) {
+        return res.status(400).json({ success: false, message: `"${product.name}" is no longer available` });
+      }
+
+      const requestedQty = Number(item.quantity) || 0;
+      if (!Number.isFinite(requestedQty) || requestedQty <= 0 || !Number.isInteger(requestedQty)) {
+        return res.status(400).json({ success: false, message: `Enter a whole quantity for "${product.name}"` });
+      }
+      if (product.stock < requestedQty) {
+        return res.status(400).json({
+          success: false,
+          code: 'INSUFFICIENT_STOCK',
+          message: `${seller.storeName || 'The supplier'} has only ${product.stock} of "${product.name}" left (you asked for ${requestedQty})`,
+        });
+      }
+
+      // The rate is the supplier's, never the buyer's. createB2BInvoice lets
+      // the caller pass `rate` because there the caller IS the seller; here
+      // accepting it would let a buyer set their own price.
+      const rate = Number(product.wholesalePrice || product.price || 0);
+      if (!(rate > 0)) {
+        return res.status(400).json({
+          success: false,
+          message: `"${product.name}" has no wholesale price set, so it cannot be ordered yet`,
+        });
+      }
+
+      const lineTotal = Math.round(rate * requestedQty * 100) / 100;
+      validatedItems.push({
+        productId: product._id,
+        productIdString: product.productId || product._id.toString(),
+        name: product.name,
+        barcode: product.barcode || '',
+        image: product.image || '',
+        category: product.category || 'General',
+        quantity: requestedQty,
+        rate,
+        mrp: product.mrp || product.price,
+        unit: product.unit || 'Pcs',
+        totalAmount: lineTotal,
+        cashbackPercentage: product.cashbackPercentage || 0,
+      });
+      subtotal += lineTotal;
+      totalQuantity += requestedQty;
+    }
+
+    subtotal = Math.round(subtotal * 100) / 100;
+    const gstAmount = 0;
+    const totalAmount = subtotal + gstAmount;
+
+    const invoiceNumber = makeInvoiceNumber();
+    const upiIntentUri = buildUpiIntent({
+      payeeUpi: payee.upiId,
+      payeeName: seller.storeName || seller.ownerName,
+      amount: totalAmount,
+      invoiceNumber,
+    });
+
+    const invoice = await B2BInvoice.create({
+      invoiceNumber,
+      sellerId: seller._id,
+      sellerDetails: partyDetails(seller, 'Manufacturer'),
+      buyerId: buyer._id,
+      buyerDetails: partyDetails(buyer, 'Retailer'),
+      items: validatedItems,
+      subtotal,
+      gstAmount,
+      totalAmount,
+      totalQuantity,
+      paymentMethod: 'UPI_INTENT',
+      paymentStatus: 'PENDING',
+      upiDetails: { intentUri: upiIntentUri },
+      payeeSnapshot: { upiId: payee.upiId, isVerified: payee.isVerified },
+      isTransferred: false,
+      status: 'ISSUED',
+      initiatedBy: 'BUYER',
+      notes,
+    });
+
+    // The supplier is the one who has to part with stock, so they hear about
+    // it immediately rather than discovering it in a list later.
+    safeSocketEmit(`vendor:${seller._id}`, 'b2b:purchase_order_received', {
+      invoiceId: invoice._id,
+      invoiceNumber,
+      buyerName: buyer.storeName || buyer.ownerName,
+      buyerZeebacId: buyer.zeebacId,
+      totalAmount,
+      totalQuantity,
+    });
+
+    logger.info(`[B2B] Purchase order ${invoiceNumber} | Buyer: ${buyer.zeebacId} -> Seller: ${seller.zeebacId} | Total: Rs.${totalAmount}`);
+
+    return res.status(201).json({
+      success: true,
+      message: 'Purchase order created. Pay the supplier by UPI to confirm it.',
+      data: {
+        invoice,
+        upiIntentUri,
+        payee: {
+          upiId: payee.upiId,
+          name: seller.storeName || seller.ownerName,
+          // Surfaced so the app can caution the buyer: an unverified UPI ID is
+          // one the supplier never confirmed by OTP.
+          isVerified: payee.isVerified,
+        },
+      },
+    });
+  } catch (error) {
+    logger.error(`[createPurchaseOrder] Error: ${error.message}`);
+    return res.status(500).json({ success: false, message: error.message || 'Server error creating the purchase order' });
+  }
+};
+
+/**
  * 4. Verify Payment & Automatically Transfer Products & Stock through Supply Chain
  *    - Manufacturer -> Wholesaler -> Distributor -> Retailer
  *    - Guarantees IDEMPOTENCY: Repeated calls will NOT double-transfer stock!
@@ -346,6 +631,24 @@ export const verifyAndTransferB2BStock = async (req, res) => {
     const invoice = await B2BInvoice.findById(id);
     if (!invoice) {
       return res.status(404).json({ success: false, message: 'B2B Invoice not found' });
+    }
+
+    // ── AUTHORIZATION ──
+    // This route moves stock between inventories and marks money as received,
+    // and it had no caller check at all: any logged-in vendor could pass any
+    // invoice id and transfer two other merchants' stock. Only the two parties
+    // on the invoice -- or an admin -- may settle it.
+    const callerId = String(req.user?.id || '');
+    const callerRole = String(req.user?.role || '');
+    const isParty = callerId === String(invoice.sellerId) || callerId === String(invoice.buyerId);
+    const isAdmin = callerRole === 'admin' || callerRole === 'super_admin';
+    if (!isParty && !isAdmin) {
+      logger.warn(`[B2B Transfer] Blocked: ${callerId} is not a party to invoice ${invoice.invoiceNumber}`);
+      return res.status(403).json({
+        success: false,
+        code: 'NOT_INVOICE_PARTY',
+        message: 'Only the buyer or the seller on this invoice can settle it.',
+      });
     }
 
     // ── IDEMPOTENCY GUARD ──

@@ -48,6 +48,7 @@ export default function DashboardPage() {
   const currentUser = useAuthStore((state) => state.currentUser) || {};
   const zeebacId = currentUser.zeebacId || 'ZBV-0000';
   const businessType = currentUser?.businessType || dashboardData?.data?.businessType;
+  const tradeReadiness = dashboardData?.data?.tradeReadiness || null;
   const isB2B = isManufacturerOrWholesaler(businessType);
 
   useEffect(() => {
@@ -546,6 +547,77 @@ export default function DashboardPage() {
                   <span>{t('Choose Subscription Plan')}</span>
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── PAYMENT SETUP INCOMPLETE ──
+          A UPI ID is mandatory to trade on B2B: payment is merchant-to-
+          merchant, so without one there is nowhere for a buyer's money to go.
+          Both invoice paths now refuse outright rather than falling back to
+          the platform's UPI, which would have collected a buyer's money with
+          no route onward. Shown above everything else because nothing else on
+          this screen matters until it is fixed. */}
+      {tradeReadiness && tradeReadiness.canReceivePayment === false && (
+        <div className="bg-gradient-to-r from-rose-500/10 via-rose-500/5 to-transparent border border-rose-500/30 rounded-2xl p-4 sm:p-4.5 shadow-xs">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-rose-500/15 text-rose-700 flex items-center justify-center flex-shrink-0">
+              <span className="material-symbols-outlined text-[22px]">account_balance_wallet</span>
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-2 mb-1 flex-wrap">
+                <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-800">
+                  {t('Action Required')}
+                </span>
+              </div>
+              <h3 className="font-bold text-[14px] text-on-surface leading-tight">
+                {t('Add your UPI ID to receive payments')}
+              </h3>
+              <p className="text-[12px] text-on-surface-variant mt-1 leading-relaxed">
+                {isB2B
+                  ? t('Retailers can see your products but cannot order them: B2B payments go straight to your UPI, and you have not added one. No order can be placed until you do.')
+                  : t('You cannot raise a B2B invoice until you add a UPI ID. B2B payments go merchant-to-merchant, straight to your account.')}
+              </p>
+              <ul className="mt-2 space-y-1">
+                {tradeReadiness.missingForTrade.map((item) => (
+                  <li key={item} className="flex items-center gap-1.5 text-[12px] font-bold text-rose-800">
+                    <span className="material-symbols-outlined text-[15px]">close</span>
+                    {t(item)}
+                  </li>
+                ))}
+              </ul>
+              <div className="mt-3">
+                <button
+                  onClick={() => navigate('/vendor/profile')}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-[#16082f] to-[#6000da] hover:opacity-95 text-white text-[12px] font-bold rounded-xl shadow-xs active:scale-95 transition-all cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[15px]">add_card</span>
+                  <span>{t('Add UPI ID')}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* A UPI ID that was never OTP-confirmed still works, but buyers are
+          shown a caution against it, so nudge the merchant to confirm it. */}
+      {tradeReadiness && tradeReadiness.canReceivePayment && !tradeReadiness.upiVerified && (
+        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3.5">
+          <div className="flex items-start gap-2.5">
+            <span className="material-symbols-outlined text-[20px] text-amber-600">verified_user</span>
+            <div className="flex-1 min-w-0">
+              <p className="text-[13px] font-bold text-amber-900">{t('Confirm your UPI ID')}</p>
+              <p className="text-[12px] text-amber-800 mt-0.5 leading-relaxed">
+                {t('It works, but buyers see a caution next to it because it has not been confirmed by OTP.')}
+              </p>
+              <button
+                onClick={() => navigate('/vendor/profile')}
+                className="mt-2 text-[12px] font-black text-amber-900 underline cursor-pointer"
+              >
+                {t('Confirm now')}
+              </button>
             </div>
           </div>
         </div>

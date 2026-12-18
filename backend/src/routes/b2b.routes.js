@@ -5,6 +5,7 @@ import {
   searchB2BBuyers,
   searchB2BSuppliers,
   createB2BInvoice,
+  createPurchaseOrder,
   verifyAndTransferB2BStock,
   getSellerInvoices,
   getBuyerInvoices,
@@ -37,6 +38,8 @@ router.get('/dashboard-stats', getManufacturerDashboardStats);
 
 // Invoices
 router.post('/invoices', createB2BInvoice);
+// Buyer-initiated: a retailer ordering stock from a supplier's catalogue.
+router.post('/purchase-orders', createPurchaseOrder);
 router.post('/invoices/:id/verify-and-transfer', verifyAndTransferB2BStock);
 router.get('/invoices/seller', getSellerInvoices);
 router.get('/invoices/buyer', getBuyerInvoices);

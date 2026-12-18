@@ -42,6 +42,12 @@ export default function VendorSidebar({ onClose, isCollapsed, onToggleCollapse }
     { label: 'Dashboard', icon: 'dashboard', path: '/vendor' },
     { label: 'Products', icon: 'grid_view', path: '/vendor/products', keywords: 'items catalog add product' },
     { label: 'Inventory', icon: 'inventory_2', path: '/vendor/inventory', keywords: 'stock' },
+    // The buyer side of B2B. Suppliers sell rather than restock, so they do
+    // not get this entry; their counterpart is Merchant Payment below.
+    ...(isManufacturer ? [] : [{
+      label: 'Buy Stock', icon: 'conveyor_belt', path: '/vendor/buy-stock',
+      keywords: 'wholesale supplier purchase order restock b2b manufacturer', badge: 'B2B',
+    }]),
     { label: 'Putaway', icon: 'shelves', path: '/vendor/putaway', badge: 'WMS' },
     {
       label: isWholesaleMerchant ? 'Wholesale POS' : 'Retail POS',
