@@ -22,6 +22,25 @@ export const toCategorySlug = (name) =>
 /** Display form: trimmed, inner whitespace collapsed. */
 export const cleanCategoryName = (name) => String(name || '').trim().replace(/\s+/g, ' ');
 
+/**
+ * A product sub-category inside a business category -- "Men's Wear" inside
+ * "Fashion & Apparel". This is the list a seller picks from when adding a
+ * product, and it used to be `getDefaultCategoriesForVendor()`: nine
+ * hardcoded keyword groups in vendor.controller.js, matched with
+ * `category.includes('fash')`. Renaming a business category could silently
+ * swap a seller's whole product list for the generic fallback, and no admin
+ * could change any of it without a deploy.
+ */
+const subcategorySchema = new mongoose.Schema(
+  {
+    name: { type: String, required: true, trim: true },
+    slug: { type: String, required: true },
+    displayOrder: { type: Number, default: 0 },
+    isActive: { type: Boolean, default: true },
+  },
+  { _id: true, timestamps: false }
+);
+
 const categorySchema = new mongoose.Schema(
   {
     name: {
@@ -55,6 +74,21 @@ const categorySchema = new mongoose.Schema(
       default: true,
       index: true,
     },
+    // Whether this category gets a chip in the customer's top strip. The
+    // strip only fits a handful; the rest are one tap away behind "All
+    // Categories", the way a quick-commerce app does it. Nothing is hidden
+    // either way -- this is placement, not visibility, which is `isActive`.
+    showInStrip: {
+      type: Boolean,
+      default: true,
+    },
+    // Product sub-categories offered to every seller filed under this
+    // category. Empty is fine: the seller then files products under the
+    // category itself.
+    subcategories: {
+      type: [subcategorySchema],
+      default: [],
+    },
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'AdminUser',
@@ -69,6 +103,16 @@ categorySchema.pre('validate', function setSlug() {
   if (this.name) {
     this.name = cleanCategoryName(this.name);
     this.slug = toCategorySlug(this.name);
+  }
+  // Same normalisation for sub-categories, so "Men's Wear" and "mens wear"
+  // cannot coexist inside one category.
+  if (Array.isArray(this.subcategories)) {
+    for (const sub of this.subcategories) {
+      if (sub?.name) {
+        sub.name = cleanCategoryName(sub.name);
+        sub.slug = toCategorySlug(sub.name);
+      }
+    }
   }
 });
 

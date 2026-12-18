@@ -11,3 +11,6 @@ coverage/
 src/config/serviceAccountKey.json
 *.traineddata
 
+
+# Database backups: contain vendor PII (phone, bank, Aadhaar/PAN). Never commit.
+backups/

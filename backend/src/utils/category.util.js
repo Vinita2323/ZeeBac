@@ -65,15 +65,72 @@ export const seedCategories = async ({ createdBy = null } = {}) => {
 };
 
 /**
- * Active category names, in the order the admin arranged them. The single
- * source for every category dropdown and strip in the apps.
+ * Active categories, in the order the admin arranged them, with the icon they
+ * chose. The single source for every category strip in the apps -- nothing
+ * downstream may invent, reorder or re-label an entry.
  */
-export const listActiveCategoryNames = async () => {
+export const listActiveCategories = async () => {
   const cats = await Category.find({ isActive: true })
     .sort({ displayOrder: 1, name: 1 })
-    .select('name')
+    .select('name slug icon displayOrder showInStrip')
     .lean();
-  return cats.map((c) => c.name);
+  return cats.map((c) => ({
+    name: c.name,
+    slug: c.slug,
+    icon: c.icon || 'category',
+    displayOrder: c.displayOrder ?? 0,
+    // Placement, not visibility: false means it lives behind "All Categories"
+    // rather than in the top strip.
+    showInStrip: c.showInStrip !== false,
+  }));
 };
 
-export default { seedCategories, listActiveCategoryNames };
+/** Names only, for the places that just need a list of strings. */
+export const listActiveCategoryNames = async () => (await listActiveCategories()).map((c) => c.name);
+
+/**
+ * Resolves whatever the client sent -- a slug, or a display name in any
+ * casing -- to the stored category. Clients send the slug so that renaming a
+ * category in the admin panel does not break links a customer already has
+ * open, but a name is still accepted for older callers.
+ *
+ * @returns {Promise<{name: string, slug: string, icon: string} | null>}
+ */
+export const resolveCategory = async (input) => {
+  const raw = String(input || '').trim();
+  if (!raw) return null;
+  const cat = await Category.findOne({ slug: toCategorySlug(raw) }).select('name slug icon').lean();
+  return cat ? { name: cat.name, slug: cat.slug, icon: cat.icon || 'category' } : null;
+};
+
+/**
+ * The product sub-categories a seller filed under `categoryName` may use.
+ *
+ * One list, owned by the admin, shared by every seller in that category --
+ * which is the whole point: two electronics shops should file a charger under
+ * the same name, or customer-facing filtering never works.
+ *
+ * @returns {Promise<{category: string|null, subcategories: {name: string, slug: string}[]}>}
+ */
+export const listSubcategoriesFor = async (categoryName) => {
+  const slug = toCategorySlug(categoryName);
+  if (!slug) return { category: null, subcategories: [] };
+
+  const cat = await Category.findOne({ slug }).select('name subcategories').lean();
+  if (!cat) return { category: null, subcategories: [] };
+
+  const subs = (cat.subcategories || [])
+    .filter((sub) => sub.isActive !== false)
+    .sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0) || a.name.localeCompare(b.name))
+    .map((sub) => ({ name: sub.name, slug: sub.slug }));
+
+  return { category: cat.name, subcategories: subs };
+};
+
+export default {
+  seedCategories,
+  listActiveCategories,
+  listActiveCategoryNames,
+  resolveCategory,
+  listSubcategoriesFor,
+};

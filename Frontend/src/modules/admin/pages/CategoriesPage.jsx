@@ -1,16 +1,258 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo, Fragment } from 'react';
 import { AdminAPI } from '../../../services/api';
 import { toast } from 'react-hot-toast';
 
-// A small, deliberately short set: these are the icons that read well in the
-// customer category strip. Free text is allowed too, for any Material Symbol.
-const ICON_CHOICES = [
-  'category', 'local_grocery_store', 'restaurant', 'apparel', 'devices',
-  'local_pharmacy', 'spa', 'chair', 'sports_esports', 'pets', 'book',
-  'fitness_center', 'child_care', 'hardware', 'local_florist', 'more_horiz',
+// The icon library offered to the admin. Every entry is a Material Symbol,
+// the same font the customer app renders, so what is picked here is exactly
+// what a shopper sees. `keywords` only drives the search box -- an admin
+// looking for "grocery" should find the basket without knowing it is called
+// `local_grocery_store`. Free text is still accepted for any symbol not here.
+const ICON_LIBRARY = [
+  { name: 'category', keywords: 'default general misc' },
+  { name: 'storefront', keywords: 'shop store retail' },
+  { name: 'local_grocery_store', keywords: 'grocery supermarket kirana basket' },
+  { name: 'shopping_basket', keywords: 'grocery basket daily needs' },
+  { name: 'shopping_cart', keywords: 'cart retail' },
+  { name: 'restaurant', keywords: 'food dining restaurant cutlery' },
+  { name: 'local_cafe', keywords: 'cafe coffee tea' },
+  { name: 'bakery_dining', keywords: 'bakery bread croissant' },
+  { name: 'lunch_dining', keywords: 'burger fast food' },
+  { name: 'local_pizza', keywords: 'pizza fast food' },
+  { name: 'icecream', keywords: 'dessert icecream sweets' },
+  { name: 'cake', keywords: 'cake bakery sweets dessert' },
+  { name: 'local_bar', keywords: 'bar drinks beverages' },
+  { name: 'local_drink', keywords: 'beverages fmcg drinks juice' },
+  { name: 'apparel', keywords: 'fashion clothing clothes garments' },
+  { name: 'checkroom', keywords: 'fashion clothing wardrobe boutique' },
+  { name: 'diamond', keywords: 'jewellery jewelry gold ornaments' },
+  { name: 'watch', keywords: 'watches accessories' },
+  { name: 'footprint', keywords: 'footwear shoes' },
+  { name: 'devices', keywords: 'electronics gadgets mobile laptop' },
+  { name: 'smartphone', keywords: 'mobile phone electronics' },
+  { name: 'computer', keywords: 'laptop computer electronics' },
+  { name: 'headphones', keywords: 'audio accessories electronics' },
+  { name: 'local_pharmacy', keywords: 'pharmacy medicine chemist health' },
+  { name: 'medical_services', keywords: 'clinic health medical doctor' },
+  { name: 'health_and_safety', keywords: 'health wellness safety' },
+  { name: 'fitness_center', keywords: 'gym fitness sports nutrition' },
+  { name: 'self_improvement', keywords: 'yoga wellness meditation' },
+  { name: 'spa', keywords: 'beauty salon spa wellness personal care' },
+  { name: 'content_cut', keywords: 'salon barber haircut' },
+  { name: 'face_retouching_natural', keywords: 'beauty cosmetics makeup' },
+  { name: 'sanitizer', keywords: 'personal care hygiene household' },
+  { name: 'cleaning_services', keywords: 'household cleaning services' },
+  { name: 'home', keywords: 'household home' },
+  { name: 'chair', keywords: 'furniture home interior' },
+  { name: 'bed', keywords: 'furniture mattress home' },
+  { name: 'kitchen', keywords: 'appliances kitchen home' },
+  { name: 'hardware', keywords: 'hardware tools construction' },
+  { name: 'handyman', keywords: 'repair services tools' },
+  { name: 'local_florist', keywords: 'flowers florist gifts' },
+  { name: 'redeem', keywords: 'gifts hampers' },
+  { name: 'toys', keywords: 'toys kids games' },
+  { name: 'child_care', keywords: 'baby kids childcare' },
+  { name: 'pets', keywords: 'pets animals aquarium' },
+  { name: 'book', keywords: 'books stationery education' },
+  { name: 'edit_note', keywords: 'stationery office supplies' },
+  { name: 'school', keywords: 'education coaching school' },
+  { name: 'sports_esports', keywords: 'gaming games esports' },
+  { name: 'sports_cricket', keywords: 'sports cricket goods' },
+  { name: 'directions_car', keywords: 'automobile car vehicle' },
+  { name: 'two_wheeler', keywords: 'bike scooter automobile' },
+  { name: 'local_gas_station', keywords: 'fuel petrol pump' },
+  { name: 'agriculture', keywords: 'farming agriculture seeds' },
+  { name: 'celebration', keywords: 'events party decor' },
+  { name: 'photo_camera', keywords: 'photography studio camera' },
+  { name: 'print', keywords: 'printing xerox stationery services' },
+  { name: 'local_laundry_service', keywords: 'laundry dry cleaning services' },
+  { name: 'currency_rupee', keywords: 'finance money services' },
+  { name: 'more_horiz', keywords: 'other miscellaneous' },
 ];
 
+
 const blankDraft = { name: '', icon: 'category', isActive: true };
+
+/**
+ * The product sub-categories sellers in one business category pick from when
+ * adding a product.
+ *
+ * These used to be nine hardcoded keyword groups in the backend, chosen by
+ * matching the store's category text -- so a "Health & Fitness" shop was
+ * served the pharmacy list, and "Home & Furniture" and "Jewellery & Watches"
+ * matched nothing and fell through to a generic one. Admin owns them now, and
+ * every seller in the category sees the same list.
+ */
+function SubcategoryPanel({ category, onChanged }) {
+  const subs = useMemo(
+    () => [...(category.subcategories || [])].sort(
+      (a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0) || a.name.localeCompare(b.name)
+    ),
+    [category.subcategories]
+  );
+
+  const [newName, setNewName] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const run = async (fn, successMessage) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await fn();
+      if (res?.success) {
+        if (successMessage) toast.success(successMessage);
+        await onChanged();
+      } else {
+        toast.error(res?.message || 'Something went wrong.');
+      }
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Something went wrong.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAdd = (e) => {
+    e.preventDefault();
+    const name = newName.trim();
+    if (!name) return;
+    run(async () => {
+      const res = await AdminAPI.addSubcategory(category._id, name);
+      if (res?.success) setNewName('');
+      return res;
+    }, `“${name}” added to ${category.name}.`);
+  };
+
+  const handleMoveSub = (index, delta) => {
+    const next = [...subs];
+    const target = index + delta;
+    if (target < 0 || target >= next.length) return;
+    [next[index], next[target]] = [next[target], next[index]];
+    run(() => AdminAPI.reorderSubcategories(category._id, next.map((x) => x._id)));
+  };
+
+  const handleRename = (sub) => {
+    const name = window.prompt(`Rename “${sub.name}” to:`, sub.name);
+    if (name === null || !name.trim() || name.trim() === sub.name) return;
+    run(
+      () => AdminAPI.updateSubcategory(category._id, sub._id, { name: name.trim() }),
+      'Renamed. Products already filed under the old name were moved across.'
+    );
+  };
+
+  const handleDelete = (sub) => {
+    run(async () => {
+      const res = await AdminAPI.deleteSubcategory(category._id, sub._id).catch((err) => err.response?.data);
+      if (res?.code === 'SUBCATEGORY_IN_USE') {
+        const ok = window.confirm(
+          `${res.productCount} product(s) are filed under “${sub.name}”.\n\n`
+          + 'Deleting removes it from the picker. Those products keep the name but it can no longer be chosen. '
+          + 'Hiding it instead has the same effect and is reversible.\n\nDelete anyway?'
+        );
+        if (!ok) return { success: true };
+        return AdminAPI.deleteSubcategory(category._id, sub._id, { force: true });
+      }
+      return res;
+    }, `“${sub.name}” removed.`);
+  };
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-2">
+        <span className="material-symbols-outlined text-[18px] text-slate-400">lists</span>
+        <p className="text-[12px] font-bold uppercase tracking-wider text-on-surface-variant">
+          Product sub-categories in {category.name}
+        </p>
+      </div>
+      <p className="text-[12px] text-on-surface-variant">
+        Every seller filed under <strong>{category.name}</strong> picks from this list when adding a product.
+        Shared by all of them, so the same item is not called three different things across shops.
+      </p>
+
+      {subs.length === 0 ? (
+        <p className="rounded-xl border border-dashed border-slate-300 px-3 py-4 text-center text-[12.5px] font-semibold text-slate-400">
+          None yet. Sellers here file products under the category itself.
+        </p>
+      ) : (
+        <ul className="flex flex-wrap gap-2">
+          {subs.map((sub, i) => (
+            <li
+              key={sub._id}
+              className={`flex items-center gap-1 rounded-xl border px-2 py-1.5 ${
+                sub.isActive === false
+                  ? 'border-slate-200 bg-slate-100 text-slate-400'
+                  : 'border-slate-200 bg-white text-slate-700'
+              }`}
+            >
+              <button
+                onClick={() => handleMoveSub(i, -1)}
+                disabled={busy || i === 0}
+                className="h-6 w-5 rounded hover:bg-slate-100 disabled:opacity-20 cursor-pointer disabled:cursor-not-allowed"
+                title="Move earlier"
+              >
+                <span className="material-symbols-outlined text-[15px]">chevron_left</span>
+              </button>
+              <span className="px-1 text-[12.5px] font-bold">{sub.name}</span>
+              <button
+                onClick={() => handleMoveSub(i, 1)}
+                disabled={busy || i === subs.length - 1}
+                className="h-6 w-5 rounded hover:bg-slate-100 disabled:opacity-20 cursor-pointer disabled:cursor-not-allowed"
+                title="Move later"
+              >
+                <span className="material-symbols-outlined text-[15px]">chevron_right</span>
+              </button>
+              <button
+                onClick={() => handleRename(sub)}
+                disabled={busy}
+                className="h-6 w-6 rounded text-slate-500 hover:bg-slate-100 cursor-pointer"
+                title="Rename"
+              >
+                <span className="material-symbols-outlined text-[15px]">edit</span>
+              </button>
+              <button
+                onClick={() => run(
+                  () => AdminAPI.updateSubcategory(category._id, sub._id, { isActive: sub.isActive === false }),
+                  sub.isActive === false ? 'Shown again.' : 'Hidden from the picker.'
+                )}
+                disabled={busy}
+                className="h-6 w-6 rounded text-slate-500 hover:bg-slate-100 cursor-pointer"
+                title={sub.isActive === false ? 'Show in the picker' : 'Hide from the picker'}
+              >
+                <span className="material-symbols-outlined text-[15px]">
+                  {sub.isActive === false ? 'visibility_off' : 'visibility'}
+                </span>
+              </button>
+              <button
+                onClick={() => handleDelete(sub)}
+                disabled={busy}
+                className="h-6 w-6 rounded text-rose-500 hover:bg-rose-50 cursor-pointer"
+                title="Delete"
+              >
+                <span className="material-symbols-outlined text-[15px]">close</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <form onSubmit={handleAdd} className="flex items-center gap-2">
+        <input
+          value={newName}
+          onChange={(e) => setNewName(e.target.value)}
+          placeholder={`Add a sub-category to ${category.name}…`}
+          maxLength={60}
+          className="h-10 flex-1 rounded-xl border border-slate-200 bg-white px-3 text-[13px] font-semibold outline-none focus:border-primary"
+        />
+        <button
+          type="submit"
+          disabled={busy || !newName.trim()}
+          className="h-10 rounded-xl btn-primary-gradient px-4 text-[12.5px] font-bold text-white disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+        >
+          Add
+        </button>
+      </form>
+    </div>
+  );
+}
 
 export default function CategoriesPage() {
   const [categories, setCategories] = useState([]);
@@ -18,6 +260,15 @@ export default function CategoriesPage() {
   const [isSaving, setIsSaving] = useState(false);
 
   const [draft, setDraft] = useState(blankDraft);
+  const [expandedId, setExpandedId] = useState(null);
+  const [isIconPickerOpen, setIsIconPickerOpen] = useState(false);
+  const [iconQuery, setIconQuery] = useState('');
+
+  const visibleIcons = useMemo(() => {
+    const q = iconQuery.trim().toLowerCase();
+    if (!q) return ICON_LIBRARY;
+    return ICON_LIBRARY.filter((i) => i.name.includes(q) || i.keywords.includes(q));
+  }, [iconQuery]);
   const [editingId, setEditingId] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [reassignTo, setReassignTo] = useState('');
@@ -77,6 +328,20 @@ export default function CategoriesPage() {
     try {
       await AdminAPI.updateCategory(cat._id, { isActive: !cat.isActive });
       toast.success(cat.isActive ? `"${cat.name}" hidden from new sign-ups` : `"${cat.name}" is live again`);
+      load();
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Could not update the category');
+    }
+  };
+
+  // Placement in the customer's top strip, as opposed to visibility. A
+  // category that is off the strip is still live -- it just sits behind
+  // "All Categories" instead of taking one of the few visible slots.
+  const handleToggleStrip = async (cat) => {
+    const next = cat.showInStrip === false;
+    try {
+      await AdminAPI.updateCategory(cat._id, { showInStrip: next });
+      toast.success(next ? `"${cat.name}" now shows on top` : `"${cat.name}" moved into All Categories`);
       load();
     } catch (err) {
       toast.error(err.response?.data?.message || 'Could not update the category');
@@ -168,21 +433,67 @@ export default function CategoriesPage() {
             />
           </div>
 
-          <div className="min-w-[180px]">
+          <div className="relative min-w-[180px]">
             <label className="block text-[11px] font-bold text-on-surface-variant uppercase tracking-wider mb-1.5">
               Icon
             </label>
-            <div className="flex items-center gap-2">
-              <span className="material-symbols-outlined text-[22px] text-primary w-7 text-center">{draft.icon}</span>
-              <select
-                value={ICON_CHOICES.includes(draft.icon) ? draft.icon : ''}
-                onChange={(e) => setDraft((d) => ({ ...d, icon: e.target.value || d.icon }))}
-                className="h-11 px-2 rounded-xl bg-slate-50 border border-slate-200 text-[13px] font-semibold text-slate-900 outline-none focus:border-primary cursor-pointer"
-              >
-                {!ICON_CHOICES.includes(draft.icon) && <option value="">{draft.icon} (custom)</option>}
-                {ICON_CHOICES.map((i) => <option key={i} value={i}>{i}</option>)}
-              </select>
-            </div>
+            <button
+              type="button"
+              onClick={() => setIsIconPickerOpen((v) => !v)}
+              className="flex h-11 w-full items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 text-left outline-none focus:border-primary"
+            >
+              <span className="material-symbols-outlined text-[22px] text-primary">{draft.icon || 'category'}</span>
+              <span className="flex-1 truncate text-[13px] font-semibold text-slate-900">{draft.icon}</span>
+              <span className="material-symbols-outlined text-[18px] text-slate-400">expand_more</span>
+            </button>
+
+            {isIconPickerOpen && (
+              <div className="absolute left-0 top-full z-30 mt-2 w-[330px] rounded-2xl border border-slate-200 bg-white p-3 shadow-xl">
+                <input
+                  autoFocus
+                  value={iconQuery}
+                  onChange={(e) => setIconQuery(e.target.value)}
+                  placeholder="Search icons — grocery, salon, pets…"
+                  className="mb-2 h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-[13px] font-medium outline-none focus:border-primary"
+                />
+                <div className="grid max-h-[240px] grid-cols-6 gap-1 overflow-y-auto">
+                  {visibleIcons.map((i) => (
+                    <button
+                      key={i.name}
+                      type="button"
+                      title={i.name}
+                      onClick={() => {
+                        setDraft((d) => ({ ...d, icon: i.name }));
+                        setIsIconPickerOpen(false);
+                        setIconQuery('');
+                      }}
+                      className={`flex h-10 items-center justify-center rounded-lg border transition-colors ${
+                        draft.icon === i.name
+                          ? 'border-primary bg-primary/10 text-primary'
+                          : 'border-transparent text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      <span className="material-symbols-outlined text-[21px]">{i.name}</span>
+                    </button>
+                  ))}
+                  {visibleIcons.length === 0 && (
+                    <p className="col-span-6 px-1 py-4 text-center text-[12px] font-semibold text-slate-400">
+                      No icon matches “{iconQuery}”.
+                    </p>
+                  )}
+                </div>
+                <div className="mt-2 border-t border-slate-100 pt-2">
+                  <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Or type any Material Symbol name
+                  </label>
+                  <input
+                    value={draft.icon}
+                    onChange={(e) => setDraft((d) => ({ ...d, icon: e.target.value.trim() }))}
+                    className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-[12.5px] font-mono outline-none focus:border-primary"
+                  />
+                </div>
+              </div>
+            )}
           </div>
 
           <label className="flex items-center gap-2 h-11 px-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
@@ -240,13 +551,16 @@ export default function CategoriesPage() {
                 <th className="px-4 py-3 font-bold">Order</th>
                 <th className="px-4 py-3 font-bold">Category</th>
                 <th className="px-4 py-3 font-bold">Vendors</th>
+                <th className="px-4 py-3 font-bold">Sub-categories</th>
+                <th className="px-4 py-3 font-bold">On top</th>
                 <th className="px-4 py-3 font-bold">Status</th>
                 <th className="px-4 py-3 font-bold text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-[13px]">
               {categories.map((cat, index) => (
-                <tr key={cat._id} className={cat.isActive ? '' : 'bg-slate-50/60'}>
+                <Fragment key={cat._id}>
+                <tr className={cat.isActive ? '' : 'bg-slate-50/60'}>
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-1">
                       <button
@@ -274,6 +588,38 @@ export default function CategoriesPage() {
                     </div>
                   </td>
                   <td className="px-4 py-3 text-on-surface-variant font-semibold">{cat.vendorCount}</td>
+                  <td className="px-4 py-3">
+                    <button
+                      onClick={() => setExpandedId((id) => (id === cat._id ? null : cat._id))}
+                      className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12.5px] font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                      title="Manage the product sub-categories sellers in this category pick from"
+                    >
+                      <span className="material-symbols-outlined text-[18px]">
+                        {expandedId === cat._id ? 'expand_less' : 'expand_more'}
+                      </span>
+                      {(cat.subcategories || []).length}
+                    </button>
+                  </td>
+                  <td className="px-4 py-3">
+                    <button
+                      onClick={() => handleToggleStrip(cat)}
+                      className={`flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-black cursor-pointer ${
+                        cat.showInStrip === false
+                          ? 'border-slate-200 bg-slate-100 text-slate-500'
+                          : 'border-primary/30 bg-primary/10 text-primary'
+                      }`}
+                      title={
+                        cat.showInStrip === false
+                          ? 'Behind “All Categories”. Click to put it in the top strip.'
+                          : 'In the customer’s top strip. Click to move it behind “All Categories”.'
+                      }
+                    >
+                      <span className="material-symbols-outlined text-[14px]">
+                        {cat.showInStrip === false ? 'apps' : 'push_pin'}
+                      </span>
+                      {cat.showInStrip === false ? 'In All' : 'Top'}
+                    </button>
+                  </td>
                   <td className="px-4 py-3">
                     <button
                       onClick={() => handleToggleActive(cat)}
@@ -306,6 +652,17 @@ export default function CategoriesPage() {
                     </div>
                   </td>
                 </tr>
+                {expandedId === cat._id && (
+                  <tr key={`${cat._id}-subs`} className="bg-slate-50/80">
+                    <td colSpan={7} className="px-4 py-4">
+                      <SubcategoryPanel
+                        category={cat}
+                        onChanged={load}
+                      />
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
               ))}
             </tbody>
           </table>

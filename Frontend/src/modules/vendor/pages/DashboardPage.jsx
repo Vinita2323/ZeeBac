@@ -446,6 +446,14 @@ export default function DashboardPage() {
     (subStatus === 'ACTIVE' || (subStatus === 'EXPIRED' && subscriptionInfo?.inGracePeriod)) &&
     !subscriptionInfo?.hiddenForNoCoins;
 
+  // A Manufacturer or Wholesaler is deliberately excluded from customer-facing
+  // store discovery (getStoreVisibilityQuery filters to retailers), so a plain
+  // green "Live" pill told them something untrue: they had a paid, approved,
+  // apparently live store that no shopper could ever find. B2B accounts get
+  // their own pill, and the banner below says where their buyers actually are.
+  const isLiveToShoppers = isStoreLive && !isB2B;
+  const isLiveToTrade = isStoreLive && isB2B;
+
   return (
     <div className="space-y-4 sm:space-y-5 pt-0 pb-12 text-left">
       {/* ── UNPAID EXTRA-ORDER CHARGES (hidden when nothing is owed) ── */}
@@ -474,10 +482,16 @@ export default function DashboardPage() {
                      required, expired, out of coins) the pill is omitted, so
                      the same message isn't stated twice. The banner says it
                      once, with the action attached. */}
-              {isStatusKnown && isStoreLive && (
+              {isStatusKnown && isLiveToShoppers && (
                 <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
                   <span>{t('Live')}</span>
+                </span>
+              )}
+              {isStatusKnown && isLiveToTrade && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full border border-indigo-200">
+                  <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 animate-pulse"></span>
+                  <span>{t('Live on B2B')}</span>
                 </span>
               )}
               {isB2B && (
@@ -530,6 +544,56 @@ export default function DashboardPage() {
                 >
                   <span className="material-symbols-outlined text-[15px]">verified</span>
                   <span>{t('Choose Subscription Plan')}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── B2B ACCOUNTS: WHERE YOUR BUYERS ARE ──
+          A Manufacturer or Wholesaler is filtered out of customer store
+          discovery on purpose: they hold wholesale stock, not a storefront
+          with a retail price and a delivery radius. Nothing said so, so a
+          supplier would sit there wondering why no shopper could find them.
+          Only shown once their subscription is sorted, so it never stacks on
+          top of a "subscription required" banner. */}
+      {isB2B && isStatusKnown && isStoreLive && (
+        <div className="bg-gradient-to-r from-indigo-500/10 via-indigo-500/5 to-transparent border border-indigo-500/25 rounded-2xl p-4 sm:p-4.5 shadow-xs">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-indigo-500/15 text-indigo-700 flex items-center justify-center flex-shrink-0">
+              <span className="material-symbols-outlined text-[22px]">conveyor_belt</span>
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-2 mb-1 flex-wrap">
+                <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-800">
+                  {businessType === 'Manufacturer' ? t('Manufacturer Account') : t('Wholesaler Account')}
+                </span>
+              </div>
+              <h3 className="font-bold text-[14px] text-on-surface leading-tight">
+                {t('You sell to shops, not to shoppers')}
+              </h3>
+              <p className="text-[12px] text-on-surface-variant mt-1 leading-relaxed">
+                {t('Your store and products are not listed in the ZeeBac customer app — that is for retail stores. Verified retailers, wholesalers and distributors find you in B2B supplier search and buy your stock in bulk. The cashback rate you set travels down to the shopper who finally buys the item.')}
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button
+                  onClick={() => navigate('/vendor/b2b')}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-[#16082f] to-[#6000da] hover:opacity-95 text-white text-[12px] font-bold rounded-xl shadow-xs active:scale-95 transition-all cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[15px]">receipt_long</span>
+                  <span>{t('Open B2B Trade')}</span>
+                </button>
+                {/* Deliberately support, not the profile page: the business
+                    type is not self-editable there, and switching tier changes
+                    minimum cashback rates and which plans apply, so it is an
+                    admin decision rather than a toggle. */}
+                <button
+                  onClick={() => navigate('/vendor/support')}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-[12px] font-bold rounded-xl active:scale-95 transition-all cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[15px]">swap_horiz</span>
+                  <span>{t('Wrong type? Contact support')}</span>
                 </button>
               </div>
             </div>

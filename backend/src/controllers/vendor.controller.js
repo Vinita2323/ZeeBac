@@ -21,6 +21,8 @@ import Order from '../models/Order.js';
 import Review from '../models/Review.js';
 import Notification from '../models/Notification.js';
 import GstFiling from '../models/GstFiling.js';
+import { listSubcategoriesFor } from '../utils/category.util.js';
+import { toCategorySlug } from '../models/Category.js';
 import bcrypt from 'bcryptjs';
 import {
   validateGst, validateFssai, validatePan, validateAadhaar, normalizeAadhaar, normalizePan, validateAccountNumber, validateIfsc, validateUpi,
@@ -1378,155 +1380,43 @@ export const requestWithdrawal = async (req, res) => {
 
 // ─── Products (Phase 3B) & Category Management ───
 
-export const getDefaultCategoriesForVendor = (categoryStr = '') => {
-  const cat = String(categoryStr || '').toLowerCase();
-  if (cat.includes('electr') || cat.includes('mobile') || cat.includes('gadget') || cat.includes('computer')) {
-    return [
-      'All',
-      'Mobile Accessories',
-      'Audio & Headphones',
-      'Cables & Chargers',
-      'Smart Wearables',
-      'Computer & Gaming',
-      'Storage & Memory',
-      'Home Appliances',
-      'Others',
-    ];
-  }
-  if (cat.includes('fash') || cat.includes('cloth') || cat.includes('apparel') || cat.includes('wear') || cat.includes('garment')) {
-    return [
-      'All',
-      "Men's Wear",
-      "Women's Wear",
-      'Kids Wear',
-      'Footwear',
-      'Bags & Accessories',
-      'Watches & Eyewear',
-      'Ethnic Wear',
-      'Others',
-    ];
-  }
-  if (cat.includes('pharm') || cat.includes('medic') || cat.includes('health') || cat.includes('chemist')) {
-    return [
-      'All',
-      'Medicines & First Aid',
-      'Health Supplements',
-      'Personal Hygiene',
-      'Baby & Mother Care',
-      'Medical Equipment',
-      'Ayurvedic & Herbal',
-      'Wellness',
-      'Others',
-    ];
-  }
-  if (cat.includes('rest') || cat.includes('cafe') || cat.includes('food') || cat.includes('bakery') || cat.includes('dining')) {
-    return [
-      'All',
-      'Starters & Snacks',
-      'Main Course',
-      'Breads & Rice',
-      'Beverages & Shakes',
-      'Pizzas & Burgers',
-      'Desserts & Sweets',
-      'Combos & Thalis',
-      'Others',
-    ];
-  }
-  if (cat.includes('hardw') || cat.includes('electri') || cat.includes('sanitary') || cat.includes('paint') || cat.includes('tool')) {
-    return [
-      'All',
-      'Hand & Power Tools',
-      'Electrical & Wiring',
-      'Paints & Adhesives',
-      'Plumbing & Pipes',
-      'Lighting & Fixtures',
-      'Hardware Fittings',
-      'Others',
-    ];
-  }
-  if (cat.includes('beauty') || cat.includes('salon') || cat.includes('cosmetic')) {
-    return [
-      'All',
-      'Skin Care',
-      'Hair Care',
-      'Makeup & Cosmetics',
-      'Fragrances & Perfumes',
-      'Bath & Body',
-      'Tools & Accessories',
-      'Others',
-    ];
-  }
-  if (cat.includes('auto') || cat.includes('vehicle') || cat.includes('bike') || cat.includes('motor')) {
-    return [
-      'All',
-      'Vehicle Accessories',
-      'Oils & Lubricants',
-      'Spare Parts',
-      'Cleaning & Polishing',
-      'Helmets & Riding Gear',
-      'Tyres & Tubes',
-      'Others',
-    ];
-  }
-  if (cat.includes('book') || cat.includes('station') || cat.includes('toy') || cat.includes('gift')) {
-    return [
-      'All',
-      'Books & Novels',
-      'Office & School Stationery',
-      'Art & Craft Supplies',
-      'Toys & Games',
-      'Gift Items',
-      'Bags & Pouches',
-      'Others',
-    ];
-  }
-  if (cat.includes('groc') || cat.includes('super') || cat.includes('fmcg') || cat.includes('kirana')) {
-    return [
-      'All',
-      'Vegetables & Fruits',
-      'Atta, Rice & Dal',
-      'Oil, Ghee & Masala',
-      'Dairy, Bread & Eggs',
-      'Snacks & Namkeen',
-      'Drinks & Juices',
-      'Personal & Home Care',
-      'Others',
-    ];
-  }
-  return [
-    'All',
-    'Bestsellers',
-    'Daily Essentials',
-    'Featured Items',
-    'New Arrivals',
-    'Special Offers',
-    'Others',
-  ];
-};
-
-// Get categories for vendor (tailored to shop category + vendor custom categories + product categories)
+// Product categories a seller may file a product under: the admin's
+// sub-categories for their business category, plus anything they already use.
 export const getVendorCategories = async (req, res) => {
   try {
     const vendor = await Vendor.findById(req.user.id).select('category subCategory customCategories');
     const productCategories = await Product.find({ vendorId: req.user.id }).distinct('category');
 
-    const defaultCats = getDefaultCategoriesForVendor(vendor?.category);
-    const customCats = vendor?.customCategories || [];
+    // The admin's sub-categories for this seller's business category. This
+    // replaces getDefaultCategoriesForVendor(), which matched the store's
+    // category string against nine hardcoded keyword groups -- so renaming
+    // "Fashion & Apparel" to anything without "fash" in it silently replaced
+    // the seller's entire product list with a generic fallback, and no admin
+    // could edit any of it. Two shops in one category now see one list.
+    const { subcategories } = await listSubcategoriesFor(vendor?.category);
+    const adminCats = subcategories.map((s) => s.name);
 
-    const uniqueList = Array.from(new Set([
-      'All',
-      ...defaultCats.filter(c => c !== 'All' && c !== 'Others'),
-      ...customCats,
-      ...productCategories.filter(Boolean),
-      'Others',
-    ]));
+    // A seller's own additions and anything already on their products still
+    // show, so nothing they have filed disappears -- but only where the admin
+    // list does not already cover it, which is what stopped the same thing
+    // appearing three times under slightly different spellings.
+    const covered = new Set(adminCats.map((c) => toCategorySlug(c)));
+    const extras = [];
+    for (const name of [...(vendor?.customCategories || []), ...productCategories.filter(Boolean)]) {
+      const slug = toCategorySlug(name);
+      if (!slug || covered.has(slug)) continue;
+      covered.add(slug);
+      extras.push(name);
+    }
 
     res.status(200).json({
       success: true,
       data: {
         vendorCategory: vendor?.category || 'Retail',
-        customCategories: customCats,
-        categories: uniqueList,
+        customCategories: vendor?.customCategories || [],
+        // Named so the seller's app can show where each came from.
+        adminCategories: adminCats,
+        categories: ['All', ...adminCats, ...extras, 'Others'],
       },
     });
   } catch (error) {

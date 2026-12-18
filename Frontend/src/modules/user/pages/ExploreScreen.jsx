@@ -3,6 +3,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { UserAPI, API_BASE_URL } from '../../../services/api';
 import BottomNavBar from '../components/common/BottomNavBar';
 import { calculateDistance } from '../../../utils/distance';
+import { toCategorySlug as toSlug } from '../../../utils/categorySlug';
 import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -74,33 +75,63 @@ export default function ExploreScreen() {
   const locationState = useLocation();
   const { t } = useLanguageStore();
 
-  const [activeCategory, setActiveCategory] = useState(locationState.state?.category || 'Near Me');
+  // 'near_me' and 'all' are view modes over the whole catalogue, not rows in
+  // the Category collection -- there is no such store category and an admin
+  // must never be able to rename or retire them. Everything after them comes
+  // from the server, in the admin's order, with the admin's icons.
+  const SPECIAL_FILTERS = useMemo(() => ([
+    { slug: 'near_me', name: t('Near Me'), icon: 'near_me', special: true },
+    { slug: 'all', name: t('All'), icon: 'storefront', special: true },
+  ]), [t]);
+
+  const [activeSlug, setActiveSlug] = useState(toSlug(locationState.state?.category) || 'near_me');
   const [searchQuery, setSearchQuery] = useState(locationState.state?.searchQuery || '');
   const [showMap, setShowMap] = useState(false);
   const [vendors, setVendors] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
   const [location, setLocation] = useState(null);
 
-  const [categories, setCategories] = useState(['Near Me', 'Grocery', 'FMCG', 'All']);
+  const [adminCategories, setAdminCategories] = useState([]);
+  const [showAllCategories, setShowAllCategories] = useState(false);
+
+  // The top strip only fits a handful, so the admin marks which belong there.
+  // The rest are one tap away behind "All Categories" rather than scrolled
+  // off the right edge where nobody finds them.
+  const strippedCategories = useMemo(
+    () => adminCategories.filter((c) => c.showInStrip !== false),
+    [adminCategories]
+  );
+
+  // A category the admin left out of the strip still has to be reachable, and
+  // still has to show as selected once picked -- otherwise tapping it from the
+  // sheet would highlight nothing.
+  const activeOffStrip = useMemo(
+    () => adminCategories.find((c) => c.slug === activeSlug && c.showInStrip === false),
+    [adminCategories, activeSlug]
+  );
+
+  const categories = useMemo(
+    () => [...SPECIAL_FILTERS, ...(activeOffStrip ? [activeOffStrip] : []), ...strippedCategories],
+    [SPECIAL_FILTERS, activeOffStrip, strippedCategories]
+  );
 
   useEffect(() => {
     if (locationState.state?.category) {
-      setActiveCategory(locationState.state.category);
+      setActiveSlug(toSlug(locationState.state.category));
     }
     if (locationState.state?.searchQuery) {
       setSearchQuery(locationState.state.searchQuery);
     }
   }, [locationState.state]);
 
-  // Fetch dynamic categories and prepend mockup categories
+  // The admin panel is the only source. Nothing is prepended, injected or
+  // guessed here: if a chip is on screen, an admin put it there.
   useEffect(() => {
     const fetchCategories = async () => {
       try {
         const res = await UserAPI.getCategories();
         if (res.success && Array.isArray(res.data)) {
-          const core = ['Near Me', 'Grocery', 'FMCG', 'All'];
-          const set = new Set([...core, ...res.data.filter(c => c !== 'All')]);
-          setCategories(Array.from(set));
+          setAdminCategories(res.data.filter((c) => c && c.slug));
         }
       } catch (err) {
         console.warn('Failed to fetch categories', err);
@@ -108,6 +139,15 @@ export default function ExploreScreen() {
     };
     fetchCategories();
   }, []);
+
+  // A category the admin retired, renamed away or that lost its last store is
+  // no longer in the strip. Falling back keeps the customer from staring at a
+  // list filtered by a chip that is not there.
+  useEffect(() => {
+    if (!adminCategories.length) return;
+    const known = new Set([...SPECIAL_FILTERS.map((f) => f.slug), ...adminCategories.map((c) => c.slug)]);
+    if (!known.has(activeSlug)) setActiveSlug('near_me');
+  }, [adminCategories, SPECIAL_FILTERS, activeSlug]);
 
   // Fetch vendors by category or Near Me
   useEffect(() => {
@@ -145,7 +185,9 @@ export default function ExploreScreen() {
           }
         }
 
-        const catParam = (activeCategory === 'Near Me' || activeCategory === 'All') ? 'All' : activeCategory;
+        // Both view modes ask for the whole catalogue; 'Near Me' differs only
+        // in that the results below are sorted by distance.
+        const catParam = (activeSlug === 'near_me' || activeSlug === 'all') ? 'All' : activeSlug;
         const res = await UserAPI.getVendorsByCategory(catParam, lat, lng);
         if (res.success && Array.isArray(res.data) && res.data.length > 0) {
           let sorted = res.data;
@@ -169,7 +211,7 @@ export default function ExploreScreen() {
     };
 
     if (!searchQuery) fetchVendors();
-  }, [activeCategory, searchQuery]);
+  }, [activeSlug, searchQuery]);
 
   // Primer for location
   const showLocationPrimer = usePrimerSlot(
@@ -334,24 +376,36 @@ export default function ExploreScreen() {
             )}
           </div>
 
-          {/* Filter Pills matching Mockup layout with Brand Theme: Near Me | Grocery | FMCG | All */}
+          {/* Two view modes, then the admin's categories in the admin's order. */}
           <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-hide">
             {categories.map((cat) => {
-              const isSelected = activeCategory === cat;
+              const isSelected = activeSlug === cat.slug;
               return (
                 <button
-                  key={cat}
-                  onClick={() => setActiveCategory(cat)}
-                  className={`px-4 py-1.5 rounded-full text-[13px] whitespace-nowrap cursor-pointer transition-all ${
+                  key={cat.slug}
+                  onClick={() => setActiveSlug(cat.slug)}
+                  title={cat.special ? undefined : `${cat.storeCount} ${cat.storeCount === 1 ? 'store' : 'stores'}`}
+                  className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[13px] whitespace-nowrap cursor-pointer transition-all ${
                     isSelected
                       ? 'btn-primary-gradient text-white font-bold shadow-md shadow-primary/20'
                       : 'bg-[#F3F4F6] text-on-surface-variant hover:bg-slate-200 font-semibold'
                   }`}
                 >
-                  {cat === 'All' ? t('All') : cat}
+                  <span className="material-symbols-outlined text-[16px]">{cat.icon || 'category'}</span>
+                  {cat.special ? cat.name : t(cat.name)}
                 </button>
               );
             })}
+
+            {adminCategories.length > strippedCategories.length && (
+              <button
+                onClick={() => setShowAllCategories(true)}
+                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[13px] whitespace-nowrap cursor-pointer font-semibold bg-white border border-primary/30 text-primary hover:bg-primary/5 transition-all"
+              >
+                <span className="material-symbols-outlined text-[16px]">apps</span>
+                {t('All Categories')}
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -475,6 +529,70 @@ export default function ExploreScreen() {
       </main>
 
       {/* Shared Bottom NavBar */}
+      {/* Every category, the way a quick-commerce app shows them: a grid, not
+          a strip you have to scroll sideways through. */}
+      {showAllCategories && (
+        <div
+          className="fixed inset-0 z-50 flex items-end bg-black/40"
+          onClick={() => setShowAllCategories(false)}
+        >
+          <div
+            className="w-full max-h-[78vh] overflow-y-auto rounded-t-3xl bg-white p-4 pb-8 animate-reveal"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-200" />
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="font-display text-[16px] font-black text-on-surface">{t('All Categories')}</h3>
+              <button
+                onClick={() => setShowAllCategories(false)}
+                className="flex h-8 w-8 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 cursor-pointer"
+                aria-label={t('Close')}
+              >
+                <span className="material-symbols-outlined text-[20px]">close</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4">
+              {adminCategories.map((cat) => {
+                const isSelected = activeSlug === cat.slug;
+                return (
+                  <button
+                    key={cat.slug}
+                    onClick={() => {
+                      setActiveSlug(cat.slug);
+                      setShowAllCategories(false);
+                    }}
+                    className={`flex flex-col items-center gap-1.5 rounded-2xl border p-3 transition-all active:scale-95 cursor-pointer ${
+                      isSelected
+                        ? 'border-primary bg-primary/5'
+                        : 'border-outline-variant/20 bg-white hover:border-primary/30'
+                    }`}
+                  >
+                    <div className={`flex h-12 w-12 items-center justify-center rounded-2xl border ${
+                      isSelected ? 'border-primary/30 bg-primary/10 text-primary' : 'border-purple-100 bg-purple-50 text-primary'
+                    }`}>
+                      <span className="material-symbols-outlined text-[24px]">{cat.icon || 'category'}</span>
+                    </div>
+                    <span className="line-clamp-2 text-center text-[11px] font-bold leading-tight text-on-surface">
+                      {t(cat.name)}
+                    </span>
+                    <span className="text-[10px] font-semibold text-on-surface-variant">
+                      {cat.storeCount} {cat.storeCount === 1 ? t('store') : t('stores')}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {adminCategories.length === 0 && (
+              <p className="py-8 text-center text-[13px] font-semibold text-slate-400">
+                {t('No categories yet.')}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+
       <BottomNavBar />
     </div>
   );

@@ -178,10 +178,16 @@ export default function ProductsPage() {
     loadCategories();
   }, [currentVendor?.category]);
 
-  // Combined Unique Categories
+  // The server already returns one reconciled list: the admin's sub-categories
+  // for this store's business category, plus anything this seller has added or
+  // already filed products under. `fallbackDefaults` is deliberately NOT mixed
+  // in here -- it comes from a separate frontend keyword map
+  // (getStoreTypeConfig), and merging it meant the picker showed the union of
+  // two different guesses at what an electronics shop sells, which is where
+  // the duplicate and irrelevant options came from. It is only used if the
+  // request fails outright.
   const allCategories = Array.from(new Set([
     'All',
-    ...fallbackDefaults,
     ...storeCategories,
     ...products.map(p => p.category).filter(Boolean)
   ]));

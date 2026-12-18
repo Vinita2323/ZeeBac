@@ -54,6 +54,10 @@ import {
   deleteCategory,
   reorderCategories,
   seedCategoriesFromVendors,
+  addSubcategory,
+  updateSubcategory,
+  deleteSubcategory,
+  reorderSubcategories,
 } from '../controllers/category.controller.js';
 import {
   listFraudAlerts,
@@ -209,6 +213,14 @@ router.route('/categories/:id')
   .patch(updateCategory)
   .put(updateCategory)
   .delete(deleteCategory);
+
+// Product sub-categories live under their parent category. "reorder" is
+// declared before /:subId for the same reason as above.
+router.put('/categories/:id/subcategories/reorder', reorderSubcategories);
+router.post('/categories/:id/subcategories', addSubcategory);
+router.route('/categories/:id/subcategories/:subId')
+  .patch(updateSubcategory)
+  .delete(deleteSubcategory);
 
 // ─── Transactions (Phase B) ───
 router.get('/transactions', getAllTransactions);

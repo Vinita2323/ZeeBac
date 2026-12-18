@@ -23,7 +23,8 @@ import { generateZeebacId } from './signup.controller.js';
 import { sendNotification } from '../services/notification.service.js';
 import { getIO } from '../socket/socket.js';
 import { checkAndNotifyFraud, notifyAdmins } from '../utils/adminNotification.js';
-import { listActiveCategoryNames } from '../utils/category.util.js';
+import { listActiveCategories, resolveCategory } from '../utils/category.util.js';
+import { toCategorySlug } from '../models/Category.js';
 import { TEST_OTP, isTestOtpEnabled } from '../utils/testOtp.util.js';
 import { calculateCashback } from '../utils/cashback.util.js';
 import { creditStoreForRedemption } from '../utils/coinFlows.util.js';
@@ -1095,33 +1096,37 @@ export const searchVendors = async (req, res) => {
   }
 };
 
-// 1.5 Get dynamic categories
+// 1.5 The customer-facing category strip.
+//
+// Admin-owned, end to end. This used to merge three unrelated sources -- a
+// hardcoded list in the app, `Vendor.distinct('shopType')` and
+// `Vendor.distinct('category')` -- so "Independent Store" and "Chain & Brand",
+// which describe a business structure and not something anyone shops for,
+// appeared to customers as categories, and no admin action could remove them.
+// Now the Category collection is the only source: its order, its icons, its
+// names, its active flag.
 export const getCategories = async (req, res) => {
   try {
+    // Visibility depends on subscription state, which is computed per vendor
+    // rather than stored, so the stores have to be walked to be counted.
     const visQuery = getStoreVisibilityQuery();
-    const vendors = await Vendor.find(visQuery).select('category shopType subscription status');
-    const validVendors = vendors.filter(v => getVendorSubscriptionState(v).isStoreVisible);
-    const categories = [...new Set(validVendors.map(v => v.category).filter(Boolean))];
-    const shopTypes = [...new Set(validVendors.map(v => v.shopType).filter(Boolean))];
-    
-    // Combine them and ensure 'All' is first — de-dupe across both groups,
-    // since a vendor's shopType and another vendor's category can collide.
-    // Ordered by the admin's arrangement, not by whatever order vendors came
-    // back in, and filtered to categories the admin still has active. A
-    // category with no visible store is left out so a customer never taps into
-    // an empty list; shop types are kept as they were.
-    const managed = await listActiveCategoryNames();
-    const liveCategories = new Set(categories);
-    const orderedCategories = managed.filter((name) => liveCategories.has(name));
+    const vendors = await Vendor.find(visQuery).select('category subscription status');
 
-    // Anything a vendor is listed under that has no Category record yet (added
-    // before the collection existed, or created directly in the database)
-    // still shows, after the managed ones, so no store becomes unreachable.
-    const unmanaged = categories.filter((name) => !managed.includes(name));
+    const liveCount = new Map();
+    for (const vendor of vendors) {
+      if (!getVendorSubscriptionState(vendor).isStoreVisible) continue;
+      const slug = toCategorySlug(vendor.category);
+      if (!slug) continue;
+      liveCount.set(slug, (liveCount.get(slug) || 0) + 1);
+    }
 
-    const dynamicList = ['All', ...new Set([...shopTypes, ...orderedCategories, ...unmanaged])].filter(Boolean);
+    // Admin order, admin icons. A category with no visible store is left out so
+    // a customer never taps a chip into an empty screen.
+    const categories = (await listActiveCategories())
+      .map((c) => ({ ...c, storeCount: liveCount.get(c.slug) || 0 }))
+      .filter((c) => c.storeCount > 0);
 
-    res.status(200).json({ success: true, data: dynamicList });
+    res.status(200).json({ success: true, data: categories });
   } catch (error) {
     logger.error(`getCategories error: ${error.message}`);
     res.status(500).json({ success: false, message: 'Server Error' });
@@ -1132,15 +1137,31 @@ export const getCategories = async (req, res) => {
 export const getVendorsByCategory = async (req, res) => {
   try {
     const { name } = req.params;
-    const { lat, lng } = req.query;
-    
+    const { lat, lng, shopType } = req.query;
+
     let query = {};
-    if (name !== 'All') {
-      if (name === 'Independent Store' || name === 'Chain & Brand') {
-        query.shopType = name;
-      } else {
-        query.category = name;
+    if (name && name !== 'All') {
+      // `name` is a category slug (or, for older clients, a display name).
+      // Resolving it through the Category collection means a customer who
+      // taps a chip gets exactly the stores the admin put in that category,
+      // and that renaming a category in the admin panel does not strand the
+      // vendors already filed under it.
+      const category = await resolveCategory(name);
+      if (!category) {
+        // Not a category the admin has: an empty list is the honest answer.
+        // Previously an unknown value fell through to `query.category = name`
+        // and quietly matched nothing anyway, with no way to tell the two
+        // apart.
+        return res.status(200).json({ success: true, data: [] });
       }
+      query.category = category.name;
+    }
+
+    // Business structure is a separate axis and never a category. It used to
+    // be smuggled through the same parameter, which is why "Independent Store"
+    // showed up in the customer's category strip.
+    if (shopType === 'Independent Store' || shopType === 'Chain & Brand') {
+      query.shopType = shopType;
     }
     
     query = getStoreVisibilityQuery(query);

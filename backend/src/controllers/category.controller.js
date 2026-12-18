@@ -1,5 +1,6 @@
 import Category, { cleanCategoryName, toCategorySlug } from '../models/Category.js';
 import Vendor from '../models/Vendor.js';
+import Product from '../models/Product.js';
 import { seedCategories } from '../utils/category.util.js';
 import logger from '../utils/logger.js';
 
@@ -65,6 +66,7 @@ export const createCategory = async (req, res) => {
         ? Number(req.body.displayOrder)
         : (last?.displayOrder || 0) + 10,
       isActive: req.body?.isActive !== false,
+      showInStrip: req.body?.showInStrip !== false,
       createdBy: req.user?.id,
     });
 
@@ -112,6 +114,7 @@ export const updateCategory = async (req, res) => {
 
     if (req.body?.icon !== undefined) category.icon = String(req.body.icon).trim() || 'category';
     if (req.body?.isActive !== undefined) category.isActive = Boolean(req.body.isActive);
+    if (req.body?.showInStrip !== undefined) category.showInStrip = Boolean(req.body.showInStrip);
     if (req.body?.displayOrder !== undefined && Number.isFinite(Number(req.body.displayOrder))) {
       category.displayOrder = Number(req.body.displayOrder);
     }
@@ -211,5 +214,175 @@ export const seedCategoriesFromVendors = async (req, res) => {
   } catch (error) {
     logger.error(`[seedCategoriesFromVendors] ${error.message}`);
     res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// ─── Product sub-categories ───────────────────────────────────────────────
+//
+// The list a seller picks from when adding a product. Managed on the same
+// admin page as the business categories they belong to, because they are one
+// system: a sub-category only means anything inside its parent category.
+
+const findCategoryOr404 = async (id, res) => {
+  const category = await Category.findById(id);
+  if (!category) {
+    res.status(404).json({ success: false, message: 'Category not found' });
+    return null;
+  }
+  return category;
+};
+
+// POST /admin/categories/:id/subcategories
+export const addSubcategory = async (req, res) => {
+  try {
+    const category = await findCategoryOr404(req.params.id, res);
+    if (!category) return;
+
+    const name = cleanCategoryName(req.body?.name);
+    if (!name) {
+      return res.status(400).json({ success: false, message: 'Sub-category name is required' });
+    }
+    if (name.length > 60) {
+      return res.status(400).json({ success: false, message: 'Sub-category name is too long (max 60 characters)' });
+    }
+
+    const slug = toCategorySlug(name);
+    if (category.subcategories.some((s) => s.slug === slug)) {
+      return res.status(409).json({
+        success: false,
+        code: 'SUBCATEGORY_EXISTS',
+        message: `"${name}" already exists under ${category.name}.`,
+      });
+    }
+
+    const maxOrder = category.subcategories.reduce((m, s) => Math.max(m, s.displayOrder ?? 0), 0);
+    category.subcategories.push({ name, slug, displayOrder: maxOrder + 10, isActive: true });
+    await category.save();
+
+    logger.info(`[addSubcategory] "${name}" added under "${category.name}"`);
+    res.status(201).json({ success: true, data: category.toObject() });
+  } catch (error) {
+    logger.error(`[addSubcategory] ${error.message}`);
+    res.status(500).json({ success: false, message: 'Server Error' });
+  }
+};
+
+// PATCH /admin/categories/:id/subcategories/:subId
+export const updateSubcategory = async (req, res) => {
+  try {
+    const category = await findCategoryOr404(req.params.id, res);
+    if (!category) return;
+
+    const sub = category.subcategories.id(req.params.subId);
+    if (!sub) {
+      return res.status(404).json({ success: false, message: 'Sub-category not found' });
+    }
+
+    const previousName = sub.name;
+
+    if (req.body?.name !== undefined) {
+      const name = cleanCategoryName(req.body.name);
+      if (!name) {
+        return res.status(400).json({ success: false, message: 'Sub-category name is required' });
+      }
+      const slug = toCategorySlug(name);
+      if (category.subcategories.some((s) => s.slug === slug && String(s._id) !== String(sub._id))) {
+        return res.status(409).json({
+          success: false,
+          code: 'SUBCATEGORY_EXISTS',
+          message: `"${name}" already exists under ${category.name}.`,
+        });
+      }
+      sub.name = name;
+      sub.slug = slug;
+    }
+    if (req.body?.isActive !== undefined) sub.isActive = Boolean(req.body.isActive);
+    if (req.body?.displayOrder !== undefined) sub.displayOrder = Number(req.body.displayOrder) || 0;
+
+    await category.save();
+
+    // A rename has to follow the products already filed under the old name,
+    // or those products drop out of every sub-category filter at once. Only
+    // products belonging to vendors in this category are touched, so an
+    // unrelated shop using the same word for its own thing is left alone.
+    let renamedProducts = 0;
+    if (previousName !== sub.name) {
+      const vendorIds = await Vendor.find({ category: category.name }).distinct('_id');
+      if (vendorIds.length) {
+        const result = await Product.updateMany(
+          { vendorId: { $in: vendorIds }, category: previousName },
+          { $set: { category: sub.name } }
+        );
+        renamedProducts = result.modifiedCount || 0;
+      }
+      logger.info(`[updateSubcategory] "${previousName}" -> "${sub.name}" (${renamedProducts} product(s) moved)`);
+    }
+
+    res.status(200).json({ success: true, data: category.toObject(), renamedProducts });
+  } catch (error) {
+    logger.error(`[updateSubcategory] ${error.message}`);
+    res.status(500).json({ success: false, message: 'Server Error' });
+  }
+};
+
+// DELETE /admin/categories/:id/subcategories/:subId
+export const deleteSubcategory = async (req, res) => {
+  try {
+    const category = await findCategoryOr404(req.params.id, res);
+    if (!category) return;
+
+    const sub = category.subcategories.id(req.params.subId);
+    if (!sub) {
+      return res.status(404).json({ success: false, message: 'Sub-category not found' });
+    }
+
+    // Products keep their stored category string, so deleting here removes the
+    // option from future pickers without silently re-filing anyone's catalogue.
+    // Tell the admin how many products that affects so it is not a surprise.
+    const vendorIds = await Vendor.find({ category: category.name }).distinct('_id');
+    const productCount = vendorIds.length
+      ? await Product.countDocuments({ vendorId: { $in: vendorIds }, category: sub.name })
+      : 0;
+
+    if (productCount > 0 && req.query.force !== 'true') {
+      return res.status(409).json({
+        success: false,
+        code: 'SUBCATEGORY_IN_USE',
+        productCount,
+        message: `${productCount} product(s) are filed under "${sub.name}". Hide it instead, or delete with force=true.`,
+      });
+    }
+
+    sub.deleteOne();
+    await category.save();
+
+    res.status(200).json({ success: true, data: category.toObject(), productCount });
+  } catch (error) {
+    logger.error(`[deleteSubcategory] ${error.message}`);
+    res.status(500).json({ success: false, message: 'Server Error' });
+  }
+};
+
+// PUT /admin/categories/:id/subcategories/reorder  { order: [subId, ...] }
+export const reorderSubcategories = async (req, res) => {
+  try {
+    const category = await findCategoryOr404(req.params.id, res);
+    if (!category) return;
+
+    const order = Array.isArray(req.body?.order) ? req.body.order : null;
+    if (!order) {
+      return res.status(400).json({ success: false, message: 'order must be an array of sub-category ids' });
+    }
+
+    order.forEach((subId, i) => {
+      const sub = category.subcategories.id(subId);
+      if (sub) sub.displayOrder = i * 10;
+    });
+    await category.save();
+
+    res.status(200).json({ success: true, data: category.toObject() });
+  } catch (error) {
+    logger.error(`[reorderSubcategories] ${error.message}`);
+    res.status(500).json({ success: false, message: 'Server Error' });
   }
 };

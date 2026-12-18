@@ -119,6 +119,23 @@ export default function HomeScreen() {
   const [isNotifOpen, setIsNotifOpen] = useState(false);
   const { unreadCount } = useNotifications();
 
+  // The first few of the admin's active categories that actually have a store.
+  // Same endpoint the Explore strip uses, so the two can never disagree about
+  // what a category is called, which icon it carries or whether it exists.
+  const [popularCategories, setPopularCategories] = useState([]);
+  useEffect(() => {
+    UserAPI.getCategories()
+      .then((res) => {
+        if (res.success && Array.isArray(res.data)) {
+          // The same categories the admin put on top in Explore, so the two
+          // screens never disagree about what is prominent.
+          const onTop = res.data.filter((c) => c.showInStrip !== false);
+          setPopularCategories((onTop.length ? onTop : res.data).slice(0, 4));
+        }
+      })
+      .catch(() => {});
+  }, []);
+
 
   const handleVendorClick = (vendor) => {
     navigate('/vendor-detail', { state: { vendor } });
@@ -611,34 +628,34 @@ export default function HomeScreen() {
           </div>
         </div>
 
-        {/* Popular Categories matching Brand Theme */}
+        {/* Popular Categories -- the admin's own list, never a hardcoded one.
+            These used to be four fixed tiles (Grocery, FMCG, Household,
+            Personal Care); no store was ever filed under any of those names,
+            so every tile opened an empty Explore screen. */}
+        {popularCategories.length > 0 && (
         <div className="space-y-2.5">
           <h2 className="font-display text-[15px] font-black text-on-surface">
             {t('Popular Categories')}
           </h2>
 
           <div className="grid grid-cols-4 gap-2 sm:gap-2.5">
-            {[
-              { label: t('Groceries'), catName: 'Grocery', icon: 'shopping_basket', bg: 'bg-purple-50 text-primary border-purple-100' },
-              { label: t('FMCG'), catName: 'FMCG', icon: 'local_drink', bg: 'bg-indigo-50 text-indigo-700 border-indigo-100' },
-              { label: t('Household'), catName: 'Household', icon: 'home', bg: 'bg-purple-50 text-purple-800 border-purple-100' },
-              { label: t('Personal Care'), catName: 'Personal Care', icon: 'sanitizer', bg: 'bg-purple-50 text-[#7c3aed] border-purple-100' },
-            ].map((cat) => (
+            {popularCategories.map((cat) => (
               <button
-                key={cat.catName}
-                onClick={() => navigate('/explore', { state: { category: cat.catName } })}
+                key={cat.slug}
+                onClick={() => navigate('/explore', { state: { category: cat.slug } })}
                 className="flex flex-col items-center justify-center gap-1.5 p-2 rounded-2xl bg-white border border-outline-variant/15 hover:border-primary/30 shadow-xs hover:shadow-sm transition-all active:scale-95 cursor-pointer"
               >
-                <div className={`w-11 h-11 rounded-2xl flex items-center justify-center border ${cat.bg}`}>
-                  <span className="material-symbols-outlined text-[22px]">{cat.icon}</span>
+                <div className="w-11 h-11 rounded-2xl flex items-center justify-center border bg-purple-50 text-primary border-purple-100">
+                  <span className="material-symbols-outlined text-[22px]">{cat.icon || 'category'}</span>
                 </div>
                 <span className="text-[10px] sm:text-[10.5px] font-bold text-on-surface text-center truncate max-w-full">
-                  {cat.label}
+                  {t(cat.name)}
                 </span>
               </button>
             ))}
           </div>
         </div>
+        )}
 
         {/* Upload Bill Banner (Flow 1 Banner) */}
         {/* <div 

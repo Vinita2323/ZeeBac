@@ -481,6 +481,25 @@ export const AdminAPI = {
     );
     return res.data;
   },
+  // ── Product sub-categories, managed under their parent category ──
+  addSubcategory: async (categoryId, name) => {
+    const res = await apiClient.post(`/admin/categories/${categoryId}/subcategories`, { name });
+    return res.data;
+  },
+  updateSubcategory: async (categoryId, subId, data) => {
+    const res = await apiClient.patch(`/admin/categories/${categoryId}/subcategories/${subId}`, data);
+    return res.data;
+  },
+  deleteSubcategory: async (categoryId, subId, { force = false } = {}) => {
+    const res = await apiClient.delete(
+      `/admin/categories/${categoryId}/subcategories/${subId}${force ? '?force=true' : ''}`
+    );
+    return res.data;
+  },
+  reorderSubcategories: async (categoryId, order) => {
+    const res = await apiClient.put(`/admin/categories/${categoryId}/subcategories/reorder`, { order });
+    return res.data;
+  },
   reorderCategories: async (ids) => {
     const res = await apiClient.put('/admin/categories/reorder', { ids });
     return res.data;
