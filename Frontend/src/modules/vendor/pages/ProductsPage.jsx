@@ -2111,8 +2111,9 @@ function VariantEditor({ variants = [], onChange }) {
                         ? 'bg-slate-200 text-slate-600 hover:bg-slate-300'
                         : 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
                     }`}
+                    title={r.isActive === false ? 'Hidden from customers — tap to make active' : 'Visible to customers — tap to hide'}
                   >
-                    {r.isActive === false ? 'Hidden' : 'On sale'}
+                    {r.isActive === false ? 'Hidden' : 'Active'}
                   </button>
                 </div>
 
