@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { DeliveryAPI } from '../../../services/api';
+import { connectSocket } from '../../../services/socket';
+import RiderAlertsPrompt from '../components/RiderAlertsPrompt';
 import useDeliveryStore from '../../../store/useDeliveryStore';
 import { toast } from 'react-hot-toast';
 import LogoutConfirmModal from '../../../components/common/LogoutConfirmModal';
@@ -116,7 +118,9 @@ export default function DeliveryStatusScreen() {
       if (res.success && res.data) {
         setStatusData(res.data);
         if (res.data.applicationStatus === 'APPROVED') {
-          if (rider) {
+          // Only on the change itself: every setAuth makes a new rider object,
+          // which would refetch the status in an endless loop.
+          if (rider && rider.applicationStatus !== 'APPROVED') {
             setAuth({ ...rider, applicationStatus: 'APPROVED' }, token);
           }
         }
@@ -139,6 +143,27 @@ export default function DeliveryStatusScreen() {
     }
     fetchStatus();
   }, [token, navigate, fetchStatus]);
+
+  // The admin's decision arrives live while the rider waits here, and is
+  // re-checked whenever they come back to the app.
+  useEffect(() => {
+    if (!token) return undefined;
+    const socket = connectSocket(token);
+    const onNotification = (n) => {
+      if (n?.recipientType !== 'delivery' || n.type !== 'rider_account') return;
+      toast(`${n.title}\n${n.message}`, { id: `rider-account-${n._id}`, duration: 8000 });
+      fetchStatus();
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') fetchStatus();
+    };
+    socket.on('new_notification', onNotification);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      socket.off('new_notification', onNotification);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [token, fetchStatus]);
 
   const handleManualRefresh = () => {
     setIsRefreshing(true);
@@ -367,6 +392,15 @@ export default function DeliveryStatusScreen() {
 
   return (
     <div className="mesh-gradient min-h-screen flex flex-col justify-between p-4 sm:p-6 text-on-surface">
+      {appStatus !== 'APPROVED' && (
+        <RiderAlertsPrompt
+          title="Know when you're approved"
+          text="Get a phone notification as soon as your application is reviewed."
+          dismissKey="zeebac_rider_status_alerts_dismissed_at"
+          className="bottom-3"
+        />
+      )}
+
       {/* Top Header */}
       <header className="pt-6 max-w-[480px] w-full mx-auto flex items-center justify-between">
         <div className="flex items-center gap-2">

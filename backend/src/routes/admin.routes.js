@@ -140,6 +140,12 @@ import { getAdminProfile, updateAdminProfile, changeAdminPassword } from '../con
 import { adminListRiderUpdates, adminCreateRiderUpdate, adminUpdateRiderUpdate, adminDeleteRiderUpdate, adminListDeliveryZones, adminPushRiderUpdate } from '../controllers/riderUpdates.controller.js';
 import { getBnplInterestList } from '../controllers/bnpl.controller.js';
 import { lookupRecipient, getBroadcastFilterOptions, previewBroadcast, createBroadcast, listBroadcasts, cancelBroadcast } from '../controllers/adminBroadcast.controller.js';
+import {
+  getAdminProducts,
+  getAdminProductById,
+  updateAdminProduct,
+  toggleAdminProductStatus,
+} from '../controllers/adminProducts.controller.js';
 const router = express.Router();
 
 // All routes require authentication and admin/super_admin role
@@ -168,6 +174,12 @@ router.post('/faqs', createFaq);
 router.put('/faqs/:id', updateFaq);
 router.delete('/faqs/:id', deleteFaq);
 router.patch('/faqs/:id/toggle', toggleFaqStatus);
+
+// ─── Products (All Vendors & Business Types) ───
+router.get('/products', getAdminProducts);
+router.get('/products/:id', getAdminProductById);
+router.patch('/products/:id', updateAdminProduct);
+router.patch('/products/:id/toggle', toggleAdminProductStatus);
 
 // ─── Vendor Management ───
 router.get('/vendors', getAllVendors);

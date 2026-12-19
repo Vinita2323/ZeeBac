@@ -427,6 +427,23 @@ export const AdminAPI = {
     const res = await apiClient.patch(`/admin/vendors/${id}/request-limit`, { dailyRequestLimitOverride });
     return res.data;
   },
+  // Products (All Vendors & Business Types)
+  getProducts: async (params = {}) => {
+    const res = await apiClient.get('/admin/products', { params });
+    return res.data;
+  },
+  getProductById: async (id) => {
+    const res = await apiClient.get(`/admin/products/${id}`);
+    return res.data;
+  },
+  updateProduct: async (id, data) => {
+    const res = await apiClient.patch(`/admin/products/${id}`, data);
+    return res.data;
+  },
+  toggleProductStatus: async (id) => {
+    const res = await apiClient.patch(`/admin/products/${id}/toggle`);
+    return res.data;
+  },
   getUsers: async (page = 1, search = '', status = '') => {
     const res = await apiClient.get(`/admin/users?page=${page}&search=${encodeURIComponent(search)}&status=${encodeURIComponent(status)}`);
     return res.data;

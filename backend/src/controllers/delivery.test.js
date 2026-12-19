@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import { connectTestDb, disconnectTestDb, clearCollections } from '../test/dbSetup.js';
 import DeliveryPartner from '../models/DeliveryPartner.js';
@@ -322,6 +323,16 @@ describe('Production Delivery Partner (Rider) & Admin Suite', () => {
     const adminRes = makeRes();
     await adminApproveDeliveryPartner(adminReq, adminRes);
     expect(adminRes.status).toHaveBeenCalledWith(200);
+
+    // The rider is welcomed once, even if approve is pressed again
+    await adminApproveDeliveryPartner(adminReq, makeRes());
+    const welcomes = () => mongoose.connection.collection('notifications')
+      .find({ recipientType: 'delivery', title: /Welcome to ZeeBac/ }).toArray();
+    await vi.waitFor(async () => expect(await welcomes()).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 300));
+    const sent = await welcomes();
+    expect(sent).toHaveLength(1);
+    expect(sent[0].data.url).toBe('/delivery/status');
 
     // 3. Partner can now go online!
     const approvedRes = makeRes();

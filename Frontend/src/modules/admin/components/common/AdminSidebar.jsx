@@ -49,6 +49,7 @@ export default function AdminSidebar({ isCollapsed, onToggleCollapse, onMobileCl
     { label: 'Dashboard', icon: 'dashboard', path: '/admin' },
     { label: 'Users', icon: 'group', path: '/admin/users' },
     { label: 'Vendors', icon: 'storefront', path: '/admin/vendors', badge: pendingVendorCount > 0 ? pendingVendorCount : null },
+    { label: 'Products', icon: 'inventory_2', path: '/admin/products' },
     { label: 'Vendor Settlements', icon: 'account_balance', path: '/admin/seller-settlements' },
     { label: 'Zeebac Coins', icon: 'toll', path: '/admin/coins' },
     {

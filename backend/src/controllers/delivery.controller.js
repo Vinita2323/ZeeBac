@@ -2132,6 +2132,8 @@ export const adminApproveDeliveryPartner = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Delivery partner not found' });
     }
 
+    // Approving twice (double tap, two admins) must not welcome the rider twice.
+    const alreadyApproved = partner.applicationStatus === 'APPROVED';
     partner.applicationStatus = 'APPROVED';
     partner.approvedAt = new Date();
     partner.rejectionReason = null;
@@ -2151,9 +2153,17 @@ export const adminApproveDeliveryPartner = async (req, res) => {
     });
 
     await partner.save();
-    notifyRider({ riderId: partner._id, type: 'rider_account', title: 'Your application is approved', message: 'Welcome to the Zeebac fleet! Go online from the dashboard to start receiving orders.' });
+    if (!alreadyApproved) {
+      const firstName = String(partner.name || '').trim().split(/\s+/)[0];
+      notifyRider({
+        riderId: partner._id,
+        type: 'rider_account',
+        title: `🎉 Welcome to ZeeBac${firstName ? `, ${firstName}` : ''}!`,
+        message: 'Your application is approved and you are now a ZeeBac delivery partner. Go online from your dashboard to start receiving orders.',
+      });
+    }
 
-    safeSocketEmit(`rider:${partner.riderId}`, 'partner:approved', {
+    safeSocketEmit(`rider:${partner._id}`, 'partner:approved', {
       riderId: partner.riderId,
       status: 'APPROVED',
     });
@@ -2206,7 +2216,7 @@ export const adminRejectDeliveryPartner = async (req, res) => {
     await partner.save();
     notifyRider({ riderId: partner._id, type: 'rider_account', title: 'Application needs changes', message: `Reason: ${reason.trim()}. Please update your details and resubmit.` });
 
-    safeSocketEmit(`rider:${partner.riderId}`, 'partner:rejected', {
+    safeSocketEmit(`rider:${partner._id}`, 'partner:rejected', {
       riderId: partner.riderId,
       reason: partner.rejectionReason,
     });

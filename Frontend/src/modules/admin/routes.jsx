@@ -6,6 +6,7 @@ import UsersPage from './pages/UsersPage';
 import UserDetailPage from './pages/UserDetailPage';
 import VendorsPage from './pages/VendorsPage';
 import VendorApplicationDetailPage from './pages/VendorApplicationDetailPage';
+import AdminProductsPage from './pages/AdminProductsPage';
 import DeliveryPartnersPage from './pages/DeliveryPartnersPage';
 import DeliveryOperationsPage from './pages/DeliveryOperationsPage';
 import AdminOrdersPage from './pages/AdminOrdersPage';
@@ -48,6 +49,7 @@ export default function AdminRoutes() {
         <Route path="/users/:id" element={<UserDetailPage />} />
         <Route path="/vendors" element={<VendorsPage />} />
         <Route path="/vendors/:id" element={<VendorApplicationDetailPage />} />
+        <Route path="/products" element={<AdminProductsPage />} />
         <Route path="/delivery-partners" element={<DeliveryPartnersPage />} />
         <Route path="/rider-settlements" element={<RiderSettlementsPage />} />
         <Route path="/rider-cash-ledger" element={<RiderCashLedgerPage />} />
