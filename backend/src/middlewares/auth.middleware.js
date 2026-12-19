@@ -3,6 +3,7 @@ import logger from '../utils/logger.js';
 import Vendor from '../models/Vendor.js';
 import User from '../models/User.js';
 import DeliveryPartner from '../models/DeliveryPartner.js';
+import { buildVendorSuspendedPayload } from '../utils/vendorSuspension.util.js';
 
 // Protect routes — verify accessToken
 export const protect = async (req, res, next) => {
@@ -164,9 +165,15 @@ export const requirePermission = (permission) => {
 // see vendor.routes.js for which routes this is applied to).
 export const requireApprovedVendor = async (req, res, next) => {
   try {
-    const vendor = await Vendor.findById(req.user.id).select('status applicationStatus');
+    const vendor = await Vendor.findById(req.user.id).select('status applicationStatus suspensionReason suspendedAt');
     if (!vendor) {
       return res.status(404).json({ success: false, message: 'Vendor not found' });
+    }
+    if (vendor.status === 'Suspended') {
+      return res.status(403).json({
+        ...buildVendorSuspendedPayload(vendor),
+        applicationStatus: vendor.applicationStatus,
+      });
     }
     if (vendor.status !== 'Verified') {
       return res.status(403).json({

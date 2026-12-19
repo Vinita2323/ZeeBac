@@ -1781,6 +1781,9 @@ export const getProductDetail = async (req, res) => {
     const vendor = await Vendor.findById(product.vendorId)
       .select('storeName zeebacId storeLogo category address city isStoreOpen cashbackRate status')
       .lean();
+    if (!vendor || vendor.status !== 'Verified') {
+      return res.status(404).json({ success: false, message: 'This product is no longer available.' });
+    }
 
     const rewardConfig = await RewardConfig.findOne();
     const pricing = getPricingConfig(rewardConfig);
@@ -1817,11 +1820,16 @@ export const getVendorProducts = async (req, res) => {
     let targetVendorId = vendorId;
 
     if (!mongoose.Types.ObjectId.isValid(vendorId)) {
-      const v = await Vendor.findOne({ zeebacId: vendorId }).select('_id');
+      const v = await Vendor.findOne({ zeebacId: vendorId, status: 'Verified' }).select('_id');
       if (!v) {
         return res.status(200).json({ success: true, data: [] });
       }
       targetVendorId = v._id;
+    } else {
+      const v = await Vendor.findOne({ _id: vendorId, status: 'Verified' }).select('_id');
+      if (!v) {
+        return res.status(200).json({ success: true, data: [] });
+      }
     }
 
     const products = await Product.find({ vendorId: targetVendorId, isActive: true });

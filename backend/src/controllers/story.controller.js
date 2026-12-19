@@ -134,7 +134,7 @@ export const getActiveStories = async (req, res) => {
 
     // Fetch active, unexpired stories for nearby vendors
     const activeStories = await Story.find(storyQuery)
-      .populate('vendorId', 'storeName profilePic storeLogo storeCoverImage category address phone zeebacId location cashbackRate')
+      .populate('vendorId', 'storeName profilePic storeLogo storeCoverImage category address phone zeebacId location cashbackRate status')
       .populate('linkedProduct', LINKED_PRODUCT_FIELDS)
       .sort({ createdAt: 1 }); // chronological within each vendor
 
@@ -142,7 +142,7 @@ export const getActiveStories = async (req, res) => {
     const vendorMap = new Map();
 
     for (const story of activeStories) {
-      if (!story.vendorId) continue;
+      if (!story.vendorId || story.vendorId.status !== 'Verified') continue;
       const vId = story.vendorId._id.toString();
 
       if (!vendorMap.has(vId)) {

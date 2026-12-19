@@ -70,6 +70,10 @@ export const getVendorMedia = async (req, res) => {
     if (!mongoose.Types.ObjectId.isValid(req.params.vendorId)) {
       return res.status(400).json({ success: false, message: 'Invalid vendor ID' });
     }
+    const storeCheck = await Vendor.findOne({ _id: req.params.vendorId, status: 'Verified' }).select('_id').lean();
+    if (!storeCheck) {
+      return res.status(200).json({ success: true, data: [] });
+    }
     let media = await StorefrontMedia.find({ vendorId: req.params.vendorId, isActive: true })
       .sort({ sortOrder: 1, createdAt: -1 });
 

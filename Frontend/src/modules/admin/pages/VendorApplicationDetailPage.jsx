@@ -5,12 +5,14 @@ import { AdminAPI, API_BASE_URL, getMediaUrl } from '../../../services/api';
 import { getStoreTimingStatus } from '../../../utils/storeTiming';
 import ApproveDialog from '../components/vendors/ApproveDialog';
 import RejectDialog from '../components/vendors/RejectDialog';
+import SuspendVendorDialog from '../components/vendors/SuspendVendorDialog';
 
 const STATUS_BADGE = {
   DRAFT: 'bg-gray-100 text-gray-600',
   PENDING_REVIEW: 'bg-amber-100 text-amber-700',
   RESUBMITTED: 'bg-blue-100 text-blue-700',
   APPROVED: 'bg-green-100 text-green-700',
+  SUSPENDED: 'bg-rose-100 text-rose-700',
   REJECTED: 'bg-red-100 text-red-700',
 };
 
@@ -89,6 +91,7 @@ export default function VendorApplicationDetailPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [showApprove, setShowApprove] = useState(false);
   const [showReject, setShowReject] = useState(false);
+  const [suspendMode, setSuspendMode] = useState(null);
   const [showActivateModal, setShowActivateModal] = useState(false);
   const [selectedPlanType, setSelectedPlanType] = useState('1 Month');
   const [includeBonusDays, setIncludeBonusDays] = useState(true);
@@ -137,6 +140,16 @@ export default function VendorApplicationDetailPage() {
     fetchVendor();
   };
 
+  const handleSuspendAction = async (reason) => {
+    if (suspendMode === 'reactivate') {
+      await AdminAPI.reactivateVendor(id, reason);
+    } else {
+      await AdminAPI.suspendVendor(id, reason);
+    }
+    setSuspendMode(null);
+    fetchVendor();
+  };
+
   const handleAdminActivate = async () => {
     setIsActivating(true);
     try {
@@ -180,25 +193,53 @@ export default function VendorApplicationDetailPage() {
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <h1 className="font-display text-[20px] sm:text-[22px] font-black tracking-tight text-on-surface truncate">{vendor.storeName || vendor.ownerName}</h1>
-              <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide shrink-0 ${STATUS_BADGE[vendor.applicationStatus] || 'bg-gray-100 text-gray-600'}`}>
-                {vendor.applicationStatus === 'RESUBMITTED' ? '🔵 Resubmitted' : vendor.applicationStatus?.replace('_', ' ')}
-              </span>
+              {vendor.status === 'Suspended' ? (
+                <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide shrink-0 ${STATUS_BADGE.SUSPENDED}`}>
+                  Suspended
+                </span>
+              ) : (
+                <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide shrink-0 ${STATUS_BADGE[vendor.applicationStatus] || 'bg-gray-100 text-gray-600'}`}>
+                  {vendor.applicationStatus === 'RESUBMITTED' ? '🔵 Resubmitted' : vendor.applicationStatus?.replace('_', ' ')}
+                </span>
+              )}
             </div>
             <p className="text-[12px] font-mono text-on-surface-variant break-all">{vendor.zeebacId} · {vendor.phone}</p>
           </div>
         </div>
 
-        {(vendor.applicationStatus === 'PENDING_REVIEW' || vendor.applicationStatus === 'RESUBMITTED') && (
-          <div className="flex gap-2 w-full sm:w-auto shrink-0">
-            <button onClick={() => setShowReject(true)} className="flex-1 sm:flex-initial px-4 h-10 rounded-xl bg-red-500/10 text-red-600 font-bold text-[13px] hover:bg-red-500 hover:text-white transition-colors cursor-pointer">
-              Reject
+        <div className="flex gap-2 w-full sm:w-auto shrink-0">
+          {(vendor.applicationStatus === 'PENDING_REVIEW' || vendor.applicationStatus === 'RESUBMITTED') && vendor.status !== 'Suspended' && (
+            <>
+              <button onClick={() => setShowReject(true)} className="flex-1 sm:flex-initial px-4 h-10 rounded-xl bg-red-500/10 text-red-600 font-bold text-[13px] hover:bg-red-500 hover:text-white transition-colors cursor-pointer">
+                Reject
+              </button>
+              <button onClick={() => setShowApprove(true)} className="flex-1 sm:flex-initial px-4 h-10 rounded-xl bg-green-500/10 text-green-600 font-bold text-[13px] hover:bg-green-500 hover:text-white transition-colors cursor-pointer">
+                Approve
+              </button>
+            </>
+          )}
+          {vendor.status === 'Suspended' ? (
+            <button onClick={() => setSuspendMode('reactivate')} className="flex-1 sm:flex-initial px-4 h-10 rounded-xl bg-emerald-500/10 text-emerald-700 font-bold text-[13px] hover:bg-emerald-600 hover:text-white transition-colors cursor-pointer">
+              Reactivate Store
             </button>
-            <button onClick={() => setShowApprove(true)} className="flex-1 sm:flex-initial px-4 h-10 rounded-xl bg-green-500/10 text-green-600 font-bold text-[13px] hover:bg-green-500 hover:text-white transition-colors cursor-pointer">
-              Approve
+          ) : vendor.status === 'Verified' && (
+            <button onClick={() => setSuspendMode('suspend')} className="flex-1 sm:flex-initial px-4 h-10 rounded-xl bg-rose-500/10 text-rose-700 font-bold text-[13px] hover:bg-rose-600 hover:text-white transition-colors cursor-pointer">
+              Suspend Store
             </button>
-          </div>
-        )}
+          )}
+        </div>
       </div>
+
+      {vendor.status === 'Suspended' && (
+        <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4">
+          <p className="text-[11px] font-bold text-rose-600 uppercase tracking-wider mb-1">
+            Store Suspended{vendor.suspendedAt ? ` · ${new Date(vendor.suspendedAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}` : ''}
+          </p>
+          <p className="text-[14px] text-rose-950 font-medium break-words">
+            {vendor.suspensionReason || 'No reason recorded.'}
+          </p>
+        </div>
+      )}
 
       {vendor.applicationStatus === 'REJECTED' && (
         <div className="bg-red-50 border border-red-100 rounded-2xl p-4">
@@ -515,6 +556,14 @@ export default function VendorApplicationDetailPage() {
         />
       )}
       {showReject && <RejectDialog vendorName={vendor.storeName || vendor.ownerName} onConfirm={handleReject} onClose={() => setShowReject(false)} />}
+      {suspendMode && (
+        <SuspendVendorDialog
+          vendorName={vendor.storeName || vendor.ownerName}
+          mode={suspendMode}
+          onConfirm={handleSuspendAction}
+          onClose={() => setSuspendMode(null)}
+        />
+      )}
 
       {/* Manual Subscription Activation Modal */}
       {showActivateModal && (

@@ -7,6 +7,8 @@ import {
   getVendorById,
   approveVendor,
   rejectVendor,
+  suspendVendor,
+  reactivateVendor,
   updateVendorRequestLimit,
   getAllUsers,
   getAdminUserById,
@@ -172,6 +174,8 @@ router.get('/vendors', getAllVendors);
 router.get('/vendors/:id', getVendorById);
 router.patch('/vendors/:id/approve', approveVendor);
 router.patch('/vendors/:id/reject', rejectVendor);
+router.patch('/vendors/:id/suspend', suspendVendor);
+router.patch('/vendors/:id/reactivate', reactivateVendor);
 router.patch('/vendors/:id/request-limit', updateVendorRequestLimit);
 
 // ─── User Management ───

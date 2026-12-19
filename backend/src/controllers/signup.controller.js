@@ -9,6 +9,7 @@ import { listActiveCategoryNames } from '../utils/category.util.js';
 import { sendTokens } from '../utils/token.utils.js';
 import logger from '../utils/logger.js';
 import { validatePersonName, validateIndianMobile, validateEmailAddress } from '../utils/documentValidators.js';
+import { buildVendorSuspendedPayload } from '../utils/vendorSuspension.util.js';
 
 // Helper to generate unique Zeebac ID
 export const generateZeebacId = async (prefix, Model) => {
@@ -231,11 +232,7 @@ export const vendorRegister = async (req, res) => {
     if (existingVendor) {
       if (existingVendor.status === 'Suspended') {
         logger.warn(`[vendorRegister] Blocked: suspended vendor ${existingVendor.zeebacId} re-registering`);
-        return res.status(403).json({
-          success: false,
-          code: 'VENDOR_SUSPENDED',
-          message: 'This mobile number belongs to a suspended merchant account. Please contact support.',
-        });
+        return res.status(403).json(buildVendorSuspendedPayload(existingVendor, { forRegister: true }));
       }
 
       if (isDraftApplication(existingVendor.applicationStatus)) {

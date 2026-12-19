@@ -4,12 +4,14 @@ import { AdminAPI } from '../../../services/api';
 import { getStoreTimingStatus } from '../../../utils/storeTiming';
 import ApproveDialog from '../components/vendors/ApproveDialog';
 import RejectDialog from '../components/vendors/RejectDialog';
+import SuspendVendorDialog from '../components/vendors/SuspendVendorDialog';
 
 const TABS = [
   { key: '', label: 'All' },
   { key: 'PENDING_REVIEW', label: 'Pending' },
   { key: 'RESUBMITTED', label: 'Resubmitted' },
   { key: 'APPROVED', label: 'Approved' },
+  { key: 'SUSPENDED', label: 'Suspended' },
   { key: 'REJECTED', label: 'Rejected' },
 ];
 
@@ -18,6 +20,7 @@ const STATUS_BADGE = {
   PENDING_REVIEW: 'bg-amber-500/10 text-amber-600',
   RESUBMITTED: 'bg-blue-500/10 text-blue-600',
   APPROVED: 'bg-green-500/10 text-green-600',
+  SUSPENDED: 'bg-rose-500/10 text-rose-700',
   REJECTED: 'bg-red-500/10 text-red-600',
 };
 
@@ -34,6 +37,7 @@ export default function VendorsPage() {
   const [pendingCount, setPendingCount] = useState(0);
   const [approveTarget, setApproveTarget] = useState(null);
   const [rejectTarget, setRejectTarget] = useState(null);
+  const [suspendTarget, setSuspendTarget] = useState(null);
 
   const fetchVendors = async () => {
     setIsLoading(true);
@@ -73,7 +77,7 @@ export default function VendorsPage() {
       v.category,
       v.cashbackRate ? `${v.cashbackRate}%` : '—',
       v.phone,
-      v.applicationStatus,
+      v.status === 'Suspended' ? 'SUSPENDED' : v.applicationStatus,
       v.resubmissionCount || 0,
       new Date(v.createdAt).toLocaleDateString()
     ]);
@@ -94,6 +98,16 @@ export default function VendorsPage() {
   const handleRejectConfirm = async (reasonCategory, comment) => {
     await AdminAPI.rejectVendor(rejectTarget.id, reasonCategory, comment);
     setRejectTarget(null);
+    fetchVendors();
+  };
+
+  const handleSuspendConfirm = async (reason) => {
+    if (suspendTarget.mode === 'reactivate') {
+      await AdminAPI.reactivateVendor(suspendTarget.id, reason);
+    } else {
+      await AdminAPI.suspendVendor(suspendTarget.id, reason);
+    }
+    setSuspendTarget(null);
     fetchVendors();
   };
 
@@ -206,9 +220,15 @@ export default function VendorsPage() {
                   <td className="p-4 text-on-surface-variant text-[12.5px]">{vendor.submittedAt ? new Date(vendor.submittedAt).toLocaleDateString() : '—'}</td>
                   <td className="p-4 text-on-surface-variant text-[12.5px]">{vendor.lastSubmittedAt ? new Date(vendor.lastSubmittedAt).toLocaleDateString() : '—'}</td>
                   <td className="p-4">
-                    <span className={`px-2 py-1 rounded-md text-[11px] font-bold uppercase tracking-wide ${STATUS_BADGE[vendor.applicationStatus] || 'bg-gray-100 text-gray-500'}`}>
-                      {vendor.applicationStatus?.replace('_', ' ')}
-                    </span>
+                    {vendor.status === 'Suspended' ? (
+                      <span className={`px-2 py-1 rounded-md text-[11px] font-bold uppercase tracking-wide ${STATUS_BADGE.SUSPENDED}`}>
+                        SUSPENDED
+                      </span>
+                    ) : (
+                      <span className={`px-2 py-1 rounded-md text-[11px] font-bold uppercase tracking-wide ${STATUS_BADGE[vendor.applicationStatus] || 'bg-gray-100 text-gray-500'}`}>
+                        {vendor.applicationStatus?.replace('_', ' ')}
+                      </span>
+                    )}
                   </td>
                   <td className="p-4">
                     {vendor.subscriptionState?.effectiveStatus === 'ACTIVE' ? (
@@ -234,7 +254,7 @@ export default function VendorsPage() {
                           >
                             Details
                           </button>
-                          {(vendor.applicationStatus === 'PENDING_REVIEW' || vendor.applicationStatus === 'RESUBMITTED') && (
+                          {(vendor.applicationStatus === 'PENDING_REVIEW' || vendor.applicationStatus === 'RESUBMITTED') && vendor.status !== 'Suspended' && (
                             <>
                               <button
                                 onClick={() => setApproveTarget({ id: vendor._id, name: vendor.storeName || vendor.ownerName })}
@@ -250,6 +270,21 @@ export default function VendorsPage() {
                               </button>
                             </>
                           )}
+                          {vendor.status === 'Suspended' ? (
+                            <button
+                              onClick={() => setSuspendTarget({ id: vendor._id, name: vendor.storeName || vendor.ownerName, mode: 'reactivate' })}
+                              className="px-3 py-1.5 bg-emerald-500/10 text-emerald-700 font-bold text-[12px] rounded-lg hover:bg-emerald-500/20 transition-colors cursor-pointer"
+                            >
+                              Reactivate
+                            </button>
+                          ) : vendor.status === 'Verified' && (
+                            <button
+                              onClick={() => setSuspendTarget({ id: vendor._id, name: vendor.storeName || vendor.ownerName, mode: 'suspend' })}
+                              className="px-3 py-1.5 bg-rose-500/10 text-rose-700 font-bold text-[12px] rounded-lg hover:bg-rose-500/20 transition-colors cursor-pointer"
+                            >
+                              Suspend
+                            </button>
+                          )}
                     </div>
                   </td>
                 </tr>
@@ -264,6 +299,14 @@ export default function VendorsPage() {
       )}
       {rejectTarget && (
         <RejectDialog vendorName={rejectTarget.name} onConfirm={handleRejectConfirm} onClose={() => setRejectTarget(null)} />
+      )}
+      {suspendTarget && (
+        <SuspendVendorDialog
+          vendorName={suspendTarget.name}
+          mode={suspendTarget.mode}
+          onConfirm={handleSuspendConfirm}
+          onClose={() => setSuspendTarget(null)}
+        />
       )}
     </div>
   );

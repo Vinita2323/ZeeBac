@@ -396,6 +396,21 @@ const vendorSchema = new mongoose.Schema(
       type: String,
       enum: ['Incomplete information', 'Invalid document', 'Document unclear', 'Business details mismatch', 'Location issue', 'Verification failed', 'Other'],
     },
+    suspensionReason: {
+      type: String,
+      default: null,
+      trim: true,
+    },
+    suspendedAt: Date,
+    suspendedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'AdminUser',
+    },
+    preSuspensionStatus: {
+      type: String,
+      enum: ['Pending', 'Verified', 'Rejected', null],
+      default: null,
+    },
     applicationHistory: [applicationHistorySchema],
     stats: {
       totalCustomers: { type: Number, default: 0 },

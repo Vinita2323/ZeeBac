@@ -415,6 +415,14 @@ export const AdminAPI = {
     const res = await apiClient.patch(`/admin/vendors/${id}/reject`, { reasonCategory, comment });
     return res.data;
   },
+  suspendVendor: async (id, reason) => {
+    const res = await apiClient.patch(`/admin/vendors/${id}/suspend`, { reason });
+    return res.data;
+  },
+  reactivateVendor: async (id, reason = '') => {
+    const res = await apiClient.patch(`/admin/vendors/${id}/reactivate`, { reason });
+    return res.data;
+  },
   updateVendorRequestLimit: async (id, dailyRequestLimitOverride) => {
     const res = await apiClient.patch(`/admin/vendors/${id}/request-limit`, { dailyRequestLimitOverride });
     return res.data;

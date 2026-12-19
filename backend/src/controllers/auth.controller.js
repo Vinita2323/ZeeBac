@@ -13,6 +13,7 @@ import DeliveryPartner from '../models/DeliveryPartner.js';
 import { restoreAccount, anonymiseCustomer, isDeletionActive } from '../utils/accountDeletion.util.js';
 import { notifyAdminsOfNewUser } from '../utils/adminNotification.js';
 import { TEST_OTP, isTestOtpEnabled } from '../utils/testOtp.util.js';
+import { buildVendorSuspendedPayload } from '../utils/vendorSuspension.util.js';
 
 // 1. Send OTP
 export const sendOtp = async (req, res) => {
@@ -295,7 +296,7 @@ export const vendorLogin = async (req, res) => {
     // application status/rejection screen. Only Suspended (an admin punitive
     // action) blocks login outright. Verified vendors: unchanged behavior.
     if (vendor.status === 'Suspended') {
-      return res.status(403).json({ success: false, message: 'Account suspended' });
+      return res.status(403).json(buildVendorSuspendedPayload(vendor));
     }
 
     const tokens = sendTokens(res, vendor);
@@ -416,6 +417,9 @@ export const refreshAccessToken = async (req, res) => {
     }
 
     if (account.status === 'Suspended' || account.status === 'Banned') {
+      if (account.role === 'vendor' && account.status === 'Suspended') {
+        return res.status(403).json(buildVendorSuspendedPayload(account));
+      }
       return res.status(403).json({ message: 'Account is suspended or banned' });
     }
 

@@ -138,6 +138,20 @@ export const createOrder = async (req, res) => {
     if (!vendor) {
       return res.status(404).json({ success: false, message: 'Vendor not found' });
     }
+    if (vendor.status === 'Suspended') {
+      return res.status(403).json({
+        success: false,
+        code: 'VENDOR_SUSPENDED',
+        message: `${vendor.storeName || 'This store'} is currently suspended and cannot accept new orders.`,
+      });
+    }
+    if (vendor.status !== 'Verified') {
+      return res.status(403).json({
+        success: false,
+        code: 'VENDOR_NOT_AVAILABLE',
+        message: `${vendor.storeName || 'This store'} is currently unavailable for online orders.`,
+      });
+    }
 
     // Direct customer orders are strictly restricted to retailers (B2C)
     // Manufacturers & Wholesalers exclusively fulfill B2B purchase orders from retail merchants

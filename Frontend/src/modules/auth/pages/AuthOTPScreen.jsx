@@ -319,9 +319,9 @@ export default function AuthOTPScreen() {
         )}
 
         {error && (
-          <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-red-600 text-[13px] font-medium flex items-center gap-2 animate-reveal">
-            <span className="material-symbols-outlined text-[18px]">error</span>
-            {error}
+          <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-red-600 text-[13px] font-medium flex items-start gap-2 animate-reveal text-left">
+            <span className="material-symbols-outlined text-[18px] shrink-0 mt-0.5">error</span>
+            <span className="break-words leading-snug">{error}</span>
           </div>
         )}
 

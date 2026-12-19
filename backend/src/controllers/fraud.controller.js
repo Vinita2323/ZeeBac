@@ -13,6 +13,8 @@ import { writeAudit } from '../utils/sellerSettlement.util.js';
 import { runFraudScan, runFraudScanIfStale } from '../utils/fraudDetection.util.js';
 import { findTransactionByAnyId, refundTransactionCore } from './admin.controller.js';
 import { notifyRider } from '../utils/riderNotify.util.js';
+import { sendNotification } from '../services/notification.service.js';
+import { resolveReactivatedVendorStatus } from '../utils/vendorSuspension.util.js';
 
 const OPEN = ['Pending', 'Under Review'];
 const SEVERITY_WEIGHT = { Low: 1, Medium: 2, High: 4, Critical: 8 };
@@ -230,11 +232,37 @@ const setAccountStatus = async (req, { type, id, action, reason }) => {
     if (!vendor) throw Object.assign(new Error('Vendor not found'), { status: 404 });
     const before = vendor.status;
     if (action === 'reactivate' && before !== 'Suspended') throw Object.assign(new Error('Vendor is not suspended'), { status: 400 });
-    vendor.status = action === 'reactivate' ? 'Verified' : 'Suspended';
+    if (action === 'reactivate') {
+      vendor.status = resolveReactivatedVendorStatus(vendor);
+      vendor.suspensionReason = null;
+      vendor.suspendedAt = null;
+      vendor.suspendedBy = null;
+      vendor.preSuspensionStatus = null;
+    } else {
+      vendor.preSuspensionStatus = before;
+      vendor.status = 'Suspended';
+      vendor.suspensionReason = reason;
+      vendor.suspendedAt = new Date();
+      vendor.suspendedBy = req.user.id;
+      vendor.refreshToken = null;
+    }
     await vendor.save();
     await writeAudit(req, {
       action: action === 'reactivate' ? 'VENDOR_REACTIVATED' : 'VENDOR_SUSPENDED',
       entityType: 'Vendor', entityId: vendor._id, vendorId: vendor._id, before: { status: before }, after: { status: vendor.status }, meta: { ...meta, name: vendor.storeName },
+    });
+    sendNotification({
+      recipientId: vendor._id,
+      recipientType: 'vendor',
+      fcmTokens: vendor.fcmTokens || [],
+      type: action === 'reactivate' ? 'approval' : 'system',
+      title: action === 'reactivate' ? 'Store Reactivated' : 'Store Suspended',
+      message: action === 'reactivate'
+        ? `Your store "${vendor.storeName || vendor.ownerName}" has been reactivated. You can log in and resume operations.`
+        : `Your store "${vendor.storeName || vendor.ownerName}" has been suspended. Reason: ${reason}`,
+      icon: action === 'reactivate' ? 'check_circle' : 'block',
+      referenceId: vendor._id,
+      referenceType: 'vendor',
     });
     return `${vendor.storeName || 'Vendor'} is now ${vendor.status}`;
   }

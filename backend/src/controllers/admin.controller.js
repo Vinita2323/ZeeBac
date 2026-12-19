@@ -24,6 +24,7 @@ import { setZeroCoinGate, syncVendorCoinBalance } from '../utils/vendorCoinSync.
 import { buildPlanSnapshot, syncOpenCycleWithPlan } from '../utils/orderUsage.util.js';
 import { rechainScheduledSubscriptions } from '../utils/subscriptionQueue.util.js';
 import { writeAudit } from '../utils/sellerSettlement.util.js';
+import { resolveReactivatedVendorStatus } from '../utils/vendorSuspension.util.js';
 
 // ─── Dashboard Stats ───
 // Money rounded to paise. The dashboard sums several sources; rounding each
@@ -410,7 +411,14 @@ export const getAllVendors = async (req, res) => {
       query.status = status;
     }
     if (applicationStatus) {
-      query.applicationStatus = applicationStatus;
+      if (applicationStatus === 'SUSPENDED') {
+        query.status = 'Suspended';
+      } else {
+        query.applicationStatus = applicationStatus;
+        if (applicationStatus === 'APPROVED' && !status) {
+          query.status = { $ne: 'Suspended' };
+        }
+      }
     }
     if (businessType) {
       query.businessType = businessType;
@@ -646,6 +654,123 @@ export const rejectVendor = async (req, res) => {
     });
   } catch (error) {
     logger.error(`Error in rejectVendor: ${error.message}`);
+    res.status(500).json({ success: false, message: 'Server Error' });
+  }
+};
+
+export const suspendVendor = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const reason = String(req.body?.reason || '').trim();
+
+    if (reason.length < 5) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please provide a suspension reason (at least 5 characters).',
+      });
+    }
+
+    const vendor = await Vendor.findById(id);
+    if (!vendor) {
+      return res.status(404).json({ success: false, message: 'Vendor not found' });
+    }
+    if (vendor.status === 'Suspended') {
+      return res.status(400).json({ success: false, message: 'Vendor is already suspended' });
+    }
+
+    const before = vendor.status;
+    vendor.preSuspensionStatus = before;
+    vendor.status = 'Suspended';
+    vendor.suspensionReason = reason;
+    vendor.suspendedAt = new Date();
+    vendor.suspendedBy = req.user.id;
+    vendor.refreshToken = null;
+    await vendor.save();
+
+    await writeAudit(req, {
+      action: 'VENDOR_SUSPENDED',
+      entityType: 'Vendor',
+      entityId: vendor._id,
+      vendorId: vendor._id,
+      before: { status: before },
+      after: { status: vendor.status },
+      meta: { reason, name: vendor.storeName || vendor.ownerName },
+    });
+
+    sendNotification({
+      recipientId: vendor._id,
+      recipientType: 'vendor',
+      fcmTokens: vendor.fcmTokens || [],
+      type: 'system',
+      title: 'Store Suspended',
+      message: `Your store "${vendor.storeName || vendor.ownerName}" has been suspended. Reason: ${reason}`,
+      icon: 'block',
+      referenceId: vendor._id,
+      referenceType: 'vendor',
+    });
+
+    res.status(200).json({
+      success: true,
+      message: `${vendor.storeName || vendor.ownerName} has been suspended`,
+      data: vendor,
+    });
+  } catch (error) {
+    logger.error(`Error in suspendVendor: ${error.message}`);
+    res.status(500).json({ success: false, message: 'Server Error' });
+  }
+};
+
+export const reactivateVendor = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const reason = String(req.body?.reason || '').trim();
+
+    const vendor = await Vendor.findById(id);
+    if (!vendor) {
+      return res.status(404).json({ success: false, message: 'Vendor not found' });
+    }
+    if (vendor.status !== 'Suspended') {
+      return res.status(400).json({ success: false, message: 'Vendor is not suspended' });
+    }
+
+    const before = vendor.status;
+    const nextStatus = resolveReactivatedVendorStatus(vendor);
+    vendor.status = nextStatus;
+    vendor.suspensionReason = null;
+    vendor.suspendedAt = null;
+    vendor.suspendedBy = null;
+    vendor.preSuspensionStatus = null;
+    await vendor.save();
+
+    await writeAudit(req, {
+      action: 'VENDOR_REACTIVATED',
+      entityType: 'Vendor',
+      entityId: vendor._id,
+      vendorId: vendor._id,
+      before: { status: before },
+      after: { status: vendor.status },
+      meta: { reason: reason || 'Account reactivated by admin', name: vendor.storeName || vendor.ownerName },
+    });
+
+    sendNotification({
+      recipientId: vendor._id,
+      recipientType: 'vendor',
+      fcmTokens: vendor.fcmTokens || [],
+      type: 'approval',
+      title: 'Store Reactivated',
+      message: `Your store "${vendor.storeName || vendor.ownerName}" has been reactivated. You can log in and resume operations.`,
+      icon: 'check_circle',
+      referenceId: vendor._id,
+      referenceType: 'vendor',
+    });
+
+    res.status(200).json({
+      success: true,
+      message: `${vendor.storeName || vendor.ownerName} has been reactivated`,
+      data: vendor,
+    });
+  } catch (error) {
+    logger.error(`Error in reactivateVendor: ${error.message}`);
     res.status(500).json({ success: false, message: 'Server Error' });
   }
 };
