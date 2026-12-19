@@ -22,6 +22,32 @@ const formatAddress = (addr) => {
   return String(addr);
 };
 
+// Who ends up with a given charge. Styling and wording live together so the
+// badge in the table and the per-party cards can never disagree.
+const KEEPER_LABEL = {
+  SELLER: 'Seller',
+  ADMIN: 'Admin',
+  RIDER: 'Rider',
+  GOVT: 'Govt (GST)',
+};
+
+const KEEPER_STYLE = {
+  SELLER: 'bg-emerald-100 text-emerald-800',
+  ADMIN: 'bg-purple-100 text-purple-800',
+  RIDER: 'bg-blue-100 text-blue-800',
+  GOVT: 'bg-slate-200 text-slate-700',
+};
+
+// A label/amount line inside a settlement card.
+function Row({ label, value, tone = 'text-slate-700' }) {
+  return (
+    <div className="flex justify-between gap-2">
+      <span className="text-slate-500">{label}</span>
+      <span className={`font-mono whitespace-nowrap ${tone}`}>{value}</span>
+    </div>
+  );
+}
+
 export function getAdminOrderStageMeta(orderStatus) {
   const map = {
     PLACED: { label: 'New / Pending Store Accept', cls: 'bg-amber-100 text-amber-800', isProcessing: true },
@@ -40,11 +66,37 @@ export function getAdminOrderStageMeta(orderStatus) {
   return map[orderStatus] || { label: orderStatus || 'Unknown', cls: 'bg-slate-100 text-slate-700', isProcessing: false };
 }
 
-export default function AdminOrderDetailModal({ order, onClose }) {
+// One label/value line of the store profile. Renders nothing when the store
+// has not filled that field in, so the card never shows empty rows.
+function StoreRow({ icon, label, value, mono = false }) {
+  if (!value || value === '—') return null;
+  return (
+    <div className="flex items-start gap-1.5">
+      <span className="material-symbols-outlined text-[13px] text-slate-400 mt-0.5 shrink-0">{icon}</span>
+      <div className="min-w-0">
+        <span className="text-[9.5px] font-bold uppercase text-slate-400 tracking-wide block leading-tight">
+          {label}
+        </span>
+        <span className={`text-[11px] text-slate-700 break-words ${mono ? 'font-mono' : 'font-medium'}`}>
+          {value}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+export default function AdminOrderDetailModal({ order, onClose, isRefreshing = false, lastUpdatedAt = null }) {
   if (!order) return null;
 
   const stageMeta = getAdminOrderStageMeta(order.orderStatus);
-  const storeName = order.storeName || order.vendor?.storeName || order.vendorId?.storeName || 'Partner Store';
+  // `store` is the fully populated vendor from the detail endpoint; the other
+  // two are fallbacks for a list row opened before the detail call lands.
+  const store =
+    (order.store && typeof order.store === 'object' ? order.store : null) ||
+    (order.vendorId && typeof order.vendorId === 'object' && order.vendorId.storeName ? order.vendorId : null) ||
+    (order.vendor && typeof order.vendor === 'object' ? order.vendor : null);
+  const storeName = store?.storeName || order.storeName || 'Partner Store';
+  const trail = order.moneyTrail || null;
   const customerName = order.customerName || order.deliveryAddress?.receiverName || order.user?.name || 'Customer';
   const customerPhone = order.customerPhone || order.deliveryAddress?.receiverPhone || order.user?.phone || '';
   const rider = order.riderDetails?.name ? order.riderDetails : order.deliveryPartner;
@@ -106,8 +158,34 @@ export default function AdminOrderDetailModal({ order, onClose }) {
                 <span>{order.fulfillmentType === 'pickup' ? 'Self Pickup' : 'Rider Delivery'}</span>
               </span>
             </div>
-            <p className="text-[11.5px] text-slate-500 mt-0.5">
-              {formatWhen(order.createdAt)} • {order.paymentMethod || '—'} ({order.paymentStatus || 'PENDING'})
+            <p className="text-[11.5px] text-slate-500 mt-0.5 flex items-center gap-1.5 flex-wrap">
+              <span>
+                {formatWhen(order.createdAt)} • {order.paymentMethod || '—'} ({order.paymentStatus || 'PENDING'})
+              </span>
+              {/* The view refreshes itself while open, so admin can watch an
+                  order move through its stages without closing and reopening. */}
+              <span
+                className={`inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                  isRefreshing ? 'bg-purple-100 text-purple-800' : 'bg-emerald-50 text-emerald-700'
+                }`}
+              >
+                <span
+                  className={`material-symbols-outlined text-[11px] ${isRefreshing ? 'animate-spin' : ''}`}
+                >
+                  {isRefreshing ? 'sync' : 'sensors'}
+                </span>
+                <span>
+                  {isRefreshing
+                    ? 'Updating…'
+                    : lastUpdatedAt
+                    ? `Live • updated ${new Date(lastUpdatedAt).toLocaleTimeString('en-IN', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        second: '2-digit',
+                      })}`
+                    : 'Live'}
+                </span>
+              </span>
             </p>
           </div>
           <button
@@ -160,12 +238,98 @@ export default function AdminOrderDetailModal({ order, onClose }) {
 
           {/* Store / Customer / Rider Grid */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-[12px]">
-            <div className="bg-white rounded-2xl p-3.5 border border-slate-200/80 space-y-1">
-              <p className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Store</p>
-              <p className="font-black text-slate-900 text-[13.5px]">{storeName}</p>
-              {order.vendorZeebacId && <p className="font-mono text-[11px] text-purple-700">{order.vendorZeebacId}</p>}
-              {(order.vendor?.address || order.vendorId?.address) && (
-                <p className="text-[11px] text-slate-500">{formatAddress(order.vendor?.address || order.vendorId?.address)}</p>
+            <div className="bg-white rounded-2xl p-3.5 border border-slate-200/80 space-y-1.5">
+              <div className="flex items-start justify-between gap-2">
+                <p className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Store</p>
+                {store?.status && (
+                  <span
+                    className={`text-[9.5px] font-black uppercase px-1.5 py-0.5 rounded ${
+                      store.status === 'Verified'
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'bg-amber-100 text-amber-900'
+                    }`}
+                  >
+                    {store.status}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2.5">
+                {store?.storeLogo ? (
+                  <img
+                    src={store.storeLogo}
+                    alt={storeName}
+                    className="w-10 h-10 rounded-xl object-cover border border-slate-200 shrink-0 bg-slate-50"
+                  />
+                ) : (
+                  <div className="w-10 h-10 rounded-xl bg-purple-50 text-purple-600 border border-purple-100 flex items-center justify-center shrink-0">
+                    <span className="material-symbols-outlined text-[18px]">storefront</span>
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <p className="font-black text-slate-900 text-[13.5px] truncate">{storeName}</p>
+                  {(store?.zeebacId || order.vendorZeebacId) && (
+                    <p className="font-mono text-[11px] text-purple-700">{store?.zeebacId || order.vendorZeebacId}</p>
+                  )}
+                </div>
+              </div>
+
+              {store ? (
+                <div className="space-y-1 pt-1 border-t border-slate-100">
+                  <StoreRow icon="person" label="Owner" value={store.ownerName} />
+                  <StoreRow
+                    icon="call"
+                    label="Phone"
+                    value={store.phone || store.businessContactNumber}
+                    mono
+                  />
+                  <StoreRow icon="mail" label="Email" value={store.email || store.businessEmail} />
+                  <StoreRow
+                    icon="category"
+                    label="Category"
+                    value={[store.category, store.subCategory].filter(Boolean).join(' › ')}
+                  />
+                  <StoreRow icon="receipt_long" label="GSTIN" value={store.gstNumber || order.sellerGstin} mono />
+                  <StoreRow icon="verified" label="FSSAI" value={store.fssaiNumber} mono />
+                  <StoreRow icon="location_on" label="Address" value={formatAddress(store.address)} />
+                  {store.deliverySettings && (
+                    <StoreRow
+                      icon="local_shipping"
+                      label="Store charges"
+                      value={`Delivery ${money(store.deliverySettings.deliveryCharge)} • Packaging ${money(
+                        store.deliverySettings.packagingCharge
+                      )}${
+                        store.deliverySettings.freeDeliveryAbove
+                          ? ` • Free above ${money(store.deliverySettings.freeDeliveryAbove)}`
+                          : ''
+                      }`}
+                    />
+                  )}
+                  {store.bankDetails?.accountNumber && (
+                    <StoreRow
+                      icon="account_balance"
+                      label="Payout to"
+                      value={`${store.bankDetails.bankName || 'Bank'} ${store.bankDetails.accountNumber}${
+                        store.bankDetails.isVerified ? ' ✓' : ' (unverified)'
+                      }`}
+                      mono
+                    />
+                  )}
+                  {store.bankDetails?.upiId && (
+                    <StoreRow icon="qr_code_2" label="UPI" value={store.bankDetails.upiId} mono />
+                  )}
+                  {store.subscription?.planType && store.subscription.planType !== 'None' && (
+                    <StoreRow
+                      icon="workspace_premium"
+                      label="Plan"
+                      value={`${store.subscription.planType} (${store.subscription.status || 'NONE'})`}
+                    />
+                  )}
+                </div>
+              ) : (
+                <p className="text-[11px] text-slate-400 pt-1 border-t border-slate-100">
+                  Loading full store profile…
+                </p>
               )}
             </div>
 
@@ -300,70 +464,258 @@ export default function AdminOrderDetailModal({ order, onClose }) {
             </div>
           </div>
 
-          {/* Financials & Cashback Transparency */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-[12px]">
-            <div className="bg-white rounded-2xl p-4 border border-slate-200/80 space-y-1.5">
-              <p className="text-[10.5px] font-black uppercase text-slate-400 tracking-wider">Bill &amp; Cashback</p>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Items Subtotal</span>
-                <span className="font-mono">{money(order.itemTotal ?? order.totalAmount)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Packaging / Delivery</span>
-                <span className="font-mono">
-                  {money(Number(order.packagingCharge || 0) + Number(order.deliveryCharge || 0))}
+          {/* ── Money Trail: every charge, and who keeps it ── */}
+          <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden">
+            <div className="px-4 py-3 bg-slate-50 border-b border-slate-200/80 flex items-center justify-between gap-2 flex-wrap">
+              <p className="text-[11px] font-black uppercase tracking-wider text-slate-600">
+                Charge Breakdown — What the customer paid &amp; who keeps it
+              </p>
+              {trail && !trail.reconciles && (
+                <span className="text-[10px] font-black uppercase bg-rose-100 text-rose-800 px-2 py-0.5 rounded">
+                  ⚠ Does not reconcile
                 </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Platform Fee + GST</span>
-                <span className="font-mono">
-                  {money(Number(order.platformFee || 0) + Number(order.taxAmount || 0))}
-                </span>
-              </div>
-              {Number(order.pointsRedeemed) > 0 && (
-                <div className="flex justify-between text-emerald-700 font-bold">
-                  <span>Points Redeemed</span>
-                  <span className="font-mono">-{money(order.pointsRedeemed)}</span>
-                </div>
               )}
-              <div className="flex justify-between pt-1.5 border-t border-slate-100 font-black text-slate-900">
-                <span>Customer Payable</span>
-                <span className="font-mono text-[#7c3aed]">{money(order.finalPayableAmount ?? order.totalAmount)}</span>
-              </div>
-              <div className="flex justify-between pt-1 text-purple-800 font-bold">
-                <span>Customer Cashback</span>
-                <span className="font-mono">
-                  +{order.totalCashbackPoints || 0} Pts ({order.cashbackSettled ? 'Settled' : 'Pending'})
-                </span>
-              </div>
             </div>
 
-            {order.financials && (
-              <div className="bg-white rounded-2xl p-4 border border-slate-200/80 space-y-1.5">
-                <p className="text-[10.5px] font-black uppercase text-slate-400 tracking-wider">
-                  Seller &amp; Admin Split ({order.financials.settlementStatus || 'PENDING'})
-                </p>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Seller Gross</span>
-                  <span className="font-mono">{money(order.financials.sellerGross)}</span>
+            {trail ? (
+              <>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-[12px]">
+                    <thead>
+                      <tr className="border-b border-slate-100 text-[10px] font-black uppercase text-slate-400 bg-slate-50/40">
+                        <th className="py-2.5 px-4">Charge on the bill</th>
+                        <th className="py-2.5 px-3 text-right">Amount</th>
+                        <th className="py-2.5 px-3">Kept by</th>
+                        <th className="py-2.5 px-4">How it is set / where it goes</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {trail.charges.map((c) => (
+                        <tr key={c.key} className={Number(c.amount) === 0 ? 'opacity-50' : ''}>
+                          <td className="py-2.5 px-4 font-bold text-slate-900">{c.label}</td>
+                          <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
+                            {money(c.amount)}
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <span
+                              className={`text-[10px] font-black uppercase px-2 py-0.5 rounded whitespace-nowrap ${
+                                KEEPER_STYLE[c.keptBy] || 'bg-slate-100 text-slate-700'
+                              }`}
+                            >
+                              {KEEPER_LABEL[c.keptBy] || c.keptBy}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-4 text-[11px] text-slate-500">{c.note}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot className="bg-slate-50/70 border-t border-slate-200">
+                      <tr>
+                        <td className="py-2.5 px-4 font-black text-slate-900">Gross Bill Total</td>
+                        <td className="py-2.5 px-3 text-right font-mono font-black text-slate-900">
+                          {money(trail.grossTotal)}
+                        </td>
+                        <td colSpan={2} />
+                      </tr>
+                      {Number(trail.pointsRedeemed) > 0 && (
+                        <tr className="text-emerald-700">
+                          <td className="py-2.5 px-4 font-bold">Zeebac Points Redeemed</td>
+                          <td className="py-2.5 px-3 text-right font-mono font-bold">
+                            −{money(trail.pointsRedeemed)}
+                          </td>
+                          <td colSpan={2} className="py-2.5 px-4 text-[11px]">
+                            Store is credited this as coins in its wallet
+                          </td>
+                        </tr>
+                      )}
+                      <tr className="border-t border-slate-200">
+                        <td className="py-3 px-4 font-black text-slate-900 text-[13px]">
+                          Collected from Customer
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono font-black text-[#7c3aed] text-[14px]">
+                          {money(trail.customerPaid)}
+                        </td>
+                        <td colSpan={2} className="py-3 px-4 text-[11px] text-slate-500">
+                          via {order.paymentMethod || '—'} ({order.paymentStatus || 'PENDING'})
+                          {Number(trail.refundedAmount) > 0 && (
+                            <span className="ml-1.5 font-bold text-rose-700">
+                              • {money(trail.refundedAmount)} refunded
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  </table>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Commission ({order.financials.commissionPercent || 0}%)</span>
-                  <span className="font-mono text-rose-700">-{money(order.financials.commissionAmount)}</span>
+
+                {/* Per-party settlement: exactly how much each member walks away with */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 p-4 bg-[#f8f9fc] border-t border-slate-200/80 text-[12px]">
+                  {/* Seller */}
+                  <div className="bg-white rounded-2xl p-3.5 border border-emerald-200 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[10px] font-black uppercase text-emerald-800 tracking-wider">Seller</p>
+                      <span className="text-[9.5px] font-black uppercase bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded">
+                        {trail.seller.settlementStatus}
+                      </span>
+                    </div>
+                    <Row label="Gross (items + packaging)" value={money(trail.seller.gross)} />
+                    {Number(trail.seller.coinPortion) > 0 && (
+                      <Row
+                        label="Paid as coins (points)"
+                        value={`−${money(trail.seller.coinPortion)}`}
+                        tone="text-emerald-700"
+                      />
+                    )}
+                    <Row
+                      label={`Admin commission (${trail.seller.commissionPercent || 0}%)`}
+                      value={`−${money(trail.seller.commissionAmount)}`}
+                      tone="text-rose-700"
+                    />
+                    <Row
+                      label="Gateway fee (incl. GST)"
+                      value={`−${money(trail.seller.gatewayFee)}`}
+                      tone="text-rose-700"
+                    />
+                    <div className="flex justify-between pt-1.5 border-t border-slate-100 font-black text-emerald-800">
+                      <span>Seller Keeps</span>
+                      <span className="font-mono">{money(trail.seller.payable)}</span>
+                    </div>
+                    {trail.seller.creditedAt && (
+                      <p className="text-[10px] text-slate-400">Credited {formatWhen(trail.seller.creditedAt)}</p>
+                    )}
+                  </div>
+
+                  {/* Rider */}
+                  <div className="bg-white rounded-2xl p-3.5 border border-blue-200 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[10px] font-black uppercase text-blue-800 tracking-wider">
+                        Delivery Partner
+                      </p>
+                      {trail.rider.distanceKm > 0 && (
+                        <span className="text-[9.5px] font-black bg-blue-100 text-blue-800 px-1.5 py-0.5 rounded">
+                          {trail.rider.distanceKm} km
+                        </span>
+                      )}
+                    </div>
+                    {order.fulfillmentType === 'pickup' ? (
+                      <p className="text-[11.5px] font-bold text-amber-700 py-2">
+                        Self pickup — no rider, no delivery payout.
+                      </p>
+                    ) : (
+                      <>
+                        {trail.rider.breakdown && (
+                          <>
+                            <Row label="Base fare" value={money(trail.rider.breakdown.baseFare)} />
+                            <Row
+                              label={`Distance (${trail.rider.breakdown.billableDistanceKm ?? 0} km × ${money(
+                                trail.rider.breakdown.perKmRate
+                              )})`}
+                              value={money(trail.rider.breakdown.distancePayout)}
+                            />
+                            {Number(trail.rider.breakdown.surgeBonus) > 0 && (
+                              <Row
+                                label="Surge bonus"
+                                value={money(trail.rider.breakdown.surgeBonus)}
+                                tone="text-amber-700"
+                              />
+                            )}
+                          </>
+                        )}
+                        <Row label="Trip payout" value={money(trail.rider.payout)} />
+                        <Row label="Customer tip" value={money(trail.rider.tip)} tone="text-amber-700" />
+                        <div className="flex justify-between pt-1.5 border-t border-slate-100 font-black text-blue-800">
+                          <span>Rider Keeps</span>
+                          <span className="font-mono">{money(trail.rider.total)}</span>
+                        </div>
+                        <p className="text-[10px] text-slate-400">
+                          Paid by admin out of the {money(trail.admin.deliveryCollected)} delivery charge
+                        </p>
+                      </>
+                    )}
+                  </div>
+
+                  {/* Admin */}
+                  <div className="bg-white rounded-2xl p-3.5 border border-purple-200 space-y-1.5">
+                    <p className="text-[10px] font-black uppercase text-purple-800 tracking-wider">
+                      Admin (Platform)
+                    </p>
+                    <Row label="Delivery charge collected" value={money(trail.admin.deliveryCollected)} />
+                    <Row label="Platform fee" value={money(trail.admin.platformFee)} />
+                    <Row label="Commission from seller" value={money(trail.admin.commissionEarned)} />
+                    <Row
+                      label="Gateway fee recovered"
+                      value={money(trail.admin.gatewayFeeRecovered)}
+                      tone="text-slate-500"
+                    />
+                    <Row
+                      label="GST collected (remitted)"
+                      value={money(trail.admin.gstCollected)}
+                      tone="text-slate-500"
+                    />
+                    <Row
+                      label="Rider payout"
+                      value={`−${money(trail.admin.riderCost)}`}
+                      tone="text-rose-700"
+                    />
+                    {Number(trail.admin.tipPassedThrough) > 0 && (
+                      <Row
+                        label="Tip passed to rider"
+                        value={`−${money(trail.admin.tipPassedThrough)}`}
+                        tone="text-rose-700"
+                      />
+                    )}
+                    <div className="flex justify-between pt-1.5 border-t border-slate-100 font-black text-purple-900">
+                      <span>Admin Keeps (net)</span>
+                      <span className={`font-mono ${Number(trail.admin.net) < 0 ? 'text-rose-700' : ''}`}>
+                        {money(trail.admin.net)}
+                      </span>
+                    </div>
+                    <p
+                      className={`text-[10px] font-bold ${
+                        Number(trail.admin.deliveryMargin) < 0 ? 'text-rose-700' : 'text-slate-400'
+                      }`}
+                    >
+                      Delivery margin: {money(trail.admin.deliveryMargin)}
+                      {Number(trail.admin.deliveryMargin) < 0 ? ' (subsidised by admin)' : ''}
+                    </p>
+                  </div>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Gateway Fee</span>
-                  <span className="font-mono text-rose-700">-{money(order.financials.gatewayFee)}</span>
-                </div>
-                <div className="flex justify-between pt-1.5 border-t border-slate-100 font-bold text-emerald-700">
-                  <span>Seller Payable</span>
-                  <span className="font-mono">{money(order.financials.sellerPayable)}</span>
-                </div>
-                <div className="flex justify-between font-bold text-slate-800">
-                  <span>Admin Share</span>
-                  <span className="font-mono">{money(order.financials.adminShare)}</span>
-                </div>
-              </div>
+              </>
+            ) : (
+              <div className="p-5 text-[12px] text-slate-400 font-bold">Loading charge breakdown…</div>
+            )}
+          </div>
+
+          {/* Customer cashback — separate from the cash split above */}
+          <div className="bg-white rounded-2xl p-4 border border-slate-200/80 space-y-1.5 text-[12px]">
+            <p className="text-[10.5px] font-black uppercase text-slate-400 tracking-wider">
+              Customer Cashback (Zeebac Points)
+            </p>
+            <Row
+              label="Points earned on this order"
+              value={`+${order.totalCashbackPoints || 0} Pts`}
+              tone="text-purple-800"
+            />
+            <Row
+              label="Status"
+              value={order.cashbackSettled ? 'Settled to customer' : 'Pending (credits on delivery)'}
+            />
+            {order.cashbackIssued !== null && order.cashbackIssued !== undefined && (
+              <Row label="Funded by store" value={`${order.cashbackIssued} Pts`} />
+            )}
+            {Number(order.cashbackShortfall) > 0 && (
+              <Row
+                label="Shortfall (store coins ran out)"
+                value={`${order.cashbackShortfall} Pts`}
+                tone="text-rose-700"
+              />
+            )}
+            {Number(trail?.includedTaxAmount) > 0 && (
+              <Row
+                label="GST already inside listed prices"
+                value={money(trail.includedTaxAmount)}
+                tone="text-slate-500"
+              />
             )}
           </div>
         </div>

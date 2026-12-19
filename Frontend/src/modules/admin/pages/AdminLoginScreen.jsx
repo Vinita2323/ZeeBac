@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import useAuthStore from '../../../store/useAuthStore';
+import useScrollLock from '../../../hooks/useScrollLock';
 import { AuthAPI } from '../../../services/api';
 
 export default function AdminLoginScreen() {
@@ -14,6 +15,11 @@ export default function AdminLoginScreen() {
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [isShaking, setIsShaking] = useState(false);
+
+  // The admin sign-in screen is a single fixed card: the window must never
+  // scroll behind it. Locking html/body here stops the few-pixel drift that
+  // `100vh` causes on browsers with a collapsing address bar.
+  useScrollLock(true);
 
   // If already authenticated with an admin role, redirect straight to /admin
   useEffect(() => {
@@ -48,7 +54,7 @@ export default function AdminLoginScreen() {
   };
 
   return (
-    <div className="min-h-screen w-full flex items-center justify-center mesh-gradient p-4 sm:p-6 text-slate-900 relative overflow-hidden">
+    <div className="fixed inset-0 h-[100dvh] w-full flex items-center justify-center mesh-gradient p-4 sm:p-6 text-slate-900 overflow-hidden">
       
       {/* Decorative ambient background glows */}
       <div className="absolute w-[500px] h-[500px] rounded-full bg-purple-600/15 blur-3xl -top-32 -right-32 pointer-events-none animate-pulse" />
@@ -57,7 +63,7 @@ export default function AdminLoginScreen() {
 
       {/* Main Login Card - Explicitly sized to avoid container collision */}
       <div 
-        className={`relative z-10 w-full max-w-[440px] bg-white/95 backdrop-blur-2xl p-8 sm:p-10 rounded-3xl border border-purple-100/80 shadow-[0_20px_50px_rgba(30,8,66,0.12)] transition-all ${isShaking ? 'animate-[shake_0.5s_ease-in-out]' : ''}`}
+        className={`relative z-10 w-full max-w-[440px] max-h-full overflow-y-auto admin-login-card bg-white/95 backdrop-blur-2xl p-8 sm:p-10 rounded-3xl border border-purple-100/80 shadow-[0_20px_50px_rgba(30,8,66,0.12)] transition-all ${isShaking ? 'animate-[shake_0.5s_ease-in-out]' : ''}`}
         style={{ minWidth: '320px' }}
       >
         
@@ -186,6 +192,10 @@ export default function AdminLoginScreen() {
       </div>
 
       <style dangerouslySetInnerHTML={{__html: `
+        /* Only overflows on very short viewports; never show a bar for it. */
+        .admin-login-card { scrollbar-width: none; }
+        .admin-login-card::-webkit-scrollbar { width: 0; height: 0; }
+
         @keyframes shake {
           0%, 100% { transform: translateX(0); }
           20% { transform: translateX(-10px); }

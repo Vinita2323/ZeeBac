@@ -32,6 +32,7 @@ import GlobalAlertDialog from './components/GlobalAlertDialog';
 import GlobalSnackbar from './components/GlobalSnackbar';
 import { AuthAPI } from './services/api';
 import { requestNotificationPermission, onForegroundMessage } from './utils/notificationUtils';
+import { resolveNotificationRoute, notificationChatRoute, panelOf } from './utils/notificationRoute.util';
 import { Toaster, toast } from 'react-hot-toast';
 import { CallProvider } from './context/CallContext';
 import IncomingCallModal from './components/common/IncomingCallModal';
@@ -433,8 +434,7 @@ function App() {
     };
 
     const handleIncomingChatMessage = (data) => {
-      const isVendor = role === 'vendor';
-      const chatRoute = isVendor ? '/vendor/chat' : '/chat';
+      const chatRoute = notificationChatRoute(role);
 
       // Don't ring if user is already actively looking at THIS exact conversation
       if (window.__ACTIVE_CONVERSATION_ID__ && window.__ACTIVE_CONVERSATION_ID__ === String(data.conversationId)) {
@@ -456,14 +456,17 @@ function App() {
       // Avoid duplicate popup if it's a chat message notification and already popped
       if (notif.referenceType === 'conversation') return;
 
-      const isVendor = role === 'vendor';
-      // Filter out vendor notifications if customer, and customer notifications if vendor
-      if (isVendor && notif.recipientType === 'customer') return;
-      if (!isVendor && (notif.recipientType === 'vendor' || notif.title?.includes('by Customer') || notif.title?.includes('Claimed by Customer'))) return;
+      const panel = panelOf(role);
+      // Only show a notification addressed to the panel we are signed in to.
+      // `recipientType` is authoritative when the server set it.
+      const notifPanel = notif.recipientType ? panelOf(notif.recipientType) : null;
+      if (notifPanel && notifPanel !== panel) return;
+      // Legacy vendor-only wording that predates recipientType being reliable.
+      if (panel === 'customer' && (notif.title?.includes('by Customer') || notif.title?.includes('Claimed by Customer'))) return;
 
-      const targetUrl = notif.referenceType === 'transaction' || notif.type === 'credit'
-        ? (isVendor ? '/vendor/wallet' : '/wallet')
-        : (isVendor ? '/vendor/notifications' : '/notifications');
+      // Resolve inside the current panel, so an admin alert opens an admin
+      // screen instead of dumping the admin into the customer app.
+      const targetUrl = resolveNotificationRoute(notif, role);
 
       showTopMobileNotification({
         title: notif.title || '🔔 Notification',
@@ -493,12 +496,12 @@ function App() {
       const { title, body } = payload.notification || {};
       const notifData = payload.data || {};
       if (title && body) {
-        const isVendor = role === 'vendor';
-        // Filter out vendor push notifications on customer profile and vice versa
-        if (notifData.recipientType && notifData.recipientType !== (isVendor ? 'vendor' : 'customer')) {
+        const panel = panelOf(role);
+        // Only surface a push addressed to the panel we are signed in to.
+        if (notifData.recipientType && panelOf(notifData.recipientType) !== panel) {
           return;
         }
-        if (!isVendor && (title.includes('by Customer') || notifData.recipientType === 'vendor')) {
+        if (panel === 'customer' && title.includes('by Customer')) {
           return;
         }
         if (notifData.recipientId && currentUser?._id && String(notifData.recipientId) !== String(currentUser._id)) {
@@ -522,11 +525,7 @@ function App() {
           icon: notifData.icon || 'notifications',
           id: notifData.notificationId || `fcm-${title}_${body}`,
           onClick: () => {
-            if (notifData.isChat === 'true') {
-              window.location.href = isVendor ? '/vendor/chat' : '/chat';
-            } else {
-              window.location.href = isVendor ? '/vendor/notifications' : '/notifications';
-            }
+            window.location.href = resolveNotificationRoute(notifData, role);
           },
         });
       }

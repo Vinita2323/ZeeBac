@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'react-hot-toast';
 import { AdminAPI } from '../../../services/api';
+import { connectSocket, getSocket } from '../../../services/socket';
+import useAuthStore from '../../../store/useAuthStore';
 import AdminOrderDetailModal, { getAdminOrderStageMeta } from '../components/AdminOrderDetailModal';
 import { getReturnStatusMeta, shouldShowReturnStatusOnOrderCard } from '../../../utils/returnStatus';
 
@@ -32,6 +34,11 @@ export default function AdminOrdersPage() {
   const [orderStatus, setOrderStatus] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('');
   const [selectedOrder, setSelectedOrder] = useState(null);
+  const [detailRefreshing, setDetailRefreshing] = useState(false);
+  const [detailUpdatedAt, setDetailUpdatedAt] = useState(null);
+  // Which order the modal is showing, readable from inside intervals and
+  // socket handlers without making them depend on (and tear down on) state.
+  const openOrderIdRef = useRef(null);
 
   const loadOrders = useCallback(async () => {
     try {
@@ -53,19 +60,117 @@ export default function AdminOrdersPage() {
     }
   }, [page, search, orderStatus, paymentMethod]);
 
+  // Kept in a ref so the socket subscription can refresh the list without
+  // re-subscribing every time a filter changes.
+  const loadOrdersRef = useRef(loadOrders);
+  useEffect(() => {
+    loadOrdersRef.current = loadOrders;
+  }, [loadOrders]);
+
   useEffect(() => {
     loadOrders();
   }, [loadOrders]);
 
-  const openFullOrder = async (ord) => {
-    setSelectedOrder(ord);
+  // Pull the full detail (populated store + server-computed money trail) for the
+  // order the modal is showing. `silent` keeps the background auto-refresh from
+  // flashing the spinner on every tick.
+  const loadOrderDetail = useCallback(async (orderId, { silent = false } = {}) => {
+    if (!orderId) return;
+    if (!silent) setDetailRefreshing(true);
     try {
-      const res = await AdminAPI.getOrderFinancialDetail(ord.orderId);
+      const res = await AdminAPI.getOrderFinancialDetail(orderId);
       if (res.success && res.data?.order) {
+        // Guard against a slow response for an order the admin has since closed
+        // or swapped away from overwriting what is on screen now.
+        if (openOrderIdRef.current !== orderId) return;
         setSelectedOrder(res.data.order);
+        setDetailUpdatedAt(Date.now());
       }
-    } catch (_) {}
+    } catch (err) {
+      if (!silent) toast.error(err.response?.data?.message || 'Could not load order detail');
+    } finally {
+      setDetailRefreshing(false);
+    }
+  }, []);
+
+  const openFullOrder = (ord) => {
+    openOrderIdRef.current = ord.orderId;
+    setSelectedOrder(ord);
+    setDetailUpdatedAt(null);
+    loadOrderDetail(ord.orderId);
   };
+
+  const closeFullOrder = () => {
+    openOrderIdRef.current = null;
+    setSelectedOrder(null);
+    setDetailRefreshing(false);
+    setDetailUpdatedAt(null);
+  };
+
+  // ── Keep the open order view current ──
+  // An order moves through ~10 stages while admin is watching it, and the
+  // seller/rider/admin split is only finalised at delivery. Poll the detail on
+  // a short interval and refresh immediately on any socket event naming this
+  // order, so the modal never shows a stale stage or a stale settlement.
+  useEffect(() => {
+    if (!selectedOrder?.orderId) return undefined;
+    const orderId = selectedOrder.orderId;
+
+    const tick = () => {
+      // Don't poll a tab nobody is looking at.
+      if (typeof document !== 'undefined' && document.hidden) return;
+      loadOrderDetail(orderId, { silent: true });
+    };
+    const interval = setInterval(tick, 15000);
+
+    // Catch up the moment the admin comes back to the tab.
+    const onVisible = () => {
+      if (!document.hidden) loadOrderDetail(orderId, { silent: true });
+    };
+    document.addEventListener('visibilitychange', onVisible);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [selectedOrder?.orderId, loadOrderDetail]);
+
+  // Instant refresh on live order events (status change, rider assignment,
+  // payment capture, settlement) — both for the open modal and the list.
+  useEffect(() => {
+    const token = useAuthStore.getState().accessToken;
+    if (!token) return undefined;
+    connectSocket(token);
+    const socket = getSocket();
+    if (!socket) return undefined;
+
+    const matchesOpenOrder = (payload) => {
+      const open = openOrderIdRef.current;
+      if (!open) return false;
+      const ids = [payload?.orderId, payload?.order?.orderId, payload?._id, payload?.order?._id];
+      return ids.some((id) => id && String(id) === String(open));
+    };
+
+    const handleOrderEvent = (payload) => {
+      if (matchesOpenOrder(payload)) {
+        loadOrderDetail(openOrderIdRef.current, { silent: true });
+      }
+      loadOrdersRef.current?.();
+    };
+
+    // Event names as the server emits them to the `admins` room
+    // (see order.controller.js / orderStatus.util.js).
+    const events = [
+      'order:status_update',
+      'order:status',
+      'order:new',
+      'order:paid',
+      'order:delivered',
+      'order:cancelled',
+    ];
+    events.forEach((evt) => socket.on(evt, handleOrderEvent));
+    return () => events.forEach((evt) => socket.off(evt, handleOrderEvent));
+  }, [loadOrderDetail]);
 
   const processingCount = orders.filter((o) => getAdminOrderStageMeta(o.orderStatus).isProcessing).length;
   const pages = Math.max(1, Math.ceil(total / 30));
@@ -367,7 +472,14 @@ export default function AdminOrdersPage() {
         )}
       </div>
 
-      {selectedOrder && <AdminOrderDetailModal order={selectedOrder} onClose={() => setSelectedOrder(null)} />}
+      {selectedOrder && (
+        <AdminOrderDetailModal
+          order={selectedOrder}
+          onClose={closeFullOrder}
+          isRefreshing={detailRefreshing}
+          lastUpdatedAt={detailUpdatedAt}
+        />
+      )}
     </div>
   );
 }

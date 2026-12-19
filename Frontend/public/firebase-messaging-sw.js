@@ -40,16 +40,82 @@ messaging.onBackgroundMessage((payload) => {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const data = event.notification.data || {};
-  let targetUrl = '/';
-  // Explicit in-app destination sent by the server (e.g. rider order → /delivery/dashboard)
-  if (data.url && typeof data.url === 'string' && data.url.startsWith('/')) {
-    targetUrl = data.url;
+
+  // Which panel this alert belongs to. `recipientType` is what the server
+  // stamps on the notification; `role` is the older key some senders use.
+  const rawPanel = data.recipientType || data.role || 'customer';
+  const panel =
+    rawPanel === 'admin' || rawPanel === 'super_admin'
+      ? 'admin'
+      : rawPanel === 'vendor'
+      ? 'vendor'
+      : rawPanel === 'delivery' || rawPanel === 'rider' || rawPanel === 'delivery_partner'
+      ? 'rider'
+      : 'customer';
+
+  const HOME = {
+    admin: '/admin/notifications',
+    vendor: '/vendor/notifications',
+    rider: '/delivery/updates',
+    customer: '/notifications',
+  };
+  const CHAT = {
+    admin: '/admin/support',
+    vendor: '/vendor/chat',
+    rider: '/delivery/dashboard',
+    customer: '/chat',
+  };
+  const WALLET = {
+    admin: '/admin/transactions',
+    vendor: '/vendor/wallet',
+    rider: '/delivery/pocket',
+    customer: '/wallet',
+  };
+  // Admin alert type → the admin screen that acts on it.
+  const ADMIN_TYPE_ROUTES = {
+    VENDOR_KYC: '/admin/vendors',
+    RIDER_KYC: '/admin/delivery-partners',
+    NEW_USER: '/admin/users',
+    FRAUD_ALERT: '/admin/fraud',
+    HIGH_VALUE_REQUEST: '/admin/fraud',
+    SUPPORT_TICKET: '/admin/support',
+    PAYOUT_REQUEST: '/admin/payouts',
+    INVENTORY_EXPIRY_ALERT: '/admin/supply-chain',
+  };
+
+  let targetUrl = HOME[panel];
+
+  // An explicit destination from the server wins, but only when it is a path
+  // inside this panel — otherwise it is some other panel's link and following
+  // it would drop, say, an admin into the customer app.
+  const explicit = typeof data.url === 'string' && data.url.startsWith('/') ? data.url : null;
+  const explicitBelongs =
+    explicit &&
+    ((panel === 'admin' && explicit.indexOf('/admin') === 0) ||
+      (panel === 'vendor' && explicit.indexOf('/vendor') === 0) ||
+      (panel === 'rider' && explicit.indexOf('/delivery') === 0) ||
+      (panel === 'customer' && !/^\/(admin|vendor|delivery)/.test(explicit)));
+
+  if (explicitBelongs) {
+    targetUrl = explicit;
+  } else if (panel === 'admin') {
+    if (data.referenceId && data.type === 'VENDOR_KYC') {
+      targetUrl = '/admin/vendors/' + data.referenceId;
+    } else if (data.referenceId && data.type === 'RIDER_KYC') {
+      targetUrl = '/admin/delivery-partners?id=' + data.referenceId;
+    } else if (data.referenceId && data.type === 'NEW_USER') {
+      targetUrl = '/admin/users/' + data.referenceId;
+    } else {
+      targetUrl = ADMIN_TYPE_ROUTES[data.type] || HOME.admin;
+    }
   } else if (data.isChat === 'true' || data.conversationId) {
-    targetUrl = data.role === 'vendor' ? '/vendor/chat' : '/chat';
-  } else if (data.referenceType === 'transaction' || data.type === 'credit') {
-    targetUrl = data.role === 'vendor' ? '/vendor/wallet' : '/wallet';
-  } else {
-    targetUrl = data.role === 'vendor' ? '/vendor/notifications' : '/notifications';
+    targetUrl = CHAT[panel];
+  } else if (data.referenceType === 'transaction' || data.type === 'credit' || data.type === 'cashback_credited') {
+    targetUrl = WALLET[panel];
+  } else if (panel === 'rider' && (data.type === 'rider_payout' || data.type === 'rider_cash')) {
+    targetUrl = WALLET.rider;
+  } else if (panel === 'rider' && (data.type === 'rider_order' || data.referenceType === 'Order')) {
+    targetUrl = '/delivery/dashboard';
   }
 
   event.waitUntil(

@@ -161,6 +161,106 @@ export const adminGetSellerLedger = async (req, res) => {
   }
 };
 
+// Order-wise money trail: every charge on the bill, and who ends up keeping it.
+//
+// The admin screen used to add delivery and packaging into one "Packaging /
+// Delivery" line, which hid both the amount of each and the fact that they go
+// to two DIFFERENT parties: packaging is part of the seller's gross, while the
+// delivery charge is collected by admin and then paid out to the rider. This
+// returns each charge separately together with its beneficiary, so the split
+// never has to be re-derived (or guessed at) in the UI.
+//
+// Source of truth for the split is computeSellerShare() in orderPricing.util.js:
+//   sellerGross = itemTotal + packagingCharge
+//   sellerPayable = cash part of sellerGross − commission − gateway fee
+//   adminShare    = customerPaid − gatewayFee − sellerPayable
+// and the rider is paid `deliveryPayout` out of what admin collected.
+const buildMoneyTrail = (o) => {
+  const n = (v) => r2(Number(v || 0));
+  const fin = o.financials || {};
+
+  const itemTotal = n(o.itemTotal);
+  const deliveryCharge = n(o.deliveryCharge);
+  const packagingCharge = n(o.packagingCharge);
+  const platformFee = n(o.platformFee);
+  const taxAmount = n(o.taxAmount);
+  const tipAmount = n(o.tipAmount);
+  const pointsRedeemed = n(o.pointsRedeemed ?? fin.pointsRedeemed);
+
+  const grossTotal = n(itemTotal + deliveryCharge + packagingCharge + platformFee + taxAmount + tipAmount);
+  const customerPaid = n(fin.customerPaid ?? o.finalPayableAmount);
+
+  const gatewayFee = n(fin.gatewayFee ?? o.razorpay?.fee);
+  const commissionPercent = n(fin.commissionPercent);
+  const commissionAmount = n(fin.commissionAmount);
+  const sellerGross = n(fin.sellerGross ?? itemTotal + packagingCharge);
+  const sellerPayable = n(fin.sellerPayable);
+  const adminShare = n(fin.adminShare);
+
+  // What the rider is owed for this trip (0 on a self-pickup order).
+  const riderPayout = o.fulfillmentType === 'pickup' ? 0 : n(o.deliveryPayout);
+  const riderTotal = n(riderPayout + tipAmount);
+  // Admin collects the delivery charge but funds the rider out of it. A trip
+  // that costs more than the customer was charged is a loss admin absorbs.
+  const adminNet = n(adminShare - riderPayout - tipAmount);
+  const deliveryMargin = n(deliveryCharge - riderPayout);
+
+  return {
+    // ── What the customer was charged, line by line ──
+    charges: [
+      { key: 'itemTotal', label: 'Items Subtotal', amount: itemTotal, keptBy: 'SELLER', note: 'Product MRP/selling price set by the store' },
+      { key: 'packagingCharge', label: 'Packaging & Handling', amount: packagingCharge, keptBy: 'SELLER', note: 'Set by the store (deliverySettings.packagingCharge); part of seller gross' },
+      { key: 'deliveryCharge', label: 'Delivery Charge', amount: deliveryCharge, keptBy: 'ADMIN', note: 'Collected by admin, then used to fund the rider payout' },
+      { key: 'platformFee', label: 'Platform / Convenience Fee', amount: platformFee, keptBy: 'ADMIN', note: 'Admin-configured fixed + % fee' },
+      { key: 'taxAmount', label: `GST${o.taxPercentage ? ` (${n(o.taxPercentage)}%)` : ''}`, amount: taxAmount, keptBy: 'GOVT', note: 'Statutory GST collected on the bill and remitted' },
+      { key: 'tipAmount', label: 'Rider Tip', amount: tipAmount, keptBy: 'RIDER', note: 'Passed through to the rider in full' },
+    ],
+    grossTotal,
+    pointsRedeemed,
+    customerPaid,
+    includedTaxAmount: n(o.includedTaxAmount),
+
+    // ── How the collected money is divided ──
+    seller: {
+      gross: sellerGross,
+      basis: 'itemTotal + packagingCharge',
+      coinPortion: n(Math.min(pointsRedeemed, sellerGross)),
+      commissionPercent,
+      commissionAmount,
+      gatewayFee,
+      payable: sellerPayable,
+      settlementStatus: fin.settlementStatus || 'PENDING',
+      creditedAt: fin.creditedAt || null,
+    },
+    rider: {
+      payout: riderPayout,
+      tip: tipAmount,
+      total: riderTotal,
+      distanceKm: n(o.deliveryDistanceKm),
+      breakdown: o.deliveryPayoutBreakdown || null,
+      name: o.riderDetails?.name || null,
+      settled: Boolean(o.riderDetails?.deliveredAt),
+    },
+    admin: {
+      // Everything admin collects before paying the rider.
+      grossShare: adminShare,
+      deliveryCollected: deliveryCharge,
+      platformFee,
+      gstCollected: taxAmount,
+      commissionEarned: commissionAmount,
+      gatewayFeeRecovered: gatewayFee,
+      riderCost: riderPayout,
+      tipPassedThrough: tipAmount,
+      // What admin actually keeps once the rider is paid.
+      net: adminNet,
+      deliveryMargin,
+    },
+    refundedAmount: n(o.refundedAmount),
+    // Quick integrity check for the UI: charges − points should equal what was paid.
+    reconciles: Math.abs(n(grossTotal - pointsRedeemed) - customerPaid) < 0.02,
+  };
+};
+
 // GET /admin/settlements/orders — order-wise financials + full item & processing visibility
 export const adminGetOrderFinancials = async (req, res) => {
   try {
@@ -225,10 +325,16 @@ export const adminGetOrderFinancials = async (req, res) => {
 // GET /admin/settlements/orders/:orderId
 export const adminGetOrderFinancialDetail = async (req, res) => {
   try {
-    const order = await findOrder(req.params.orderId).populate(
-      'items.productId',
-      'image images sku unit warehouseLocation barcode'
-    );
+    const order = await findOrder(req.params.orderId)
+      .populate('items.productId', 'image images sku unit warehouseLocation barcode')
+      // The detail modal shows the store's full profile (contact, address, GST,
+      // its own delivery/packaging settings, commission and payout state). Only
+      // the ObjectId was sent before, so every store field but the denormalised
+      // storeName rendered blank.
+      .populate(
+        'vendorId',
+        'zeebacId storeName ownerName phone email businessContactNumber businessEmail category subCategory storeType description address location gstNumber fssaiNumber registrationNumber deliverySettings status isStoreOpen storeImages storeLogo bankDetails.accountHolderName bankDetails.bankName bankDetails.accountNumber bankDetails.ifscCode bankDetails.upiId bankDetails.isVerified subscription.planType subscription.status'
+      );
     if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
     const [ledger, audit] = await Promise.all([
       SellerLedger.find({ orderId: order._id }).sort({ createdAt: 1 }).lean(),
@@ -239,6 +345,15 @@ export const adminGetOrderFinancialDetail = async (req, res) => {
     if (Array.isArray(o.items)) {
       o.items = enrichOrderItems(o.items);
     }
+    // Mask the stored account number — admin needs to see that payout details
+    // exist and are verified, not the full number, on an order screen.
+    if (o.vendorId?.bankDetails?.accountNumber) {
+      o.vendorId.bankDetails.accountNumber = `••••${String(o.vendorId.bankDetails.accountNumber).slice(-4)}`;
+    }
+    // Flattened copy so the UI has one predictable place to read the store from
+    // whether or not the populate succeeded.
+    o.store = o.vendorId && typeof o.vendorId === 'object' && o.vendorId.storeName ? o.vendorId : null;
+    o.moneyTrail = buildMoneyTrail(o);
     res.json({ success: true, data: { order: o, ledger, audit } });
   } catch (err) {
     sendError(res, err, 'order detail');

@@ -735,6 +735,9 @@ export const createOrder = async (req, res) => {
         };
         getIO().to(`vendor_${vendor._id}`).emit('order:new', vendorPayload);
         getIO().to(`vendor:${vendor._id}`).emit('order:new', vendorPayload);
+        // Admins watch every order on the orders monitor, so the list and any
+        // open detail view pick a new order up without waiting for a poll.
+        getIO().to('admins').emit('order:new', vendorPayload);
         // Deliberately NOT alerting riders here. A brand-new order is PLACED and the
         // store has not accepted it yet; riders are called in from updateOrderStatus
         // once the seller moves it to CONFIRMED / PREPARING / READY_FOR_PICKUP.
@@ -869,6 +872,13 @@ export const verifyOrderUpiPayment = async (req, res) => {
       };
       getIO().to(`vendor_${order.vendorId}`).emit('order:new', vendorPayload);
       getIO().to(`vendor:${order.vendorId}`).emit('order:new', vendorPayload);
+      getIO().to('admins').emit('order:new', vendorPayload);
+      getIO().to('admins').emit('order:paid', {
+        orderId: order.orderId,
+        _id: order._id,
+        paymentStatus: 'PAID',
+        utr: cleanUtr,
+      });
       getIO().to(`vendor_${order.vendorId}`).emit('order:paid', {
         orderId: order.orderId,
         paymentStatus: 'PAID',
