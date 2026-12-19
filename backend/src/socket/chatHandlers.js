@@ -94,10 +94,10 @@ export default function registerChatHandlers(io, socket) {
 
         // Broadcast to all relevant recipient rooms for instant delivery
         const targetRooms = [`user_${targetIdStr}`, `customer_${targetIdStr}`, `vendor_${targetIdStr}`];
-        [...new Set(targetRooms)].forEach((r) => {
-          io.to(r).emit('conversationUpdated', convUpdatePayload);
-          io.to(r).emit('incomingChatMessage', incomingMsgPayload);
-        });
+        // One emit to all rooms: the same phone sits in more than one of them,
+        // and emitting per room delivered every message to it twice.
+        io.to(targetRooms).emit('conversationUpdated', convUpdatePayload);
+        io.to(targetRooms).emit('incomingChatMessage', incomingMsgPayload);
 
         // Send in-app and push notification so recipient sees it in notifications screen and push banner
         if (targetDoc) {

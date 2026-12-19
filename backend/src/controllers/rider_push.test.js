@@ -95,10 +95,13 @@ describe('Push when an order is assigned / money moves', () => {
     expect(await waitFor(() => sent.length === 1)).toBe(true);
     const msg = sent[0];
     expect(msg.tokens).toEqual([tok('live'), tok('dead')]);
-    expect(msg.notification.title).toBe('New order assigned: #ORD-P1');
+    expect(msg.data.title).toBe('New order assigned: #ORD-P1');
     expect(msg.data.url).toBe('/delivery/dashboard');
     expect(Object.values(msg.data).every((v) => typeof v === 'string')).toBe(true);
-    expect(Object.values(msg.webpush.notification.data).every((v) => typeof v === 'string')).toBe(true);
+    // A `notification` block would make browsers show the alert twice
+    expect(msg.notification).toBeUndefined();
+    expect(msg.webpush.notification).toBeUndefined();
+    expect(msg.android.notification.title).toBe(msg.data.title);
     expect(await waitFor(async () => (await DeliveryPartner.findById(rider)).fcmTokens.length === 1)).toBe(true);
     expect((await DeliveryPartner.findById(rider)).fcmTokens).toEqual([tok('live')]);
   });
@@ -108,7 +111,7 @@ describe('Push when an order is assigned / money moves', () => {
     const rider = await makeRider({ fcmTokens: [tok('p')], earningsLedger: [{ _id: wid, type: 'WITHDRAWAL', status: 'PENDING', amount: -250, description: 'w', date: new Date() }] });
     await adminProcessRiderWithdrawal({ params: { id: String(rider), requestId: String(wid) }, body: { action: 'Approve', payoutMethod: 'CASH' }, user: { name: 'A' } }, res());
     expect(await waitFor(() => sent.length === 1)).toBe(true);
-    expect(sent[0].notification.title).toBe('Payout of ₹250 sent');
+    expect(sent[0].data.title).toBe('Payout of ₹250 sent');
     expect(sent[0].data).toMatchObject({ url: '/delivery/earnings', amount: '250' });
   });
 
@@ -153,6 +156,6 @@ describe('Admin pushes an update', () => {
     await adminCreateRiderUpdate({ body: { kind: 'video', title: 'OTP training', videoUrl: 'https://youtu.be/abcdefgh', sendPush: 'true' }, user: { id: String(oid()) } }, r2);
     expect(r2.statusCode).toBe(201);
     expect(r2.body.push).toMatchObject({ riders: 2, devices: 2, sent: 2 });
-    expect(sent[0].notification.body).toBe('New training video');
+    expect(sent[0].data.body).toBe('New training video');
   });
 });

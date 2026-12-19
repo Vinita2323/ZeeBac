@@ -62,7 +62,18 @@ export const clearPushToken = async (role = 'customer', { deleteDeviceToken = fa
  * Request notification permission and save FCM token to backend
  * @param {string} role - 'customer' | 'vendor' | 'admin' | 'delivery'
  */
-export const requestNotificationPermission = async (role = 'customer') => {
+export const requestNotificationPermission = (role = 'customer') => {
+  // Several screens ask at the same moment. Running them in parallel could
+  // register one phone under two tokens, and every push then arrived twice.
+  if (!registrations[role]) {
+    registrations[role] = registerForPush(role).finally(() => { delete registrations[role]; });
+  }
+  return registrations[role];
+};
+
+const registrations = {};
+
+const registerForPush = async (role) => {
   try {
     if (typeof window === 'undefined' || !('Notification' in window)) {
       console.log('This browser does not support web notifications');

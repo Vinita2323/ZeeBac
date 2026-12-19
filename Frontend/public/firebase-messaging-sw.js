@@ -20,8 +20,13 @@ const messaging = firebase.messaging();
 messaging.onBackgroundMessage((payload) => {
   console.log('[firebase-messaging-sw.js] Background message received:', payload);
 
-  const title = payload.notification?.title || payload.data?.title || '🔔 Zeebac';
-  const body = payload.notification?.body || payload.data?.body || payload.data?.message || 'You have a new update';
+  // Firebase has already shown a message that carries a `notification` block
+  // (for example one sent from the Firebase console); showing it here too is
+  // what used to double every alert.
+  if (payload.notification) return;
+
+  const title = payload.data?.title || '🔔 Zeebac';
+  const body = payload.data?.body || payload.data?.message || 'You have a new update';
 
   const data = payload.data || {};
 
@@ -43,7 +48,7 @@ messaging.onBackgroundMessage((payload) => {
     vibrate: isNewOrder
       ? [400, 150, 400, 150, 400, 150, 400]
       : [200, 100, 200, 100, 200],
-    tag: data.tag || (isNewOrder && data.orderId ? `zeebac-new-order-${data.orderId}` : `zeebac-${Date.now()}`),
+    tag: data.tag || (isNewOrder && data.orderId ? `zeebac-new-order-${data.orderId}` : `zeebac-${data.notificationId || data.broadcastId || data.updateId || Date.now()}`),
     renotify: true,
     // Stays on screen until the seller acts on it, instead of auto-dismissing
     // while the phone is in a pocket.
@@ -57,7 +62,7 @@ messaging.onBackgroundMessage((payload) => {
       : undefined,
   };
 
-  self.registration.showNotification(title, notificationOptions);
+  return self.registration.showNotification(title, notificationOptions);
 });
 
 // Handle tap on system notification in mobile notification shade / lock screen

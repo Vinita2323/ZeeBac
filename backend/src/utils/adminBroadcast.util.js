@@ -15,6 +15,7 @@ import User from '../models/User.js';
 import Vendor from '../models/Vendor.js';
 import DeliveryPartner from '../models/DeliveryPartner.js';
 import { getIO } from '../socket/socket.js';
+import { buildPushMessage, uniqueDeviceTokens } from './pushMessage.util.js';
 import logger from './logger.js';
 
 const BATCH = 500;
@@ -59,16 +60,12 @@ export const previewAudience = async (audience) => {
 };
 
 const sendPushBatch = async ({ tokens, owners, broadcast, cfg }) => {
-  const res = await getMessaging().sendEachForMulticast({
+  const res = await getMessaging().sendEachForMulticast(buildPushMessage({
     tokens,
-    notification: { title: broadcast.title, body: broadcast.message },
+    title: broadcast.title,
+    body: broadcast.message,
     data: { type: 'admin_message', broadcastId: String(broadcast._id), role: broadcast.audience.role, url: broadcast.url || '' },
-    android: { priority: 'high', notification: { sound: 'default' } },
-    webpush: {
-      headers: { Urgency: 'high' },
-      notification: { title: broadcast.title, body: broadcast.message, icon: '/Logo (6).png', badge: '/Logo (6).png', data: { url: broadcast.url || '', role: broadcast.audience.role } },
-    },
-  });
+  }));
   const dead = [];
   res.responses.forEach((r, i) => {
     const code = r.error?.code;
@@ -127,7 +124,7 @@ const runDelivery = async (b) => {
       if (canPush) {
         const tokens = [];
         const owners = [];
-        for (const r of batch) for (const t of r.fcmTokens || []) {
+        for (const r of batch) for (const t of uniqueDeviceTokens(r.fcmTokens)) {
           tokens.push(t);
           owners.push(r._id);
         }

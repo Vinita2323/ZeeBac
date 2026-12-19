@@ -9,6 +9,7 @@ import { firebaseInitialized } from '../config/firebase.admin.js';
 import { getMessaging } from 'firebase-admin/messaging';
 import { sendNotification } from '../services/notification.service.js';
 import DeliveryPartner from '../models/DeliveryPartner.js';
+import { buildPushMessage, uniqueDeviceTokens } from './pushMessage.util.js';
 import logger from './logger.js';
 
 const ICONS = {
@@ -60,7 +61,7 @@ export const pushRiderUpdate = async (update) => {
   const riders = await DeliveryPartner.find(q).select('fcmTokens').lean();
   const owners = [];
   const tokens = [];
-  for (const r of riders) for (const t of r.fcmTokens || []) {
+  for (const r of riders) for (const t of uniqueDeviceTokens(r.fcmTokens)) {
     tokens.push(t);
     owners.push(r._id);
   }
@@ -72,16 +73,12 @@ export const pushRiderUpdate = async (update) => {
   const invalid = [];
   for (let i = 0; i < tokens.length; i += BATCH) {
     const chunk = tokens.slice(i, i + BATCH);
-    const res = await getMessaging().sendEachForMulticast({
+    const res = await getMessaging().sendEachForMulticast(buildPushMessage({
       tokens: chunk,
-      notification: { title: update.title, body },
+      title: update.title,
+      body,
       data: { type: 'announcement', role: 'delivery', url: '/delivery/updates', updateId: String(update._id) },
-      android: { priority: 'high', notification: { sound: 'default' } },
-      webpush: {
-        headers: { Urgency: 'high' },
-        notification: { title: update.title, body, icon: '/Logo (6).png', badge: '/Logo (6).png', data: { url: '/delivery/updates', role: 'delivery' } },
-      },
-    });
+    }));
     result.sent += res.successCount;
     result.failed += res.failureCount;
     res.responses.forEach((r, idx) => {

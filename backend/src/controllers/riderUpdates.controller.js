@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import RiderUpdate from '../models/RiderUpdate.js';
 import Notification from '../models/Notification.js';
 import DeliveryPartner from '../models/DeliveryPartner.js';
+import { saveDeviceToken } from '../utils/pushMessage.util.js';
 import logger from '../utils/logger.js';
 import { pushRiderUpdate } from '../utils/riderNotify.util.js';
 
@@ -208,17 +209,13 @@ export const adminListDeliveryZones = async (req, res) => {
   }
 };
 
-const MAX_DEVICES = 10;
 
 // POST /delivery/fcm-token { token } — register this phone for rider push notifications
 export const saveRiderFcmToken = async (req, res) => {
   try {
     const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
     if (!token || token.length < 20 || token.length > 4096) return res.status(400).json({ success: false, message: 'Invalid device token' });
-    // A phone belongs to one rider at a time (e.g. a shared device after re-login)
-    await DeliveryPartner.updateMany({ _id: { $ne: req.user.id }, fcmTokens: token }, { $pull: { fcmTokens: token } });
-    await DeliveryPartner.updateOne({ _id: req.user.id }, { $pull: { fcmTokens: token } });
-    await DeliveryPartner.updateOne({ _id: req.user.id }, { $push: { fcmTokens: { $each: [token], $slice: -MAX_DEVICES } } });
+    await saveDeviceToken(DeliveryPartner, req.user.id, token);
     res.json({ success: true, message: 'Push notifications enabled on this device' });
   } catch (err) {
     logger.error(`saveRiderFcmToken: ${err.message}`);

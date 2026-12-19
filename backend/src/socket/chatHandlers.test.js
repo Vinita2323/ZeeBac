@@ -28,7 +28,7 @@ function makeFakeSocket(user) {
 function makeFakeIo() {
   const emitted = [];
   return {
-    to: (room) => ({ emit: (event, payload) => emitted.push({ room, event, payload }) }),
+    to: (room) => ({ emit: (event, payload) => emitted.push({ rooms: [room].flat(), event, payload }) }),
     emitted,
   };
 }
@@ -59,8 +59,10 @@ describe('chatHandlers sendMessage (QA regression)', () => {
     expect(updatedConv.unreadByVendor).toBe(1);
 
     // Real-time events fired to the right rooms
-    expect(io.emitted.some((e) => e.room === conversation._id.toString() && e.event === 'newMessage')).toBe(true);
-    expect(io.emitted.some((e) => e.room === `vendor_${vendor._id}` && e.event === 'conversationUpdated')).toBe(true);
+    expect(io.emitted.some((e) => e.rooms.includes(conversation._id.toString()) && e.event === 'newMessage')).toBe(true);
+    expect(io.emitted.some((e) => e.rooms.includes(`vendor_${vendor._id}`) && e.event === 'conversationUpdated')).toBe(true);
+    // One emit for all of the recipient's rooms, so a phone in two of them gets it once
+    expect(io.emitted.filter((e) => e.event === 'incomingChatMessage')).toHaveLength(1);
   });
 
   it('two sends in a row create two distinct messages, each persisted and ordered', async () => {

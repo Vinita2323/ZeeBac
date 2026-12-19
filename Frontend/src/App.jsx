@@ -31,7 +31,7 @@ import useAuthStore from './store/useAuthStore';
 import GlobalAlertDialog from './components/GlobalAlertDialog';
 import GlobalSnackbar from './components/GlobalSnackbar';
 import { AuthAPI } from './services/api';
-import { requestNotificationPermission, onForegroundMessage } from './utils/notificationUtils';
+import { requestNotificationPermission, onForegroundMessage, getStoredPushToken } from './utils/notificationUtils';
 import { resolveNotificationRoute, notificationChatRoute, panelOf } from './utils/notificationRoute.util';
 import { Toaster, toast } from 'react-hot-toast';
 import { CallProvider } from './context/CallContext';
@@ -245,6 +245,14 @@ function App() {
 
     const socket = connectSocket(accessToken);
 
+    // The OS alert is for when the app is not on screen. With push registered
+    // the service worker shows it, so raising one here as well doubles it.
+    const needsNativeAlert = () =>
+      typeof Notification !== 'undefined' &&
+      Notification.permission === 'granted' &&
+      document.hidden &&
+      !getStoredPushToken(role);
+
     const handleNewCashRequest = (data) => {
       // 1. Voice Note for Vendor: "{amount} ka cashback request received"
       playVendorCashRequestVoice(data.amount);
@@ -314,7 +322,9 @@ function App() {
       ), { duration: 6000, id: `verified-${data.requestId || Date.now()}` });
     };
 
+    let lastCashbackPopupAt = 0;
     const handleCashbackApproved = (data) => {
+      lastCashbackPopupAt = Date.now();
       // Voice Note for Customer: "{cashback} cashback credited"
       playCustomerCashbackCreditedVoice(data.cashbackAmount);
 
@@ -339,7 +349,7 @@ function App() {
         </div>
       ), { duration: 8000, id: `approved-${data.requestId || Date.now()}` });
 
-      if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      if (needsNativeAlert()) {
         try {
           new Notification(`🎉 ₹${data.cashbackAmount} Cashback Credited!`, {
             body: `Cashback from ${data.vendorName || 'ZeeBac Partner'} added to your wallet!`,
@@ -355,6 +365,9 @@ function App() {
 
     // Mobile-style Heads-Up Top Notification Banner (styled like native mobile push notification)
     const showTopMobileNotification = ({ title, body, icon = 'notifications', onClick, id }) => {
+      // In the background the push already shows this one on the phone.
+      if (document.hidden && getStoredPushToken(role)) return;
+
       const cleanTitle = (title || '').toLowerCase().trim();
       const cleanBody = (body || '').toLowerCase().trim();
       const contentKey = `${cleanTitle}::${cleanBody}`;
@@ -364,13 +377,16 @@ function App() {
       if (recentNotifCache.has(contentKey) && (now - recentNotifCache.get(contentKey)) < 6000) {
         return;
       }
-      if (id && recentNotifCache.has(String(id)) && (now - recentNotifCache.get(String(id))) < 6000) {
+      // A stored notification has its own id and is shown once ever, however late
+      // the second copy (socket or push) arrives. Chat ids repeat per message.
+      const isStored = String(id || '').startsWith('notif-');
+      if (id && recentNotifCache.has(String(id)) && (isStored || (now - recentNotifCache.get(String(id))) < 6000)) {
         return;
       }
       recentNotifCache.set(contentKey, now);
       if (id) recentNotifCache.set(String(id), now);
 
-      if (recentNotifCache.size > 50) {
+      if (recentNotifCache.size > 200) {
         const oldestKey = recentNotifCache.keys().next().value;
         recentNotifCache.delete(oldestKey);
       }
@@ -416,8 +432,8 @@ function App() {
         { duration: 5500, id: id || `top-notif-${Date.now()}` }
       );
 
-      // 5. Native OS system notification (shows on phone lock screen or status bar)
-      if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      // 5. Native OS notification, only when the banner above cannot be seen
+      if (needsNativeAlert()) {
         try {
           const nativeNotif = new Notification(title, {
             body,
@@ -464,6 +480,12 @@ function App() {
       // Legacy vendor-only wording that predates recipientType being reliable.
       if (panel === 'customer' && (notif.title?.includes('by Customer') || notif.title?.includes('Claimed by Customer'))) return;
 
+      // The cashback popup for this same credit is already on screen.
+      if (
+        panel === 'customer' && notif.type === 'credit' && notif.data?.cashbackAmount &&
+        Date.now() - lastCashbackPopupAt < 15000
+      ) return;
+
       // Resolve inside the current panel, so an admin alert opens an admin
       // screen instead of dumping the admin into the customer app.
       const targetUrl = resolveNotificationRoute(notif, role);
@@ -472,7 +494,7 @@ function App() {
         title: notif.title || '🔔 Notification',
         body: notif.message || '',
         icon: notif.icon || 'notifications',
-        id: notif._id ? `notif-${notif._id}` : `notif-${notif.title}_${notif.message}`,
+        id: notif.data?.broadcastId ? `notif-b-${notif.data.broadcastId}` : notif._id ? `notif-${notif._id}` : `notif-${notif.title}_${notif.message}`,
         onClick: () => {
           window.location.href = targetUrl;
         },
@@ -493,8 +515,8 @@ function App() {
 
     // Listen for foreground push notifications (when app is open)
     const unsubscribe = onForegroundMessage((payload) => {
-      const { title, body } = payload.notification || {};
       const notifData = payload.data || {};
+      const { title, body } = payload.notification || notifData;
       if (title && body) {
         const panel = panelOf(role);
         // Only surface a push addressed to the panel we are signed in to.
@@ -510,7 +532,8 @@ function App() {
 
         // When the app is in the foreground, socket connection already delivers live cashback notifications.
         // Skip duplicate FCM credit alerts in foreground to prevent duplicate popups!
-        if (notifData.type === 'credit' || notifData.type === 'cashback') {
+        // Chat messages arrive over the socket as well.
+        if (notifData.type === 'credit' || notifData.type === 'cashback' || (notifData.isChat === 'true' && socket.connected)) {
           return;
         }
 
@@ -523,7 +546,9 @@ function App() {
           title,
           body,
           icon: notifData.icon || 'notifications',
-          id: notifData.notificationId || `fcm-${title}_${body}`,
+          id: notifData.broadcastId
+            ? `notif-b-${notifData.broadcastId}`
+            : notifData.notificationId ? `notif-${notifData.notificationId}` : `fcm-${title}_${body}`,
           onClick: () => {
             window.location.href = resolveNotificationRoute(notifData, role);
           },

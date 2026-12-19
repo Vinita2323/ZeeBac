@@ -2,6 +2,7 @@ import Notification from '../models/Notification.js';
 import User from '../models/User.js';
 import Vendor from '../models/Vendor.js';
 import AdminUser from '../models/AdminUser.js';
+import { saveDeviceToken } from '../utils/pushMessage.util.js';
 import logger from '../utils/logger.js';
 
 // ─── Get My Notifications ───
@@ -73,10 +74,7 @@ export const saveUserFcmToken = async (req, res) => {
     const { token } = req.body;
     if (!token) return res.status(400).json({ success: false, message: 'Token required' });
     
-    // Add token only if not already saved (avoid duplicates)
-    await User.findByIdAndUpdate(req.user.id, {
-      $addToSet: { fcmTokens: token }
-    });
+    await saveDeviceToken(User, req.user.id, token);
     res.status(200).json({ success: true, message: 'FCM token saved' });
   } catch (error) {
     logger.error(`saveUserFcmToken error: ${error.message}`);
@@ -90,9 +88,7 @@ export const saveVendorFcmToken = async (req, res) => {
     const { token } = req.body;
     if (!token) return res.status(400).json({ success: false, message: 'Token required' });
     
-    await Vendor.findByIdAndUpdate(req.user.id, {
-      $addToSet: { fcmTokens: token }
-    });
+    await saveDeviceToken(Vendor, req.user.id, token);
     res.status(200).json({ success: true, message: 'FCM token saved' });
   } catch (error) {
     logger.error(`saveVendorFcmToken error: ${error.message}`);
@@ -106,9 +102,7 @@ export const saveAdminFcmToken = async (req, res) => {
     const { token } = req.body;
     if (!token) return res.status(400).json({ success: false, message: 'Token required' });
     
-    await AdminUser.findByIdAndUpdate(req.user.id, {
-      $addToSet: { fcmTokens: token }
-    });
+    await saveDeviceToken(AdminUser, req.user.id, token);
     res.status(200).json({ success: true, message: 'Admin FCM token saved' });
   } catch (error) {
     logger.error(`saveAdminFcmToken error: ${error.message}`);
@@ -135,14 +129,13 @@ export const saveMobileFcmToken = async (req, res) => {
     if (userId) {
       if (role === 'delivery_partner' || role === 'delivery') {
         const DeliveryPartner = (await import('../models/DeliveryPartner.js')).default;
-        await DeliveryPartner.updateMany({ _id: { $ne: userId }, fcmTokens: token }, { $pull: { fcmTokens: token } });
-        await DeliveryPartner.updateOne({ _id: userId }, { $addToSet: { fcmTokens: token } });
+        await saveDeviceToken(DeliveryPartner, userId, token);
       } else if (role === 'vendor') {
-        await Vendor.findByIdAndUpdate(userId, { $addToSet: { fcmTokens: token } });
+        await saveDeviceToken(Vendor, userId, token);
       } else if (role === 'admin' || role === 'super_admin') {
-        await AdminUser.findByIdAndUpdate(userId, { $addToSet: { fcmTokens: token } });
+        await saveDeviceToken(AdminUser, userId, token);
       } else {
-        await User.findByIdAndUpdate(userId, { $addToSet: { fcmTokens: token } });
+        await saveDeviceToken(User, userId, token);
       }
     }
 

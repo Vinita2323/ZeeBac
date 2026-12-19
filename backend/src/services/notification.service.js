@@ -2,6 +2,7 @@ import Notification from '../models/Notification.js';
 import { firebaseInitialized } from '../config/firebase.admin.js';
 import { getMessaging } from 'firebase-admin/messaging';
 import { getIO } from '../socket/socket.js';
+import { buildPushMessage, uniqueDeviceTokens } from '../utils/pushMessage.util.js';
 import logger from '../utils/logger.js';
 
 /**
@@ -51,7 +52,7 @@ const isPushMuted = async (recipientType, recipientId, preloadedPreferences) => 
 export const sendPushToTokens = async ({
   tokens = [], title, message, data = {}, ownerModel = null,
 }) => {
-  const unique = [...new Set((tokens || []).filter(Boolean))];
+  const unique = uniqueDeviceTokens(tokens);
   if (!firebaseInitialized || unique.length === 0) return 0;
 
   // FCM caps a multicast at 500 tokens.
@@ -62,27 +63,13 @@ export const sendPushToTokens = async ({
   for (let i = 0; i < unique.length; i += BATCH) {
     const batch = unique.slice(i, i + BATCH);
     try {
-      const response = await getMessaging().sendEachForMulticast({
+      const response = await getMessaging().sendEachForMulticast(buildPushMessage({
         tokens: batch,
-        notification: { title, body: message },
-        data: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, String(v ?? '')])),
-        android: {
-          priority: 'high',
-          notification: { icon: 'ic_notification', color: '#1e5d90', sound: 'default' },
-        },
-        webpush: {
-          headers: { Urgency: 'high' },
-          notification: {
-            title,
-            body: message,
-            icon: '/Logo (6).png',
-            badge: '/Logo (6).png',
-            requireInteraction: true,
-            vibrate: [400, 150, 400, 150, 400],
-            data: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, String(v ?? '')])),
-          },
-        },
-      });
+        title,
+        body: message,
+        data,
+        android: { icon: 'ic_notification', color: '#1e5d90' },
+      }));
       delivered += response.successCount;
       response.responses.forEach((resp, idx) => {
         const code = resp.error?.code;
@@ -152,15 +139,9 @@ export const sendNotification = async ({
   recipientPreferences = null,
 }) => {
   try {
-    // FCM only accepts string values in `data` — a single number would make Firebase reject the whole push.
-    const pushData = Object.fromEntries(
-      Object.entries({ ...data, ...(url ? { url } : {}) })
-        .filter(([, v]) => v !== undefined && v !== null)
-        .map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)])
-    );
     // The in-app row has to carry `url` as well, not just the FCM push. The
     // notification list reads `notif.data.url` to decide where a tap goes, so a
-    // `url` that only reached `pushData` made the in-app notification dead
+    // `url` that only reached the push made the in-app notification dead
     // while the phone-shade version of the very same alert deep-linked fine.
     const storedData = url ? { ...data, url } : data;
 
@@ -197,13 +178,12 @@ export const sendNotification = async ({
       );
     }
 
-    if (!pushMuted && firebaseInitialized && fcmTokens && fcmTokens.length > 0) {
-      const response = await getMessaging().sendEachForMulticast({
-        tokens: fcmTokens,
-        notification: {
-          title,
-          body: message,
-        },
+    const devices = uniqueDeviceTokens(fcmTokens);
+    if (!pushMuted && firebaseInitialized && devices.length > 0) {
+      const response = await getMessaging().sendEachForMulticast(buildPushMessage({
+        tokens: devices,
+        title,
+        body: message,
         data: {
           type: type || 'credit',
           recipientId: String(recipientId),
@@ -212,40 +192,11 @@ export const sendNotification = async ({
           icon: icon || 'notifications',
           referenceId: referenceId ? String(referenceId) : '',
           referenceType: referenceType || '',
-          ...pushData,
+          ...data,
+          ...(url ? { url } : {}),
         },
-        android: {
-          priority: 'high',
-          notification: {
-            icon: 'ic_notification',
-            color: '#1e5d90',
-            sound: 'default',
-          },
-        },
-        webpush: {
-          headers: {
-            Urgency: 'high',
-          },
-          notification: {
-            title,
-            body: message,
-            icon: '/Logo (6).png',
-            badge: '/Logo (6).png',
-            requireInteraction: true,
-            vibrate: [200, 100, 200, 100, 200],
-            data: {
-              type: type || 'credit',
-              recipientId: String(recipientId),
-              recipientType: recipientType || 'customer',
-              notificationId: String(notification._id),
-              icon: icon || 'notifications',
-              referenceId: referenceId ? String(referenceId) : '',
-              referenceType: referenceType || '',
-              ...pushData,
-            },
-          },
-        },
-      });
+        android: { icon: 'ic_notification', color: '#1e5d90' },
+      }));
 
       const failed = response.responses.filter(r => !r.success);
       if (failed.length > 0) {
@@ -260,7 +211,7 @@ export const sendNotification = async ({
               errCode === 'messaging/registration-token-not-registered' ||
               errCode === 'messaging/invalid-registration-token'
             ) {
-              invalidTokens.push(fcmTokens[idx]);
+              invalidTokens.push(devices[idx]);
             }
           }
         });
@@ -294,7 +245,7 @@ export const sendNotification = async ({
           }
         }
       }
-      logger.info(`FCM: Sent to ${response.successCount}/${fcmTokens.length} devices`);
+      logger.info(`FCM: Sent to ${response.successCount}/${devices.length} devices`);
     }
 
     // Returned so a caller can tell a stored notification from a swallowed
