@@ -154,18 +154,6 @@ export default function AuthLoginScreen({ role = 'customer', initialMode = 'logi
   return (
     <div className="min-h-screen flex items-center justify-center bg-slate-50 text-slate-900 font-body-lg p-4">
       <div className="w-full max-w-[400px] bg-white border border-slate-200/80 rounded-3xl p-6 sm:p-8 shadow-xl shadow-slate-900/5 space-y-6">
-        {/* Back button for Vendor */}
-        {isVendor && (
-          <button
-            type="button"
-            onClick={() => navigate('/vendor-app')}
-            className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
-          >
-            <span className="material-symbols-outlined text-[16px]">arrow_back</span>
-            Back
-          </button>
-        )}
-
         {/* Brand Logo */}
         <div className="flex flex-col items-center justify-center text-center space-y-2">
           <img
