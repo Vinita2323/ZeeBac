@@ -6,19 +6,25 @@ import Transaction from '../models/Transaction.js';
 import { creditWallet, debitWallet } from './wallet.util.js';
 import logger from './logger.js';
 
-// Awards the referrer's bonus on a customer's first APPROVED transaction.
-// Must be called inside the same session as the transaction that just made
-// the count go to 1, so the count read sees that transaction consistently.
-//
-// The referral amount is strictly debited from the Admin Platform Wallet
-// and credited to the Referrer User Wallet, maintaining a balanced double-entry ledger.
+// Store bills and counter payments: awards the bonus on the customer's first
+// transaction. Must be called inside the same session as the transaction that just
+// made the count go to 1, so the count read sees that transaction consistently.
+// Cart orders are paid by referralOrderSweep.util.js once they can no longer be returned.
 export const claimFirstPurchaseReferralBonus = async ({ session, customer }) => {
   if (!customer?.referredBy) return null;
 
-  // NOTE: Eligibility rule (exactly one transaction) is pending client confirmation — do not change yet.
   const txnCount = await Transaction.countDocuments({ customerId: customer._id }).session(session || null);
   if (txnCount !== 1) return null;
 
+  return payReferralBonus({ session, customer });
+};
+
+// Pays the bonus for inviting `customer`, at most once however many callers try.
+// The caller decides that the customer has earned it.
+//
+// The referral amount is strictly debited from the Admin Platform Wallet
+// and credited to the Referrer User Wallet, maintaining a balanced double-entry ledger.
+export const payReferralBonus = async ({ session, customer }) => {
   // ── Pre-checks BEFORE touching any state ──
   // If anything required for a balanced payout is missing, skip the payout entirely
   // (referral stays 'Signed Up'), so we never credit a user without debiting the admin wallet.

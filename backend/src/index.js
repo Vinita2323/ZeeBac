@@ -14,6 +14,7 @@ import { startDuesScheduler } from './utils/orderDues.util.js';
 import { startAccountDeletionSweep } from './utils/accountDeletion.util.js';
 import { startSubscriptionActivationSweep } from './utils/subscriptionQueue.util.js';
 import { startUnpaidOrderExpirySweep } from './utils/unpaidOrderExpiry.util.js';
+import { startReferralOrderSweep } from './utils/referralOrderSweep.util.js';
 import './models/RewardConfig.js';
 import { assertQrSecretConfigured } from './utils/qr.util.js';
 import { seedCategories } from './utils/category.util.js';
@@ -59,6 +60,9 @@ connectDB().then(() => {
   // Cancels checkouts where the customer never completed the payment, so an
   // unpaid order can never sit in the app looking like a placed order
   startUnpaidOrderExpirySweep();
+
+  // Pays referral bonuses for delivered orders that can no longer be returned
+  startReferralOrderSweep();
 
   // Load admin's "hide stores at 0 coins" switch before serving store searches
   refreshZeroCoinGate();

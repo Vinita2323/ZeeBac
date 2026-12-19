@@ -2014,7 +2014,7 @@ function ReferEarnSubView({ profile, onBack, t }) {
                 {t ? t('Invite Friends & Earn', 'Invite Friends & Earn') : 'Invite Friends & Earn'} ₹{stats.rewardAmount}!
               </h2>
               <p className="text-[11px] text-white/90 mt-1 leading-relaxed">
-                {t ? t('When your friend signs up and completes their first bill cashback or QR payment, reward is credited to your wallet.', 'When your friend signs up and completes their first bill cashback or QR payment, reward is credited to your wallet.') : `When your friend signs up and completes their first bill cashback or QR payment, ₹${stats.rewardAmount} is directly deposited into your rewards wallet.`}
+                {t ? t('When your friend’s order is delivered and its return period ends without a return, the reward is credited to your wallet. Their first store bill counts too.', 'When your friend’s order is delivered and its return period ends without a return, the reward is credited to your wallet. Their first store bill counts too.') : `When your friend signs up and completes their first bill cashback or QR payment, ₹${stats.rewardAmount} is directly deposited into your rewards wallet.`}
               </p>
             </div>
           </div>
@@ -2118,7 +2118,7 @@ function ReferEarnSubView({ profile, onBack, t }) {
                 <span className="material-symbols-outlined text-[32px] text-purple-300">group_add</span>
                 <p className="text-xs font-bold text-slate-700">{t ? t('No friends invited yet', 'No friends invited yet') : 'No friends invited yet'}</p>
                 <p className="text-[10px] text-slate-400 max-w-[240px] mx-auto">
-                  {t ? t('Share your invite link below. When friends join and do their first transaction, you get rewards!', 'Share your invite link below. When friends join and do their first transaction, you get rewards!') : `Share your invite link below. When friends join and do their first transaction, you get ₹${stats.rewardAmount} each!`}
+                  {t ? t('Share your invite link below. When friends join and complete a purchase, you get rewards!', 'Share your invite link below. When friends join and complete a purchase, you get rewards!') : `Share your invite link below. When friends join and do their first transaction, you get ₹${stats.rewardAmount} each!`}
                 </p>
               </div>
             ) : (
@@ -2175,15 +2175,15 @@ function ReferEarnSubView({ profile, onBack, t }) {
               <div className="flex gap-3 border-t border-slate-100 pt-3">
                 <div className="w-6 h-6 rounded-full bg-purple-100 text-[#7c3aed] flex items-center justify-center font-bold text-xs flex-shrink-0">2</div>
                 <div>
-                  <h4 className="text-xs font-bold text-slate-900">{t ? t('Friend completes first cashback') : 'Friend completes first cashback'}</h4>
-                  <p className="text-[11px] text-slate-500 mt-0.5">{t ? t('They do their first POS/bill scan or QR payment and get cashback.', 'They do their first POS/bill scan or QR payment and get cashback.') : 'They do their first POS/bill scan or QR payment and get cashback.'}</p>
+                  <h4 className="text-xs font-bold text-slate-900">{t ? t('Friend completes a purchase') : 'Friend completes a purchase'}</h4>
+                  <p className="text-[11px] text-slate-500 mt-0.5">{t ? t('Their order is delivered and not returned, or they pay their first store bill.', 'Their order is delivered and not returned, or they pay their first store bill.') : 'Their order is delivered and not returned, or they pay their first store bill.'}</p>
                 </div>
               </div>
 
               <div className="flex gap-3 border-t border-slate-100 pt-3">
                 <div className="w-6 h-6 rounded-full bg-purple-100 text-[#7c3aed] flex items-center justify-center font-bold text-xs flex-shrink-0">3</div>
                 <div>
-                  <h4 className="text-xs font-bold text-slate-900">{t ? t('Instant Admin Wallet Payout') : 'Instant Admin Wallet Payout'}</h4>
+                  <h4 className="text-xs font-bold text-slate-900">{t ? t('Reward added to your wallet') : 'Reward added to your wallet'}</h4>
                   <p className="text-[11px] text-slate-500 mt-0.5">{t ? t('Reward is debited from Zeebac Admin pool and credited to your Rewards Wallet.', 'Reward is debited from Zeebac Admin pool and credited to your Rewards Wallet.') : `₹${stats.rewardAmount} is debited from Zeebac Admin pool and credited to your Rewards Wallet.`}</p>
                 </div>
               </div>
