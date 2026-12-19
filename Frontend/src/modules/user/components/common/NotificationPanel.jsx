@@ -70,13 +70,17 @@ export default function NotificationPanel({ isOpen, onClose, triggerRef }) {
                 Mark all
               </button>
             )}
+            {/* "Full screen view" only means something where this panel is a side
+                drawer. On a phone it is already w-[380px] max-w-full h-full --
+                the whole screen -- so the button navigated to /notifications and
+                nothing appeared to happen. Hidden below sm for that reason. */}
             <button
               onClick={() => {
                 onClose();
                 navigate('/notifications');
               }}
               title="Full screen view"
-              className="w-7 h-7 rounded-full bg-slate-100 flex items-center justify-center hover:bg-slate-200 transition-colors text-slate-600 cursor-pointer"
+              className="hidden sm:flex w-7 h-7 rounded-full bg-slate-100 items-center justify-center hover:bg-slate-200 transition-colors text-slate-600 cursor-pointer"
             >
               <span className="material-symbols-outlined text-[16px]">open_in_full</span>
             </button>
