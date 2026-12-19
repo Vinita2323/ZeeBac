@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from 'react-hot-toast';
 import { AuthAPI } from '../../services/api';
+import useOtpTimers from '../../hooks/useOtpTimers';
+import OtpTimerBar from './OtpTimerBar';
 
 /**
  * Self-service account deletion, shared by the customer and rider apps.
@@ -22,6 +24,7 @@ export default function DeleteAccountModal({ isOpen, onClose, role, phone, getEl
   const [ackForfeit, setAckForfeit] = useState(false);
   const [otp, setOtp] = useState('');
   const [busy, setBusy] = useState(false);
+  const otpTimers = useOtpTimers({ active: isOpen && step === 'otp' });
 
   useEffect(() => {
     if (!isOpen) return;
@@ -63,7 +66,9 @@ export default function DeleteAccountModal({ isOpen, onClose, role, phone, getEl
   const sendOtp = async () => {
     setBusy(true);
     try {
-      await AuthAPI.sendOtp({ phone, purpose: 'delete_account', role });
+      const res = await AuthAPI.sendOtp({ phone, purpose: 'delete_account', role });
+      otpTimers.startTimers(res);
+      setOtp('');
       toast.success(`OTP sent to +91 ${phone}`);
       setStep('otp');
     } catch (err) {
@@ -74,6 +79,10 @@ export default function DeleteAccountModal({ isOpen, onClose, role, phone, getEl
   };
 
   const confirmDelete = async () => {
+    if (otpTimers.isExpired) {
+      toast.error('OTP expired — please resend a new OTP');
+      return;
+    }
     setBusy(true);
     try {
       const res = await deleteAccount({ mode, otp, reason: reason.trim(), acknowledgeForfeit: ackForfeit });
@@ -208,13 +217,24 @@ export default function DeleteAccountModal({ isOpen, onClose, role, phone, getEl
               placeholder="Enter OTP"
               className="w-full text-center tracking-[0.4em] text-[18px] font-bold p-3 rounded-xl border border-slate-200 focus:border-slate-400 outline-none"
             />
+            <OtpTimerBar
+              expirySeconds={otpTimers.expirySeconds}
+              formattedExpiry={otpTimers.formattedExpiry}
+              resendSeconds={otpTimers.resendSeconds}
+              isExpired={otpTimers.isExpired}
+              canResend={otpTimers.canResend}
+              isResending={busy}
+              onResend={sendOtp}
+              compact
+              resendLabel="Resend OTP"
+            />
             <div className="flex gap-3">
               <button type="button" disabled={busy} onClick={() => setStep('choose')} className="flex-1 py-2.5 rounded-xl font-bold text-[13px] text-slate-600 bg-slate-50 hover:bg-slate-100 border border-slate-200 cursor-pointer disabled:opacity-50">
                 Back
               </button>
               <button
                 type="button"
-                disabled={busy || otp.length < 4}
+                disabled={busy || otp.length < 4 || otpTimers.isExpired}
                 onClick={confirmDelete}
                 className="flex-1 py-2.5 rounded-xl font-bold text-[13px] text-white bg-red-600 hover:bg-red-700 cursor-pointer disabled:opacity-50"
               >

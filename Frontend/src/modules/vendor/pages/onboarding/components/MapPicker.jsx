@@ -15,6 +15,10 @@ L.Icon.Default.mergeOptions({
   shadowUrl: markerShadow,
 });
 
+const GOOD_ACCURACY_M = 25; // stop early once the fix is this tight
+const POOR_ACCURACY_M = 150; // beyond this, ask the user to check the pin
+const MAX_LOCATE_MS = 12000;
+
 const DEFAULT_CENTER = [20.5937, 78.9629]; // India, used only when no pin is set yet
 
 function ClickHandler({ onPick }) {
@@ -73,14 +77,21 @@ export default function MapPicker({
   const [resolving, setResolving] = useState(false);
   const [resolvedLabel, setResolvedLabel] = useState('');
   const abortRef = useRef(null);
+  const stopLocatingRef = useRef(null);
   const hasPin = typeof lat === 'number' && typeof lng === 'number';
   const center = hasPin ? [lat, lng] : DEFAULT_CENTER;
 
-  useEffect(() => () => abortRef.current?.abort(), []);
+  useEffect(() => () => {
+    abortRef.current?.abort();
+    stopLocatingRef.current?.();
+  }, []);
 
   const toast = (message, type) => useUIStore.getState().showSnackbar(message, type);
 
-  const fillAddressFrom = async (nextLat, nextLng) => {
+  const fillAddressFrom = async (nextLat, nextLng, accuracy = 0) => {
+    const isRough = accuracy > POOR_ACCURACY_M;
+    const roughMessage = `Your location is only accurate to about ${Math.round(accuracy)} m. Turn on GPS / precise location, or drag the pin to the exact spot.`;
+    if (isRough && !onAddressResolved) toast(roughMessage, 'info');
     if (!onAddressResolved) return;
     abortRef.current?.abort();
     const controller = new AbortController();
@@ -106,10 +117,12 @@ export default function MapPicker({
       if (!address.state) gaps.push('state');
       if (!address.pincode) gaps.push('pincode');
 
-      if (gaps.length) {
+      if (isRough) {
+        toast(roughMessage, 'info');
+      } else if (gaps.length) {
         toast(`Address filled in — please add the ${gaps.join(', ')} yourself.`, 'info');
       } else {
-        toast('Address filled in from your current location.', 'success');
+        toast('Address filled in from the pin.', 'success');
       }
     } catch {
       if (controller.signal.aborted) return;
@@ -124,31 +137,63 @@ export default function MapPicker({
       toast('Your browser does not support location. Please drop a pin on the map.', 'error');
       return;
     }
+    stopLocatingRef.current?.();
     setLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const nextLat = pos.coords.latitude;
-        const nextLng = pos.coords.longitude;
-        onChange(nextLat, nextLng);
-        setLocating(false);
-        await fillAddressFrom(nextLat, nextLng);
-      },
-      (geoErr) => {
-        setLocating(false);
+
+    // The first fix is often a rough network/cell estimate that can be off by
+    // kilometres, so keep listening briefly and use the most accurate one.
+    let best = null;
+    let watchId = null;
+    let timer = null;
+    let done = false;
+
+    const stop = () => {
+      done = true;
+      clearTimeout(timer);
+      if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+      stopLocatingRef.current = null;
+    };
+
+    const finish = (geoErr) => {
+      if (done) return;
+      stop();
+      setLocating(false);
+      if (!best) {
         const message =
           geoErr?.code === 1
             ? 'Location permission denied. Allow location access, or drop a pin on the map.'
-            : geoErr?.code === 3
+            : !geoErr || geoErr.code === 3
             ? 'Getting your location timed out. Please try again or drop a pin on the map.'
             : 'Could not get your location. Please drop a pin on the map instead.';
         toast(message, 'error');
+        return;
+      }
+      const { latitude, longitude, accuracy } = best;
+      onChange(latitude, longitude);
+      fillAddressFrom(latitude, longitude, accuracy);
+    };
+
+    stopLocatingRef.current = stop;
+    timer = setTimeout(() => finish(), MAX_LOCATE_MS);
+    watchId = navigator.geolocation.watchPosition(
+      ({ coords }) => {
+        if (done) return;
+        if (!best || coords.accuracy < best.accuracy) best = coords;
+        if (best.accuracy <= GOOD_ACCURACY_M) finish();
       },
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+      (geoErr) => {
+        // Only a denial is final; other errors may be followed by a good fix.
+        if (geoErr?.code === 1) finish(geoErr);
+      },
+      { enableHighAccuracy: true, timeout: MAX_LOCATE_MS, maximumAge: 0 }
     );
+    if (done) navigator.geolocation.clearWatch(watchId);
   };
 
   // Moving the pin by hand re-resolves too, so the address always matches it.
   const handleManualPick = (nextLat, nextLng) => {
+    stopLocatingRef.current?.();
+    setLocating(false);
     onChange(nextLat, nextLng);
     fillAddressFrom(nextLat, nextLng);
   };

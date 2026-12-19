@@ -74,6 +74,7 @@ import b2bRoutes from './routes/b2b.routes.js';
 import deliveryRoutes from './routes/delivery.routes.js';
 import putawayRoutes from './routes/putaway.routes.js';
 import returnRoutes from './routes/return.routes.js';
+import geoRoutes from './routes/geo.routes.js';
 
 app.use('/api/auth', authRoutes);
 app.post('/api/vendor-app/login', vendorLogin); // Direct fallback alias for legacy client route
@@ -94,6 +95,7 @@ app.use('/api/webhooks', webhookRoutes);
 app.use('/api/pos', posRoutes);
 app.use('/api/v1/fcm-tokens', fcmRoutes);
 app.use('/api/fcm-tokens', fcmRoutes);
+app.use('/api/geo', geoRoutes);
 
 // Error handling middleware
 app.use((err, req, res, next) => {

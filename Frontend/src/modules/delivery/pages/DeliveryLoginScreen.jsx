@@ -3,6 +3,8 @@ import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { DeliveryAPI, AuthAPI } from '../../../services/api';
 import useDeliveryStore from '../../../store/useDeliveryStore';
 import { toast } from 'react-hot-toast';
+import useOtpTimers from '../../../hooks/useOtpTimers';
+import OtpTimerBar from '../../../components/common/OtpTimerBar';
 
 export default function DeliveryLoginScreen() {
   const navigate = useNavigate();
@@ -26,12 +28,14 @@ export default function DeliveryLoginScreen() {
   const [phoneError, setPhoneError] = useState('');
   // Account in its 30-day deletion grace period: { scheduledFor, otpSent }
   const [restoreState, setRestoreState] = useState(null);
+  const otpTimers = useOtpTimers({ active: Boolean(showOtpStep && restoreState?.otpSent) });
 
   const sendRestoreOtp = async () => {
     setIsLoading(true);
     try {
-      await AuthAPI.sendOtp({ phone: phone.replace(/\D/g, '').slice(-10), purpose: 'login', role: 'delivery_partner' });
+      const res = await AuthAPI.sendOtp({ phone: phone.replace(/\D/g, '').slice(-10), purpose: 'login', role: 'delivery_partner' });
       setOtp('');
+      otpTimers.startTimers(res);
       setRestoreState((s) => ({ ...s, otpSent: true }));
       toast.success(`OTP sent to +91 ${phone}`);
     } catch (err) {
@@ -103,6 +107,10 @@ export default function DeliveryLoginScreen() {
 
   const handleVerifyAndLogin = async (e) => {
     e.preventDefault();
+    if (restoreState?.otpSent && otpTimers.isExpired) {
+      setPhoneError('OTP has expired. Please resend a new OTP.');
+      return;
+    }
     await attemptLogin({ withRestore: Boolean(restoreState?.otpSent) });
   };
 
@@ -267,9 +275,23 @@ export default function DeliveryLoginScreen() {
               </p>
             )}
 
+            {restoreState?.otpSent && (
+              <OtpTimerBar
+                expirySeconds={otpTimers.expirySeconds}
+                formattedExpiry={otpTimers.formattedExpiry}
+                resendSeconds={otpTimers.resendSeconds}
+                isExpired={otpTimers.isExpired}
+                canResend={otpTimers.canResend}
+                isResending={isLoading}
+                onResend={sendRestoreOtp}
+                compact
+                resendLabel="Resend OTP"
+              />
+            )}
+
             <button
               type="submit"
-              disabled={isLoading || otp.length < 4}
+              disabled={isLoading || otp.length < 4 || (restoreState?.otpSent && otpTimers.isExpired)}
               className="w-full py-3.5 rounded-2xl btn-primary-gradient text-white font-bold text-[14px] shadow-lg shadow-primary/25 active:scale-[0.98] transition-all cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
             >
               {isLoading ? (

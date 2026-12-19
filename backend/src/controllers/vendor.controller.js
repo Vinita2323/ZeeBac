@@ -4084,12 +4084,13 @@ export const sendVendorBankOtp = async (req, res) => {
 
     await OtpVerification.deleteMany({ phone, purpose: 'bank_update', role: 'vendor' });
 
+    const expiresAt = new Date(Date.now() + 5 * 60 * 1000); // 5 minutes validity
     await OtpVerification.create({
       phone,
       otpHash,
       purpose: 'bank_update',
       role: 'vendor',
-      expiresAt: new Date(Date.now() + 5 * 60 * 1000), // 5 minutes validity
+      expiresAt,
     });
 
     await sendOtpSms(phone, otp);
@@ -4101,6 +4102,9 @@ export const sendVendorBankOtp = async (req, res) => {
       success: true,
       message: `OTP sent successfully to registered mobile number ${maskedPhone}`,
       maskedPhone,
+      expiresAt,
+      expiresInSeconds: 300,
+      resendAfterSeconds: 45,
     });
   } catch (error) {
     logger.error(`Error in sendVendorBankOtp: ${error.message}`);

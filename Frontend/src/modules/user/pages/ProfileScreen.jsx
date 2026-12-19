@@ -14,6 +14,8 @@ import useLanguageStore from '../../../store/useLanguageStore';
 import StoreBillsSubView from '../components/StoreBillsSubView';
 import OnlineOrdersSubView from '../components/OnlineOrdersSubView';
 import { toast } from 'react-hot-toast';
+import useOtpTimers from '../../../hooks/useOtpTimers';
+import OtpTimerBar from '../../../components/common/OtpTimerBar';
 
 const PROFILE_SECTIONS = ['edit-profile', 'linked-accounts', 'support', 'qr-code', 'refer-earn', 'audits', 'bills'];
 const PROFILE_SECTION_ALIASES = { invoices: 'bills', edit: 'edit-profile', qr: 'qr-code', refer: 'refer-earn' };
@@ -1022,23 +1024,10 @@ function LinkedAccountsSubView({ initialPayments, userPhone, userName, onSave, o
   const [maskedPhone, setMaskedPhone] = useState('');
   const [otpDigits, setOtpDigits] = useState(['', '', '', '']);
   const [otpError, setOtpError] = useState('');
-  const [resendTimer, setResendTimer] = useState(30);
   const [toastMessage, setToastMessage] = useState('');
 
   const otpInputRefs = [useRef(null), useRef(null), useRef(null), useRef(null)];
-
-  // Resend Countdown Timer
-  useEffect(() => {
-    let interval = null;
-    if (showOtpModal && resendTimer > 0) {
-      interval = setInterval(() => {
-        setResendTimer((prev) => prev - 1);
-      }, 1000);
-    }
-    return () => {
-      if (interval) clearInterval(interval);
-    };
-  }, [showOtpModal, resendTimer]);
+  const otpTimers = useOtpTimers({ active: showOtpModal });
 
   const isValid = bankName.trim().length >= 3 && accNo.trim().length >= 4;
 
@@ -1054,7 +1043,7 @@ function LinkedAccountsSubView({ initialPayments, userPhone, userName, onSave, o
       if (res.success) {
         setMaskedPhone(res.maskedPhone || userPhone || 'registered mobile number');
         setOtpDigits(['', '', '', '']);
-        setResendTimer(30);
+        otpTimers.startTimers(res);
         setShowOtpModal(true);
         setTimeout(() => {
           otpInputRefs[0]?.current?.focus();
@@ -1073,13 +1062,13 @@ function LinkedAccountsSubView({ initialPayments, userPhone, userName, onSave, o
 
   // Resend OTP handler
   const handleResendOtp = async () => {
-    if (resendTimer > 0 || isSendingOtp) return;
+    if (!otpTimers.canResend || isSendingOtp) return;
     setOtpError('');
     setIsSendingOtp(true);
     try {
       const res = await UserAPI.sendBankOtp();
       if (res.success) {
-        setResendTimer(30);
+        otpTimers.startTimers(res);
         setOtpDigits(['', '', '', '']);
         setToastMessage('New OTP sent successfully!');
         setTimeout(() => setToastMessage(''), 3000);
@@ -1414,29 +1403,29 @@ function LinkedAccountsSubView({ initialPayments, userPhone, userName, onSave, o
               </div>
             )}
 
-            {/* Resend OTP */}
-            <div className="text-xs text-on-surface-variant mb-5">
-              {resendTimer > 0 ? (
-                <span>{t ? t('Resend OTP in') : 'Resend OTP in'} <span className="font-bold font-mono text-primary">{resendTimer}s</span></span>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleResendOtp}
-                  disabled={isSendingOtp}
-                  className="text-primary font-bold hover:underline cursor-pointer"
-                >
-                  {isSendingOtp ? (t ? t('Sending OTP...') : 'Sending...') : (t ? t('Resend OTP via SMS') : 'Resend OTP via SMS')}
-                </button>
-              )}
+            {/* OTP Expiry & Resend */}
+            <div className="mb-5">
+              <OtpTimerBar
+                expirySeconds={otpTimers.expirySeconds}
+                formattedExpiry={otpTimers.formattedExpiry}
+                resendSeconds={otpTimers.resendSeconds}
+                isExpired={otpTimers.isExpired}
+                canResend={otpTimers.canResend}
+                isResending={isSendingOtp}
+                onResend={handleResendOtp}
+                compact
+                resendLabel="Resend OTP via SMS"
+                t={t || ((s) => s)}
+              />
             </div>
 
             {/* Confirm Button */}
             <button
               type="button"
               onClick={handleConfirmOtp}
-              disabled={otpDigits.join('').length < 4 || isVerifyingOtp}
+              disabled={otpDigits.join('').length < 4 || isVerifyingOtp || otpTimers.isExpired}
               className={`w-full h-12 rounded-xl font-bold text-sm flex items-center justify-center gap-2 shadow-lg transition-all ${
-                otpDigits.join('').length === 4 && !isVerifyingOtp
+                otpDigits.join('').length === 4 && !isVerifyingOtp && !otpTimers.isExpired
                   ? 'btn-primary-gradient text-white active:scale-95 cursor-pointer shadow-primary/25'
                   : 'bg-slate-200 text-slate-400 cursor-not-allowed'
               }`}

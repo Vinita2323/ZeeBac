@@ -15,6 +15,9 @@ import { notifyAdminsOfNewUser } from '../utils/adminNotification.js';
 import { TEST_OTP, isTestOtpEnabled } from '../utils/testOtp.util.js';
 import { buildVendorSuspendedPayload } from '../utils/vendorSuspension.util.js';
 
+export const OTP_EXPIRY_SECONDS = 300; // 5 minutes
+export const OTP_RESEND_AFTER_SECONDS = 45;
+
 // 1. Send OTP
 export const sendOtp = async (req, res) => {
   try {
@@ -71,16 +74,24 @@ export const sendOtp = async (req, res) => {
     // Delete existing OTPs for this phone+purpose+role to reset attempts and avoid conflicts
     await OtpVerification.deleteMany({ phone, purpose, role });
 
+    const expiresAt = new Date(Date.now() + OTP_EXPIRY_SECONDS * 1000);
     await OtpVerification.create({
       phone,
       otpHash,
       purpose,
-      role
+      role,
+      expiresAt,
     });
 
     await sendOtpSms(phone, otp);
 
-    res.status(200).json({ success: true, message: 'OTP sent successfully' });
+    res.status(200).json({
+      success: true,
+      message: 'OTP sent successfully',
+      expiresAt,
+      expiresInSeconds: OTP_EXPIRY_SECONDS,
+      resendAfterSeconds: OTP_RESEND_AFTER_SECONDS,
+    });
   } catch (error) {
     logger.error(`[sendOtp] Error: ${error.message}`);
     res.status(500).json({ success: false, message: error.message });
@@ -103,6 +114,10 @@ export const verifyOtpOnly = async (phone, otp, purpose, role) => {
     otpRecord = await OtpVerification.findOne({ phone, role }).sort({ createdAt: -1 });
   }
   if (!otpRecord) throw new Error('OTP expired or invalid. Please request a new OTP.');
+  if (otpRecord.expiresAt && new Date(otpRecord.expiresAt).getTime() <= Date.now()) {
+    await OtpVerification.deleteOne({ _id: otpRecord._id });
+    throw new Error('OTP has expired. Please request a new OTP.');
+  }
   if (otpRecord.attempts >= 3) throw new Error('Too many attempts. Request a new OTP.');
 
   const isMatch = await bcrypt.compare(otp, otpRecord.otpHash);

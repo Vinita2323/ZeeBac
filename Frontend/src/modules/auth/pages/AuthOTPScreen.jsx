@@ -1,13 +1,14 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import useAuthStore from '../../../store/useAuthStore';
 import useUIStore from '../../../store/useUIStore';
 import { AuthAPI, UserAPI } from '../../../services/api';
 import { markPrimerSeen } from '../../../utils/permissionPrimer.util';
+import useOtpTimers, { DEFAULT_OTP_EXPIRY_SECONDS, DEFAULT_OTP_RESEND_SECONDS } from '../../../hooks/useOtpTimers';
+import OtpTimerBar from '../../../components/common/OtpTimerBar';
 
 export default function AuthOTPScreen() {
   const [otp, setOtp] = useState(['', '', '', '']);
-  const [timeLeft, setTimeLeft] = useState(45);
   const [isShake, setIsShake] = useState(false);
   const [verified, setVerified] = useState(false);
   const [statusText, setStatusText] = useState('');
@@ -15,6 +16,7 @@ export default function AuthOTPScreen() {
   // Set when the account is in its 30-day deletion grace period: { otp, scheduledFor }
   const [restorePrompt, setRestorePrompt] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [isResending, setIsResending] = useState(false);
   const inputRefs = useRef([]);
   const navigate = useNavigate();
   const location = useLocation();
@@ -24,12 +26,11 @@ export default function AuthOTPScreen() {
   const referralCode = location.state?.referralCode || '';
   const fullName = location.state?.fullName || '';
 
-  useEffect(() => {
-    if (timeLeft > 0) {
-      const timer = setTimeout(() => setTimeLeft((t) => t - 1), 1000);
-      return () => clearTimeout(timer);
-    }
-  }, [timeLeft]);
+  const otpTimers = useOtpTimers({
+    active: !verified,
+    initialExpirySeconds: Number(location.state?.expiresInSeconds) || DEFAULT_OTP_EXPIRY_SECONDS,
+    initialResendSeconds: Number(location.state?.resendAfterSeconds) || DEFAULT_OTP_RESEND_SECONDS,
+  });
 
   const handleInputChange = (index, value) => {
     const numValue = value.replace(/[^0-9]/g, '');
@@ -43,8 +44,8 @@ export default function AuthOTPScreen() {
       inputRefs.current[index + 1]?.focus();
     }
 
-    // Auto-verify when 4th digit is filled
-    if (numValue && index === 3 && newOtp.every((d) => d !== '')) {
+    // Auto-verify when 4th digit is filled (only while OTP hasn't expired)
+    if (numValue && index === 3 && newOtp.every((d) => d !== '') && !otpTimers.isExpired) {
       triggerVerify(newOtp.join(''));
     }
   };
@@ -57,6 +58,10 @@ export default function AuthOTPScreen() {
 
   const triggerVerify = async (otpString, { restoreAccount = false } = {}) => {
     if (otpString.length !== 4 || isLoading) return;
+    if (otpTimers.isExpired) {
+      setError('OTP has expired. Please resend a new OTP.');
+      return;
+    }
 
     try {
       setIsLoading(true);
@@ -175,21 +180,23 @@ export default function AuthOTPScreen() {
   };
 
   const handleResend = async () => {
-    if (timeLeft === 0) {
-      try {
-        await AuthAPI.sendOtp({
-          phone: mobileNumber,
-          purpose: role === 'customer' && flow === 'register' ? 'register' : 'login',
-          role,
-        });
-        setTimeLeft(45);
-        setOtp(['', '', '', '']);
-        inputRefs.current[0]?.focus();
-        useUIStore.getState().showSnackbar('OTP resent successfully!', 'success');
-        setError('');
-      } catch (err) {
-        setError(err.response?.data?.message || 'Failed to resend OTP.');
-      }
+    if (!otpTimers.canResend || isResending) return;
+    setIsResending(true);
+    try {
+      const res = await AuthAPI.sendOtp({
+        phone: mobileNumber,
+        purpose: role === 'customer' && flow === 'register' ? 'register' : 'login',
+        role,
+      });
+      otpTimers.startTimers(res);
+      setOtp(['', '', '', '']);
+      inputRefs.current[0]?.focus();
+      useUIStore.getState().showSnackbar('OTP resent successfully!', 'success');
+      setError('');
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to resend OTP.');
+    } finally {
+      setIsResending(false);
     }
   };
 
@@ -264,11 +271,11 @@ export default function AuthOTPScreen() {
 
           <button
             className={`w-full h-[56px] rounded-xl font-title-lg font-bold flex items-center justify-center gap-2 transition-all duration-300 relative overflow-hidden ${
-              otp.join('').length === 4 && !isLoading
+              otp.join('').length === 4 && !isLoading && !otpTimers.isExpired
                 ? 'btn-primary-gradient text-white shadow-lg shadow-primary/25 hover:-translate-y-0.5 cursor-pointer'
                 : 'bg-gray-200 text-gray-400 cursor-not-allowed'
             }`}
-            disabled={otp.join('').length !== 4 || isLoading || verified}
+            disabled={otp.join('').length !== 4 || isLoading || verified || otpTimers.isExpired}
             type="submit"
           >
             {isLoading ? (
@@ -325,21 +332,19 @@ export default function AuthOTPScreen() {
           </div>
         )}
 
-        {/* Resend Loader Code */}
+        {/* OTP Expiry & Resend Timer */}
         {!verified && (
-          <div className="text-center">
-            {timeLeft > 0 ? (
-              <p className="text-body-sm text-on-surface-variant">
-                Resend code in <span className="text-primary font-bold">{timeLeft}s</span>
-              </p>
-            ) : (
-              <button
-                onClick={handleResend}
-                className="text-body-sm text-primary font-bold hover:underline cursor-pointer"
-              >
-                Resend verification code
-              </button>
-            )}
+          <div className="text-center pt-1">
+            <OtpTimerBar
+              expirySeconds={otpTimers.expirySeconds}
+              formattedExpiry={otpTimers.formattedExpiry}
+              resendSeconds={otpTimers.resendSeconds}
+              isExpired={otpTimers.isExpired}
+              canResend={otpTimers.canResend}
+              isResending={isResending}
+              onResend={handleResend}
+              resendLabel="Resend verification code"
+            />
           </div>
         )}
       </main>

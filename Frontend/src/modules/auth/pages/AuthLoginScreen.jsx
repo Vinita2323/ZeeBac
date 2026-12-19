@@ -106,7 +106,7 @@ export default function AuthLoginScreen({ role = 'customer', initialMode = 'logi
         }
       }
 
-      await AuthAPI.sendOtp({
+      const otpRes = await AuthAPI.sendOtp({
         phone: mobileNumber,
         // The server uses this to tell "sign in" from "register": a login OTP is
         // refused for an unknown number instead of creating an account for it.
@@ -121,6 +121,8 @@ export default function AuthLoginScreen({ role = 'customer', initialMode = 'logi
           role,
           referralCode: referralCode.trim().toUpperCase(),
           fullName: !isVendor && authMode === 'register' ? fullName.trim() : '',
+          expiresInSeconds: otpRes?.expiresInSeconds,
+          resendAfterSeconds: otpRes?.resendAfterSeconds,
         },
       });
     } catch (err) {

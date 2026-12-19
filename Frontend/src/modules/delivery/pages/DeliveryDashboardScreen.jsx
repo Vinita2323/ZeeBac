@@ -463,7 +463,7 @@ export default function DeliveryDashboardScreen() {
     const timer = setTimeout(async () => {
       setIsLocatingArea(true);
       try {
-        const place = await reverseGeocode(riderCoords.lat, riderCoords.lng, { signal: controller.signal });
+        const place = await reverseGeocode(riderCoords.lat, riderCoords.lng, { signal: controller.signal, areaOnly: true });
         const name = place.area || place.city;
         if (name) {
           setCurrentArea(name);

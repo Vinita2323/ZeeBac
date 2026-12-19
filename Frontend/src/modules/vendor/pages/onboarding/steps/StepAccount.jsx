@@ -6,6 +6,8 @@ import useLanguageStore from '../../../../../store/useLanguageStore';
 import useUIStore from '../../../../../store/useUIStore';
 import FloatingInput from '../components/FloatingInput';
 import { validatePersonName, validateIndianMobile, validateEmailAddress } from '../../../../../utils/documentValidators';
+import useOtpTimers from '../../../../../hooks/useOtpTimers';
+import OtpTimerBar from '../../../../../components/common/OtpTimerBar';
 
 export default function StepAccount({
   onComplete,
@@ -25,6 +27,8 @@ export default function StepAccount({
   const [errors, setErrors] = useState({});
   const [isLoading, setIsLoading] = useState(false);
   const [apiError, setApiError] = useState('');
+  const [isResending, setIsResending] = useState(false);
+  const otpTimers = useOtpTimers({ active: phase === 'otp' });
   // Set when the number already belongs to a submitted/approved merchant.
   // That is not a validation error they can type their way out of, so it gets
   // its own panel with a way through instead of a red line of text.
@@ -61,7 +65,9 @@ export default function StepAccount({
     setApiError('');
     setExistingAccount(null);
     try {
-      await AuthAPI.sendOtp({ phone, purpose: 'signup', role: 'vendor' });
+      const res = await AuthAPI.sendOtp({ phone, purpose: 'signup', role: 'vendor' });
+      otpTimers.startTimers(res);
+      setOtp(['', '', '', '']);
       setPhase('otp');
     } catch (err) {
       const message = err.response?.data?.message || 'Failed to send OTP. Please try again.';
@@ -72,9 +78,32 @@ export default function StepAccount({
     }
   };
 
+  const handleResendOtp = async () => {
+    if (!otpTimers.canResend || isResending) return;
+    setIsResending(true);
+    setApiError('');
+    try {
+      const res = await AuthAPI.sendOtp({ phone, purpose: 'signup', role: 'vendor' });
+      otpTimers.startTimers(res);
+      setOtp(['', '', '', '']);
+      document.getElementById('vendor-otp-0')?.focus();
+      useUIStore.getState().showSnackbar(t('New OTP sent successfully!'), 'success');
+    } catch (err) {
+      const message = err.response?.data?.message || 'Failed to resend OTP. Please try again.';
+      setApiError(message);
+      useUIStore.getState().showSnackbar(message, 'error');
+    } finally {
+      setIsResending(false);
+    }
+  };
+
   const handleVerifyAndCreate = async () => {
     const otpString = otp.join('');
     if (otpString.length !== 4 || isLoading) return;
+    if (otpTimers.isExpired) {
+      setApiError(t('OTP expired — please request a new code'));
+      return;
+    }
     setIsLoading(true);
     setApiError('');
     try {
@@ -287,20 +316,34 @@ export default function StepAccount({
             </div>
           )}
 
+          <div style={{ marginTop: '14px' }}>
+            <OtpTimerBar
+              expirySeconds={otpTimers.expirySeconds}
+              formattedExpiry={otpTimers.formattedExpiry}
+              resendSeconds={otpTimers.resendSeconds}
+              isExpired={otpTimers.isExpired}
+              canResend={otpTimers.canResend}
+              isResending={isResending}
+              onResend={handleResendOtp}
+              resendLabel="Resend OTP"
+              t={t}
+            />
+          </div>
+
           <button
             onClick={handleVerifyAndCreate}
-            disabled={otp.join('').length !== 4 || isLoading}
+            disabled={otp.join('').length !== 4 || isLoading || otpTimers.isExpired}
             style={{
               display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
-              width: '100%', height: '52px', marginTop: '24px',
+              width: '100%', height: '52px', marginTop: '18px',
               borderRadius: '14px', border: 'none',
-              background: otp.join('').length === 4 && !isLoading
+              background: otp.join('').length === 4 && !isLoading && !otpTimers.isExpired
                 ? 'linear-gradient(135deg, #16082f 0%, #3b0764 50%, #6000da 100%)'
                 : '#e5e7eb',
-              color: otp.join('').length === 4 && !isLoading ? '#fff' : '#9ca3af',
+              color: otp.join('').length === 4 && !isLoading && !otpTimers.isExpired ? '#fff' : '#9ca3af',
               fontWeight: '700', fontSize: '15px',
-              cursor: otp.join('').length !== 4 || isLoading ? 'not-allowed' : 'pointer',
-              boxShadow: otp.join('').length === 4 ? '0 8px 24px rgba(96,0,218,0.28)' : 'none',
+              cursor: otp.join('').length !== 4 || isLoading || otpTimers.isExpired ? 'not-allowed' : 'pointer',
+              boxShadow: otp.join('').length === 4 && !otpTimers.isExpired ? '0 8px 24px rgba(96,0,218,0.28)' : 'none',
               fontFamily: 'inherit',
               transition: 'all 0.2s',
             }}
