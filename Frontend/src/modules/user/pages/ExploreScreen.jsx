@@ -376,8 +376,13 @@ export default function ExploreScreen() {
             )}
           </div>
 
-          {/* Two view modes, then the admin's categories in the admin's order. */}
-          <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-hide">
+          {/* Two view modes, then the admin's categories in the admin's order.
+              The "All Categories" button is deliberately OUTSIDE the scrolling
+              row: inside it, it sat after the last chip and scrolled off the
+              right edge with everything else -- exactly the problem it exists
+              to solve. Pinned here it is always on screen. */}
+          <div className="flex items-center gap-2">
+          <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-hide flex-1 min-w-0">
             {categories.map((cat) => {
               const isSelected = activeSlug === cat.slug;
               return (
@@ -397,15 +402,25 @@ export default function ExploreScreen() {
               );
             })}
 
-            {adminCategories.length > strippedCategories.length && (
-              <button
-                onClick={() => setShowAllCategories(true)}
-                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[13px] whitespace-nowrap cursor-pointer font-semibold bg-white border border-primary/30 text-primary hover:bg-primary/5 transition-all"
-              >
-                <span className="material-symbols-outlined text-[16px]">apps</span>
-                {t('All Categories')}
-              </button>
-            )}
+          </div>
+
+          {/* This used to render only when at least one category was marked
+              showInStrip:false. That flag defaults to TRUE, so on a normal
+              install the condition was never met and the button never appeared
+              -- leaving the horizontal strip, where everything past the first
+              few chips is off the right edge, as the only way to browse. The
+              sheet is worth having whenever there is anything to show: it lists
+              every category at once, with store counts. */}
+          {adminCategories.length > 0 && (
+            <button
+              onClick={() => setShowAllCategories(true)}
+              title={t('All Categories')}
+              className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[13px] whitespace-nowrap cursor-pointer font-semibold bg-white border border-primary/30 text-primary hover:bg-primary/5 transition-all"
+            >
+              <span className="material-symbols-outlined text-[16px]">apps</span>
+              <span>{t('All')}</span>
+            </button>
+          )}
           </div>
         </div>
       </header>

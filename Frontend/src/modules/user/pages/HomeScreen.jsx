@@ -634,9 +634,20 @@ export default function HomeScreen() {
             so every tile opened an empty Explore screen. */}
         {popularCategories.length > 0 && (
         <div className="space-y-2.5">
-          <h2 className="font-display text-[15px] font-black text-on-surface">
-            {t('Popular Categories')}
-          </h2>
+          <div className="flex items-center justify-between">
+            <h2 className="font-display text-[15px] font-black text-on-surface">
+              {t('Popular Categories')}
+            </h2>
+            {/* Only the first four fit here, and nothing said so: there was no
+                way from this screen to reach the rest. */}
+            <button
+              onClick={() => navigate('/explore')}
+              className="flex items-center gap-0.5 text-[12px] font-bold text-primary hover:opacity-80 active:scale-95 transition-all cursor-pointer"
+            >
+              {t('See all')}
+              <span className="material-symbols-outlined text-[16px]">chevron_right</span>
+            </button>
+          </div>
 
           <div className="grid grid-cols-4 gap-2 sm:gap-2.5">
             {popularCategories.map((cat) => (

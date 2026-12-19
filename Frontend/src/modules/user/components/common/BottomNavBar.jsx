@@ -3,12 +3,18 @@ import { Link, useLocation } from 'react-router-dom';
 import useLanguageStore from '../../../../store/useLanguageStore';
 import useCartStore from '../../../../store/useCartStore';
 import SiteFooter from './SiteFooter';
+import useKeyboardOpen from '../../../../hooks/useKeyboardOpen';
 
 export default function BottomNavBar() {
   const location = useLocation();
   const { t } = useLanguageStore();
   const initCart = useCartStore((state) => state.initCart);
   const cartItemsCount = useCartStore((state) => state.getTotalItemsCount());
+  // The bar is pinned to the bottom of the viewport, so when the keyboard comes
+  // up it ends up sitting directly on top of it -- covering the field being
+  // typed into on a short screen, and looking broken on any screen. Nothing to
+  // navigate to mid-typing anyway, so it stands down until the keyboard goes.
+  const isKeyboardOpen = useKeyboardOpen();
 
   useEffect(() => {
     initCart();
@@ -68,7 +74,12 @@ export default function BottomNavBar() {
     </nav>
 
     {/* Mobile: floating bottom nav */}
-    <nav className="md:hidden fixed bottom-0 inset-x-0 z-50 flex justify-center px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pointer-events-none">
+    <nav
+      aria-hidden={isKeyboardOpen}
+      className={`md:hidden fixed bottom-0 inset-x-0 z-50 flex justify-center px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pointer-events-none transition-transform duration-200 ease-out ${
+        isKeyboardOpen ? 'translate-y-full invisible' : 'translate-y-0'
+      }`}
+    >
       <div className="glass-nav pointer-events-auto w-full max-w-[480px] rounded-[1.75rem] flex justify-around items-center h-16 px-2">
         {navItems.map((item) => {
           const isActive = isItemActive(item);
