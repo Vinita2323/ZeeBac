@@ -1,5 +1,6 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { formatBillAmount, getOrderBill, getOrderStore, PAYMENT_METHOD_LABELS } from './orderBill';
 
 // QR Image Download helper
 export const downloadImage = async (url, filename) => {
@@ -365,4 +366,92 @@ export const generateReceiptPDF = (bill) => {
   // Save PDF
   const safeBillNo = (bill.billNumber || bill.transactionId || 'Bill').replace(/[^a-zA-Z0-9_-]/g, '_');
   doc.save(`Zeebac_Receipt_${safeBillNo}.pdf`);
+};
+
+// Online order tax invoice / bill as a PDF. Built directly, so saving it does
+// not depend on the phone's print preview. Amounts use "Rs." because the PDF's
+// built-in fonts have no rupee sign.
+export const generateOrderInvoicePDF = (order, customer) => {
+  if (!order) return;
+  const bill = getOrderBill(order);
+  const store = getOrderStore(order);
+  const rs = (n) => `Rs. ${formatBillAmount(n)}`;
+  const doc = new jsPDF({ unit: 'mm', format: 'a5' });
+  const width = doc.internal.pageSize.getWidth();
+  const pageBottom = doc.internal.pageSize.getHeight() - 12;
+  const left = 12;
+  const right = width - 12;
+  let y = 16;
+
+  const center = (text, size, style = 'normal') => {
+    if (!text) return;
+    doc.setFont('helvetica', style);
+    doc.setFontSize(size);
+    const lines = doc.splitTextToSize(String(text), right - left);
+    doc.text(lines, width / 2, y, { align: 'center' });
+    y += lines.length * size * 0.45 + 1;
+  };
+  const row = (label, value, { bold = false, size = 9 } = {}) => {
+    doc.setFont('helvetica', bold ? 'bold' : 'normal');
+    doc.setFontSize(size);
+    const lines = doc.splitTextToSize(String(value), (right - left) * 0.62);
+    if (y + lines.length * 4.5 > pageBottom) {
+      doc.addPage();
+      y = 16;
+    }
+    doc.text(label, left, y);
+    doc.text(lines, right, y, { align: 'right' });
+    y += lines.length * 4 + 1.2;
+  };
+  const rule = () => {
+    doc.setDrawColor(190);
+    doc.line(left, y - 2, right, y - 2);
+    y += 3;
+  };
+
+  center(store.name, 15, 'bold');
+  center(`Zeebac Store ID: ${order.vendorZeebacId || '-'}`, 8.5);
+  if (store.phone) center(`Ph: ${store.phone}`, 8.5);
+  center(store.address || order.storeLocation?.fullAddress, 8);
+  if (order.sellerGstin) center(`GSTIN: ${order.sellerGstin}`, 8.5);
+  center('Tax Invoice / Bill', 10.5, 'bold');
+  y += 2;
+  rule();
+
+  row('Bill / Order No:', `#${order.orderId}`, { bold: true });
+  row('Date & Time:', new Date(order.createdAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }));
+  row('Customer:', order.customerName || customer?.name || 'Customer');
+  if (customer?.zeebacId) row('Customer ID:', customer.zeebacId);
+  row('Payment Mode:', PAYMENT_METHOD_LABELS[order.paymentMethod] || order.paymentMethod);
+  row('Payment Status:', order.paymentStatus === 'PENDING' ? 'Not paid yet' : order.paymentStatus);
+  if (order.fulfillmentType !== 'pickup' && order.deliveryAddress) row('Deliver To:', order.deliveryAddress);
+
+  autoTable(doc, {
+    startY: y + 1,
+    margin: { left, right: 12 },
+    head: [['Item', 'Qty', 'Price', 'Total']],
+    body: (order.items || []).map((it) => [
+      [it.name, it.variant, it.hsnCode && `HSN ${it.hsnCode}`].filter(Boolean).join('\n'),
+      String(it.quantity),
+      rs(it.price),
+      rs(it.price * it.quantity),
+    ]),
+    theme: 'striped',
+    headStyles: { fillColor: [66, 0, 147] },
+    styles: { fontSize: 8.5, cellPadding: 2 },
+    columnStyles: { 1: { halign: 'center' }, 2: { halign: 'right' }, 3: { halign: 'right' } },
+  });
+  y = doc.lastAutoTable.finalY + 7;
+
+  bill.charges.forEach((c) => row(`${c.label}:`, c.freeWhenZero && !c.amount ? 'FREE' : rs(c.amount)));
+  y += 1;
+  rule();
+  row('Grand Total:', rs(bill.total), { bold: true, size: 10.5 });
+  if (bill.points > 0) row('Zeebac Points Redeemed:', `- ${rs(bill.points)}`);
+  row(`${bill.payableLabel}:`, rs(bill.payable), { bold: true, size: 10.5 });
+  if (bill.includedTax > 0) row('GST included in item prices:', rs(bill.includedTax), { size: 8 });
+  if (!bill.hasGst) row('GST:', 'Not applicable', { size: 8 });
+  if (order.totalCashbackPoints > 0) row('Zeebac cashback points:', `+${order.totalCashbackPoints}`, { size: 8 });
+
+  doc.save(`Zeebac_Bill_${String(order.orderId || 'Order').replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`);
 };

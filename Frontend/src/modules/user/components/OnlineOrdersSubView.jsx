@@ -18,6 +18,7 @@ const isAwaitingPayment = (order) =>
   UNPAID_METHODS.includes(order?.paymentMethod) &&
   order?.paymentStatus !== 'PAID' &&
   !['DELIVERED', 'CANCELLED'].includes(order?.orderStatus);
+import { getOrderStore } from '../../../utils/orderBill';
 import { getSocket } from '../../../services/socket';
 import {
   playNotificationChime,
@@ -602,7 +603,6 @@ export default function OnlineOrdersSubView({ onBack, t = (k, d) => d || k }) {
               const isActive = (!isDelivered && !isCancelled) || hasActiveReturn;
               const isPickup = order.fulfillmentType === 'pickup';
               const isScheduled = order.deliverySchedule?.deliveryType === 'SCHEDULED';
-              const canRateVendor = order.orderStatus !== 'PLACED' && !isCancelled;
 
               let statusBadgeClass = 'bg-slate-100 text-slate-700 border-slate-200';
               let statusIcon = 'schedule';
@@ -658,7 +658,7 @@ export default function OnlineOrdersSubView({ onBack, t = (k, d) => d || k }) {
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
                         <h3 className="font-display font-black text-[14px] text-slate-900 truncate group-hover:text-purple-700 transition-colors">
-                          {order.storeName || order.vendorId?.storeName || 'Partner Store'}
+                          {getOrderStore(order).name}
                         </h3>
                         <p className="text-[10.5px] text-slate-400 font-medium truncate mt-0.5">
                           #{order.orderId} • {formatDateTime(order.createdAt)}
@@ -773,7 +773,7 @@ export default function OnlineOrdersSubView({ onBack, t = (k, d) => d || k }) {
                         </button>
                       )}
 
-                      {canRateVendor && (
+                      {isDelivered && (
                         <button
                           type="button"
                           onClick={() => handleOpenFeedback(order, 'vendor')}
@@ -788,14 +788,16 @@ export default function OnlineOrdersSubView({ onBack, t = (k, d) => d || k }) {
                         </button>
                       )}
 
-                      <button
-                        type="button"
-                        onClick={() => handleReorder(order)}
-                        className="px-2.5 py-1 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-[10.5px] font-bold flex items-center gap-1 cursor-pointer transition-all active:scale-95"
-                      >
-                        <span className="material-symbols-outlined text-[13px]">replay</span>
-                        <span>Reorder</span>
-                      </button>
+                      {isDelivered && (
+                        <button
+                          type="button"
+                          onClick={() => handleReorder(order)}
+                          className="px-2.5 py-1 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-[10.5px] font-bold flex items-center gap-1 cursor-pointer transition-all active:scale-95"
+                        >
+                          <span className="material-symbols-outlined text-[13px]">replay</span>
+                          <span>Reorder</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>

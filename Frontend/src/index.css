@@ -580,6 +580,49 @@ input:-webkit-autofill:active {
   .gst-print-page tr {
     break-inside: avoid;
   }
+
+  /* Receipt modal (hooks/useReceiptModal): print the bill and nothing else.
+     Everything behind it is removed from layout, not just hidden, so it adds
+     no blank pages, and effects that stall mobile print previews are off. */
+  body.receipt-open {
+    min-height: 0 !important;
+  }
+  body.receipt-open > *:not(.receipt-overlay) {
+    display: none !important;
+  }
+  body.receipt-open .receipt-overlay,
+  body.receipt-open .receipt-overlay > * {
+    position: static !important;
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    border: 0 !important;
+    background: #fff !important;
+  }
+  body.receipt-open .receipt-overlay > * > *:not(.receipt-print) {
+    display: none !important;
+  }
+  body.receipt-open .receipt-overlay,
+  body.receipt-open .receipt-overlay * {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+    opacity: 1 !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+  }
+  body.receipt-open .receipt-print {
+    max-width: 130mm !important;
+    margin: 10mm auto !important;
+    background: #fff !important;
+  }
+  body.receipt-open .receipt-row {
+    break-inside: avoid;
+  }
 }
 
 /* ─── "Order placed" celebration (OrderPlacedScreen) ─────────────────────── */

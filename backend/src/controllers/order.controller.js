@@ -1552,6 +1552,19 @@ export const getOrderById = async (req, res) => {
       order.items = enrichOrderItems(order.items);
     }
 
+    // The shop's current name and contact number, so the customer knows who the
+    // order is from and whom to call, even if the store was renamed since.
+    const shop = await Vendor.findById(orderVendorId).select('storeName phone businessContactNumber address').lean();
+    if (shop) {
+      order.storeContact = {
+        name: shop.storeName || order.storeName || '',
+        phone: shop.businessContactNumber || shop.phone || '',
+        address: [shop.address?.fullAddress, shop.address?.city, shop.address?.state, shop.address?.pincode]
+          .filter(Boolean)
+          .join(', '),
+      };
+    }
+
     // Orders placed before the pickup address was snapshotted carry no
     // storeLocation. Fill it from the store's current profile so the customer
     // is still told where to collect.

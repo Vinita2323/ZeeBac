@@ -5,6 +5,7 @@ import { safeNavigateBack } from '../../../utils/navigationUtils';
 import { UserAPI } from '../../../services/api';
 import BottomNavBar from '../components/common/BottomNavBar';
 import useAuthStore from '../../../store/useAuthStore';
+import useReceiptModal from '../../../hooks/useReceiptModal';
 import { generatePassbookPDF, generateReceiptPDF } from '../../../utils/exportUtils';
 import useLanguageStore from '../../../store/useLanguageStore';
 
@@ -47,6 +48,7 @@ export default function WalletPassbookScreen({ initialTab }) {
   const [totalEarned, setTotalEarned] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
   const [selectedInvoice, setSelectedInvoice] = useState(null);
+  useReceiptModal(Boolean(selectedInvoice));
 
   // Search & Filter State
   const [showSearch, setShowSearch] = useState(false);
@@ -789,11 +791,11 @@ value={searchQuery}
       {/* ─── MODAL: THERMAL POS RECEIPT (MATCHING SCREENSHOT media_1794940746404_eef49dbe.jpg) ─── */}
       {selectedInvoice && createPortal(
         <div
-          className="fixed inset-0 z-[9999] bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-reveal"
+          className="receipt-overlay fixed inset-0 z-[9999] bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-reveal"
           onClick={() => setSelectedInvoice(null)}
         >
           <div
-            className="bg-white rounded-3xl max-w-[420px] w-full shadow-2xl p-5 sm:p-6 text-left space-y-4 relative max-h-[92vh] overflow-y-auto"
+            className="bg-white rounded-3xl max-w-[420px] w-full shadow-2xl p-5 sm:p-6 text-left space-y-4 relative max-h-[92vh] overflow-y-auto overscroll-contain"
             onClick={(e) => e.stopPropagation()}
           >
             <button
@@ -805,7 +807,7 @@ value={searchQuery}
             </button>
 
             {/* Printable Thermal POS Slip Card */}
-            <div className="border border-slate-200 rounded-2xl p-4 sm:p-5 bg-white text-slate-800 font-mono text-xs space-y-3 shadow-xs">
+            <div className="receipt-print border border-slate-200 rounded-2xl p-4 sm:p-5 bg-white text-slate-800 font-mono text-xs space-y-3 shadow-xs">
               {/* Store Brand Header */}
               <div className="text-center space-y-0.5 border-b border-dashed border-slate-300 pb-3">
                 <div className="w-10 h-10 mx-auto rounded-xl bg-purple-100 text-purple-700 flex items-center justify-center font-bold mb-1 shadow-xs">

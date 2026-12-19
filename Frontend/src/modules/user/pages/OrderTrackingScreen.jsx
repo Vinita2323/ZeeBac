@@ -4,6 +4,7 @@ import { OrderAPI } from '../../../services/api';
 import useAuthStore from '../../../store/useAuthStore';
 import useCartStore from '../../../store/useCartStore';
 import { getOrderGstBreakdown, getOrderGstLabel } from '../../../utils/orderGst';
+import { getOrderStore } from '../../../utils/orderBill';
 import { getSocket } from '../../../services/socket';
 import { computeDeliveryEta } from '../../../utils/deliveryEta';
 import { playNotificationChime } from '../../../utils/voiceUtils';
@@ -378,6 +379,7 @@ export default function OrderTrackingScreen() {
     );
   }
 
+  const store = getOrderStore(order);
   const isDelivered = order.orderStatus === 'DELIVERED';
   const isCancelled = order.orderStatus === 'CANCELLED';
   const latestReturn =
@@ -496,13 +498,7 @@ export default function OrderTrackingScreen() {
             ? 'Order Cancelled'
             : 'Order Tracking & Delivery'}
         </h1>
-        <button
-          onClick={() => navigate('/orders')}
-          className="w-8 h-8 rounded-full hover:bg-purple-50 text-purple-700 flex items-center justify-center cursor-pointer"
-          title="View All Orders"
-        >
-          <span className="material-symbols-outlined text-[20px]">list_alt</span>
-        </button>
+        <div className="w-8" />
       </header>
 
       <main className="flex-1 app-container px-4 py-6 space-y-4 text-left">
@@ -887,10 +883,22 @@ export default function OrderTrackingScreen() {
         <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-2xs space-y-2 text-[12px]">
           <div className="flex items-start gap-2.5">
             <span className="material-symbols-outlined text-primary text-[20px] shrink-0 mt-0.5">storefront</span>
-            <div>
-              <p className="font-black text-slate-900">{order.storeName}</p>
-              <p className="text-slate-500 text-[11px]">{order.vendorZeebacId}</p>
+            <div className="min-w-0 flex-1">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Shop</p>
+              <p className="font-black text-slate-900 text-[13.5px] break-words">{store.name}</p>
+              {store.phone && <p className="text-slate-600 text-[12px] font-semibold">{store.phone}</p>}
+              <p className="text-slate-400 text-[10.5px]">{order.vendorZeebacId}</p>
             </div>
+            {/* Pickup orders already have a Call Store button below. */}
+            {store.phone && !(isPickupOrder && order.storeLocation?.phone) && (
+              <a
+                href={`tel:${store.phone}`}
+                className="px-3 py-1.5 rounded-xl bg-purple-50 text-primary hover:bg-purple-100 font-bold text-[11px] flex items-center gap-1 shrink-0"
+              >
+                <span className="material-symbols-outlined text-[15px]">call</span>
+                <span>Call Shop</span>
+              </a>
+            )}
           </div>
 
           <div className="flex items-start gap-2.5 pt-2 border-t border-slate-100">
@@ -1019,6 +1027,12 @@ export default function OrderTrackingScreen() {
               <div className="flex justify-between text-slate-600">
                 <span>Packaging &amp; Handling:</span>
                 <span className="font-mono text-slate-900 font-bold">₹{formatCurrency(order.packagingCharge)}</span>
+              </div>
+            )}
+            {order.platformFee > 0 && (
+              <div className="flex justify-between text-slate-600">
+                <span>Platform Fee:</span>
+                <span className="font-mono text-slate-900 font-bold">₹{formatCurrency(order.platformFee)}</span>
               </div>
             )}
             {order.taxAmount !== undefined && order.taxAmount > 0 && (

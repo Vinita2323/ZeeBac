@@ -1,0 +1,55 @@
+import { getOrderGstLabel } from './orderGst';
+
+const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
+/** 1234.5 -> "1,234.50"; 1234 -> "1,234" */
+export const formatBillAmount = (n) => {
+  const v = r2(n);
+  return v.toLocaleString('en-IN', { minimumFractionDigits: Number.isInteger(v) ? 0 : 2, maximumFractionDigits: 2 });
+};
+
+/** Every amount that makes up an order's bill, exactly as it was charged. */
+export const getOrderBill = (order) => {
+  const isPickup = order.fulfillmentType === 'pickup';
+  const subtotal = order.itemTotal || (order.items || []).reduce((s, it) => s + it.price * it.quantity, 0);
+  const points = r2(order.pointsRedeemed);
+  const payable = r2(order.finalPayableAmount ?? order.totalAmount);
+
+  const charges = [{ label: 'Items Subtotal', amount: r2(subtotal) }];
+  if (!isPickup || order.deliveryCharge > 0) {
+    charges.push({ label: 'Delivery Charge', amount: r2(order.deliveryCharge), freeWhenZero: true });
+  }
+  if (order.packagingCharge > 0) charges.push({ label: 'Packaging & Handling', amount: r2(order.packagingCharge) });
+  if (order.platformFee > 0) charges.push({ label: 'Platform Fee', amount: r2(order.platformFee) });
+  if (order.taxAmount > 0) charges.push({ label: getOrderGstLabel(order, 'GST'), amount: r2(order.taxAmount), isGst: true });
+  if (order.tipAmount > 0) charges.push({ label: 'Delivery Partner Tip', amount: r2(order.tipAmount) });
+
+  return {
+    charges,
+    includedTax: r2(order.includedTaxAmount),
+    hasGst: order.taxAmount > 0 || order.includedTaxAmount > 0,
+    total: r2(order.totalAmount ?? payable + points),
+    points,
+    payable,
+    payableLabel: ['PAID', 'REFUNDED'].includes(order.paymentStatus) ? 'Amount Paid' : 'Amount Payable',
+  };
+};
+
+export const PAYMENT_METHOD_LABELS = {
+  CASH: 'Cash',
+  ONLINE: 'Online',
+  RAZORPAY: 'Online',
+  UPI_INTENT: 'UPI to Store',
+  ZEEBAC_POINTS: 'Zeebac Points',
+};
+
+/** The shop's current name and phone; the order's own copy is the fallback. */
+export const getOrderStore = (order) => ({
+  name:
+    order.storeContact?.name ||
+    (typeof order.vendorId === 'object' && order.vendorId?.storeName) ||
+    order.storeName ||
+    'Partner Store',
+  phone: order.storeContact?.phone || order.storeLocation?.phone || '',
+  address: order.storeContact?.address || '',
+});
