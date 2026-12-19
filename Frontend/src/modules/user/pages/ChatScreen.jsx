@@ -1,7 +1,8 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { ChatAPI, API_BASE_URL, getMediaUrl } from '../../../services/api';
 import { connectSocket, disconnectSocket, getSocket } from '../../../services/socket';
+import { shouldReloadConversations, conversationIdSet } from '../../../utils/conversationListSync';
 import useAuthStore from '../../../store/useAuthStore';
 import { useCall } from '../../../context/CallContext';
 import MediaLightboxModal from '../components/MediaLightboxModal';
@@ -45,6 +46,27 @@ export default function ChatScreen() {
     };
   }, [selectedChat]);
 
+  // One loader for the list, shared by the initial load and by the socket
+  // handler below when a conversation it has never seen turns up.
+  const reloadingRef = useRef(false);
+  // Which conversations the list currently holds, readable from a socket
+  // callback without making the socket effect depend on the list itself.
+  const knownIdsRef = useRef(new Set());
+  const fetchConversations = useCallback(async () => {
+    try {
+      const res = await ChatAPI.getConversations();
+      if (res.success) setConversations(res.data);
+    } catch (error) {
+      console.error('Failed to fetch conversations', error);
+    } finally {
+      reloadingRef.current = false;
+    }
+  }, []);
+
+  useEffect(() => {
+    knownIdsRef.current = conversationIdSet(conversations);
+  }, [conversations]);
+
   // Initialize Socket
   useEffect(() => {
     if (token) {
@@ -52,6 +74,20 @@ export default function ChatScreen() {
       const socket = getSocket();
       if (socket) {
         const handleConvUpdated = (data) => {
+          // A conversation this list has never seen -- the other side started
+          // it, or it was created on another device. `conversationUpdated`
+          // carries only the changed fields, not the conversation itself, so
+          // there is nothing to insert; this event used to be dropped and the
+          // new thread stayed invisible until a full page reload. Re-read the
+          // list instead, guarded so a burst of messages cannot fire a request
+          // each. Checked here rather than inside the updater below, which has
+          // to stay free of side effects.
+          if (shouldReloadConversations(knownIdsRef.current, data.conversationId, reloadingRef.current)) {
+            reloadingRef.current = true;
+            fetchConversations();
+            return;
+          }
+          if (!knownIdsRef.current.has(String(data.conversationId))) return;
           setConversations(prev => {
             const index = prev.findIndex(c => c._id === data.conversationId);
             if (index !== -1) {
@@ -63,6 +99,7 @@ export default function ChatScreen() {
                 lastMessageBy: data.lastMessageBy,
                 unreadByCustomer: data.unreadByCustomer,
                 unreadByVendor: data.unreadByVendor,
+                lastMessageIsRead: data.lastMessageIsRead,
               };
               return updated.sort((a, b) => new Date(b.lastMessageAt || 0) - new Date(a.lastMessageAt || 0));
             }
@@ -76,22 +113,12 @@ export default function ChatScreen() {
         };
       }
     }
-  }, [token]);
+  }, [token, fetchConversations]);
 
   // Fetch conversations list
   useEffect(() => {
-    const fetchConversations = async () => {
-      try {
-        const res = await ChatAPI.getConversations();
-        if (res.success) {
-          setConversations(res.data);
-        }
-      } catch (error) {
-        console.error('Failed to fetch conversations', error);
-      }
-    };
     fetchConversations();
-  }, []);
+  }, [fetchConversations]);
 
   // Set active chat data when selectedChat changes
   useEffect(() => {
