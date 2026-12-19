@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { VendorAPI } from '../../../services/api';
 import useAuthStore from '../../../store/useAuthStore';
@@ -38,18 +38,35 @@ export default function MerchantPaymentPage() {
   // Receipt state
   const [receiptData, setReceiptData] = useState(null);
 
+  // What this wallet can actually pay another merchant with: cash earnings plus
+  // purchased coins. Earned and welcome coins sit in the same `balance` total
+  // but are cashback fuel and are never converted to money, so gating the Pay
+  // button on `balance` enabled it on funds the server then refused -- which is
+  // the "pay with wallet is not working" the seller sees. Starts as null so the
+  // UI waits for the real figure rather than guessing from the total.
+  const [spendableBalance, setSpendableBalance] = useState(null);
+  const [lockedCoins, setLockedCoins] = useState(0);
+  const payableBalance = spendableBalance ?? walletBalance;
+
   // Refresh vendor wallet balance on mount
-  useEffect(() => {
-    let mounted = true;
-    VendorAPI.getWallet()
-      .then((res) => {
-        if (mounted && res?.success && res.data?.wallet) {
-          updateBalance(res.data.wallet.balance ?? 0);
-        }
-      })
-      .catch((err) => console.warn('Could not refresh wallet balance:', err));
-    return () => { mounted = false; };
+  const refreshWallet = useCallback(async () => {
+    try {
+      const res = await VendorAPI.getWallet();
+      if (!res?.success) return null;
+      if (res.data?.wallet) updateBalance(res.data.wallet.balance ?? 0);
+      const coins = res.data?.coins;
+      if (coins) {
+        setSpendableBalance(Number(coins.withdrawable) || 0);
+        setLockedCoins(Number(coins.nonWithdrawableCoins) || 0);
+      }
+      return res.data;
+    } catch (err) {
+      console.warn('Could not refresh wallet balance:', err);
+      return null;
+    }
   }, [updateBalance]);
+
+  useEffect(() => { refreshWallet(); }, [refreshWallet]);
 
   // If navigated with initial recipient, trigger search
   useEffect(() => {
@@ -108,7 +125,7 @@ export default function MerchantPaymentPage() {
   const cashbackAmount = Math.round(purchaseAmount * (cashbackRate / 100) * 100) / 100;
   const platformFee = 0; // Configured B2B fee
   const totalPayable = purchaseAmount + platformFee;
-  const isWalletInsufficient = paymentMethod === 'Wallet' && totalPayable > walletBalance;
+  const isWalletInsufficient = paymentMethod === 'Wallet' && totalPayable > payableBalance;
   const isAmountValid = purchaseAmount >= 1 && purchaseAmount <= 500000;
 
   // Initiate payment click
@@ -120,7 +137,11 @@ export default function MerchantPaymentPage() {
 
     if (paymentMethod === 'Wallet') {
       if (isWalletInsufficient) {
-        showSnackbar(`Insufficient wallet balance. You need ₹${(totalPayable - walletBalance).toFixed(2)} more.`, 'error');
+        showSnackbar(
+          `Insufficient payable balance. You need ₹${(totalPayable - payableBalance).toFixed(2)} more.`
+            + (lockedCoins > 0 ? ` ₹${lockedCoins.toFixed(2)} of your balance is cashback coins, which cannot be paid out.` : ''),
+          'error'
+        );
         return;
       }
       // Open PIN modal
@@ -152,6 +173,9 @@ export default function MerchantPaymentPage() {
         if (res.data?.newPayerBalance !== undefined) {
           updateBalance(res.data.newPayerBalance);
         }
+        // The payable split changed as well, so re-read it rather than leaving
+        // the card showing the pre-payment figure.
+        refreshWallet();
         setReceiptData({
           orderId: res.data.orderId,
           transactionId: res.data.transactionId,
@@ -624,7 +648,7 @@ export default function MerchantPaymentPage() {
                   <p className="text-[12px] text-on-surface-variant mt-0.5">
                     Available Balance:{' '}
                     <span className="font-bold font-mono text-on-surface">
-                      ₹{Number(walletBalance || 0).toLocaleString('en-IN')}
+                      ₹{Number(payableBalance || 0).toLocaleString('en-IN')}
                     </span>
                   </p>
                 </div>
@@ -636,7 +660,8 @@ export default function MerchantPaymentPage() {
             {paymentMethod === 'Wallet' && isWalletInsufficient && (
               <div className="p-3 bg-amber-50 border border-amber-200 rounded-2xl text-[12px] text-amber-800 flex items-center justify-between">
                 <span className="font-medium">
-                  Need ₹{(totalPayable - walletBalance).toFixed(2)} more in wallet.
+                  Need ₹{(totalPayable - payableBalance).toFixed(2)} more in payable balance.
+                  {lockedCoins > 0 ? ` ₹${lockedCoins.toFixed(2)} is cashback coins, which cannot pay a merchant.` : ''}
                 </span>
                 <button
                   type="button"

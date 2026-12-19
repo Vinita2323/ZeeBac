@@ -812,7 +812,16 @@ export const createOrder = async (req, res) => {
         // Tapping the notification (in-app or from the phone's shade) opens
         // this exact order instead of dropping the seller on a generic list.
         url: `/vendor/orders/${orderId}`,
-        data: { orderId: String(orderId), role: 'vendor' },
+        // `kind` lets the service worker recognise a new order while the app is
+        // closed and raise it as an alert the seller must dismiss (sticky, with
+        // a View action) rather than one more notification in the shade.
+        data: {
+          orderId: String(orderId),
+          role: 'vendor',
+          kind: 'NEW_ORDER',
+          amount: String(totalGrossAmount),
+          tag: `zeebac-new-order-${orderId}`,
+        },
       }).catch(() => {});
     } else {
       logger.info(
@@ -970,9 +979,15 @@ export const verifyOrderUpiPayment = async (req, res) => {
       logger.warn(`verifyOrderUpiPayment socket emit skipped: ${ioErr.message}`);
     }
 
+    // fcmTokens were missing here, so this notification only ever reached the
+    // in-app bell -- a seller whose app was closed when a UPI payment cleared
+    // got no push at all and learnt about the order whenever they next opened
+    // the app. sendNotification does not look the tokens up itself.
+    const payeeVendor = await Vendor.findById(order.vendorId).select('fcmTokens').lean();
     sendNotification({
       recipientId: order.vendorId,
       recipientType: 'vendor',
+      fcmTokens: payeeVendor?.fcmTokens || [],
       type: 'credit',
       title: 'New Paid Store Order Received! 🔔',
       message: `Payment of ₹${order.finalPayableAmount} verified for Order #${order.orderId}. Please accept and prepare.`,
@@ -981,7 +996,13 @@ export const verifyOrderUpiPayment = async (req, res) => {
       // Without an explicit url the service worker sends `type: 'credit'`
       // notifications to /vendor/wallet, which is wrong for an order.
       url: `/vendor/orders/${order.orderId}`,
-      data: { orderId: String(order.orderId), role: 'vendor' },
+      data: {
+        orderId: String(order.orderId),
+        role: 'vendor',
+        kind: 'NEW_ORDER',
+        amount: String(order.finalPayableAmount || ''),
+        tag: `zeebac-new-order-${order.orderId}`,
+      },
     }).catch(() => {});
 
     logger.info(`[Order] Payment confirmed: ${order.orderId} via UPI`);

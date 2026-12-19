@@ -1431,21 +1431,39 @@ export const getVendorCategories = async (req, res) => {
       into.push(name);
     };
 
+    // `adminCategories` and the flat `categories` list stay what they have always
+    // been: the sub-categories of the seller's own business category, at one
+    // level, never repeating the parent category names. The whole catalogue is
+    // offered through `categoryGroups` instead, where each parent is a heading
+    // rather than another selectable row -- so a manufacturer can still file
+    // under any category without the picker turning into a flat list in which
+    // "Electronics" and "Mobile Accessories" sit side by side as equals.
     const adminCats = [];
     ownCats.forEach((c) => push(c, adminCats));
 
     // Grouped form, so the picker can show headings instead of one flat list
-    // of several hundred entries.
+    // of several hundred entries. Tracked separately from `covered` so a name
+    // that is already in the seller's own list still appears under its heading.
     const groups = [];
+    const allCats = [...adminCats];
+    const seenEverywhere = new Set(adminCats.map((c) => toCategorySlug(c)));
     for (const cat of catalogue) {
       const names = [];
-      // The category name itself is a valid filing target, not only its subs —
-      // a category with no sub-categories defined was otherwise unreachable.
-      push(cat.name, names);
-      cat.subcategories.forEach((sub) => push(sub.name, names));
+      const addToGroup = (name) => {
+        const slug = toCategorySlug(name);
+        if (!slug || names.some((n) => toCategorySlug(n) === slug)) return;
+        names.push(name);
+        if (!seenEverywhere.has(slug)) {
+          seenEverywhere.add(slug);
+          allCats.push(name);
+        }
+      };
+      cat.subcategories.forEach((sub) => addToGroup(sub.name));
+      // A category with no sub-categories would otherwise be unreachable, so it
+      // files under its own name.
+      if (!names.length) addToGroup(cat.name);
       if (names.length) {
         groups.push({ category: cat.name, slug: cat.slug, icon: cat.icon, items: names });
-        adminCats.push(...names);
       }
     }
 
@@ -1465,9 +1483,13 @@ export const getVendorCategories = async (req, res) => {
         customCategories: vendor?.customCategories || [],
         // The seller's own category's sub-list, for a "suggested" section.
         ownCategories: ownCats,
-        // Grouped by parent category, in the order the admin arranged them.
+        // Every active category, grouped by parent, in the order the admin
+        // arranged them. This is what the product form's picker renders, so a
+        // seller of any business type can file a product anywhere.
         categoryGroups: groups,
-        // Named so the seller's app can show where each came from.
+        // The same catalogue flattened, for callers that want one list.
+        allCategories: allCats,
+        // The seller's own category's sub-list. Unchanged contract.
         adminCategories: adminCats,
         categories: ['All', ...adminCats, ...extras, 'Others'],
       },
@@ -3541,6 +3563,14 @@ export const getVendorSubscriptionStatus = async (req, res) => {
       data: {
         ...subState,
         walletBalance: balance,
+        // The seller's total balance is NOT what a subscription can be paid
+        // from: subscriptions draw money (cash earnings + purchased coins),
+        // never earned/welcome coins. Reporting only the total made the app
+        // enable "Pay from Wallet" on a balance the debit would then refuse,
+        // so a seller holding, say, 5,000 in earned coins was told
+        // "insufficient wallet balance" on a 5,000 plan.
+        spendableBalance: coinSummary.withdrawable || 0,
+        nonSpendableCoins: coinSummary.nonWithdrawableCoins || 0,
         cashbackCoinsAvailable,
         avgDailyCashback,
         coinDaysLeft,
@@ -3922,6 +3952,31 @@ export const paySubscriptionFromWallet = async (req, res) => {
         referenceId: createdSubPayment._id,
         referenceType: 'SubscriptionPayment',
       });
+
+      // 2b. The money has to land somewhere. Until now it was only debited from
+      // the seller, so subscription revenue paid from a wallet never appeared in
+      // the platform wallet or its ledger -- admin could see the
+      // SubscriptionPayment row but not the money. Credit it to the platform
+      // wallet, naming the seller who paid, so the ledger reconciles and admin
+      // can see who paid for what.
+      const adminUser = await AdminUser.findOne({ role: { $in: ['super_admin', 'admin'] } }).session(session);
+      if (adminUser) {
+        await creditWallet({
+          session,
+          ownerId: adminUser._id,
+          ownerType: 'Admin',
+          ownerZeebacId: 'ZEEBAC-ADMIN',
+          amount: planInfo.price,
+          category: 'subscription',
+          description: `Subscription (${planInfo.planType}) paid from wallet by ${vendor.storeName || 'vendor'}`
+            + ` [${vendor.zeebacId || vendor._id}] — txn ${transactionId}`
+            + ` (base ₹${baseAmount}, GST ₹${gstAmount})`,
+          referenceId: createdSubPayment._id,
+          referenceType: 'SubscriptionPayment',
+        });
+      } else {
+        logger.warn(`[subscription] No admin account found — platform wallet not credited for ${transactionId}`);
+      }
 
       // 3. Activate now, or schedule after the running plan
       const fresh = await Vendor.findById(vendor._id).session(session);
@@ -4495,12 +4550,32 @@ export const processMerchantPayment = async (req, res) => {
       : 0;
     const platformFee = Math.round(((parsedAmount * commissionPercent) / 100) * 100) / 100;
 
-    // Verify payer wallet balance
+    // Verify payer wallet balance.
+    // A merchant payment is money leaving this wallet and arriving in the
+    // recipient's cash earnings, so it can only be funded from money:
+    // cash earnings + purchased coins. Earned and welcome coins are cashback
+    // fuel and are never converted. This check used to read the *total*
+    // balance, which the debit below does not -- so a seller whose balance was
+    // mostly earned coins passed the check and then hit a bare
+    // "Insufficient wallet balance" from the debit, with no explanation.
     const payerWalletCheck = await Wallet.findOne({ ownerId: payer._id, ownerType: 'Vendor' });
-    if (!payerWalletCheck || (payerWalletCheck.balance || 0) < parsedAmount) {
+    const payerCoins = getVendorCoinSummary(payerWalletCheck);
+    const payerSpendable = payerCoins.withdrawable || 0;
+    if (payerSpendable < parsedAmount) {
+      const lockedUp = payerCoins.nonWithdrawableCoins || 0;
       return res.status(400).json({
         success: false,
-        message: `Insufficient wallet balance. Amount: ₹${parsedAmount}, Available: ₹${(payerWalletCheck?.balance || 0).toFixed(2)}.`,
+        code: 'INSUFFICIENT_SPENDABLE_BALANCE',
+        message: `Insufficient payable balance. Amount: ₹${parsedAmount.toFixed(2)}, payable: ₹${payerSpendable.toFixed(2)}.`
+          + (lockedUp > 0
+            ? ` ₹${lockedUp.toFixed(2)} of your balance is cashback coins, which can only fund customer cashback — not merchant payments.`
+            : ''),
+        data: {
+          amount: parsedAmount,
+          spendableBalance: payerSpendable,
+          totalBalance: payerCoins.balance || 0,
+          nonSpendableCoins: lockedUp,
+        },
       });
     }
 

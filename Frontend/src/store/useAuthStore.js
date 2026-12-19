@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { syncNativeAuthContext, clearNativeAuthContext } from '../services/nativeBridge';
+import { disconnectSocket } from '../services/socket';
 
 // ─── Auth Store ─────────────────────────────────────────────────────────────
 // Multi-role session management: Customer, Vendor, and Admin sessions
@@ -405,6 +406,19 @@ const useAuthStore = create((set, get) => ({
         adminToken: null,
         isAppLocked: false,
       });
+
+      // Nothing is signed in any more: drop the live socket and forget this
+      // device's push token for every role, so no popup, bell or push arrives.
+      try {
+        disconnectSocket(true);
+      } catch { /* socket was never opened */ }
+      import('../utils/notificationUtils.js')
+        .then(({ clearPushToken }) =>
+          Promise.all(['customer', 'vendor', 'admin', 'delivery'].map((r, i) =>
+            clearPushToken(r, { deleteDeviceToken: i === 0 })
+          ))
+        )
+        .catch(() => {});
       return;
     }
 
@@ -504,11 +518,43 @@ const useAuthStore = create((set, get) => ({
       isAppLocked: false,
     });
 
-    if (tokenToRevoke) {
-      import('../services/api.js')
-        .then(({ apiClient }) => apiClient.post('/auth/logout', {}, { headers: { Authorization: `Bearer ${tokenToRevoke}` } }).catch(() => {}))
-        .catch(() => {});
-    }
+    // ── Stop every alert this session was receiving ──
+    // Logging out left the socket connected in the vendor's room and left the
+    // device's push token registered on the account, so a signed-out seller
+    // still got new-order popups, the order bell and FCM notifications. Drop
+    // the live connection (App.jsx reopens it for whichever session remains,
+    // keyed on accessToken) and hand the push token back to be unregistered.
+    try {
+      disconnectSocket(true);
+    } catch { /* socket was never opened */ }
+
+    const anySessionLeft = Boolean(nextActiveUser && nextActiveToken);
+    import('../utils/notificationUtils.js')
+      .then(({ clearPushToken }) =>
+        // Only delete the device-wide Firebase token when nothing is signed in
+        // any more; otherwise the remaining session would lose push too.
+        clearPushToken(targetRole, { deleteDeviceToken: !anySessionLeft })
+      )
+      .then((pushToken) => {
+        if (!tokenToRevoke) return undefined;
+        return import('../services/api.js').then(({ apiClient }) =>
+          apiClient
+            .post(
+              '/auth/logout',
+              pushToken ? { fcmToken: pushToken } : {},
+              { headers: { Authorization: `Bearer ${tokenToRevoke}` } }
+            )
+            .catch(() => {})
+        );
+      })
+      .catch(() => {
+        // Push cleanup failed (blocked storage, no service worker). Still revoke
+        // the session itself.
+        if (!tokenToRevoke) return;
+        import('../services/api.js')
+          .then(({ apiClient }) => apiClient.post('/auth/logout', {}, { headers: { Authorization: `Bearer ${tokenToRevoke}` } }).catch(() => {}))
+          .catch(() => {});
+      });
   },
 
   updateBalance: (newBalance) => {

@@ -100,8 +100,17 @@ describe('Manufacturer and Wholesaler Document Requirements Test Suite', () => {
       const missing = validateApplicationComplete(foodManufacturer);
       expect(missing).toContain('FSSAI License / Certificate (required for Food Sector)');
 
-      // Now add FSSAI Certificate
+      // The licence NUMBER is required too: the admin review screen and the order
+      // detail both read fssaiNumber, so the upload on its own is not enough.
+      expect(missing.some((m) => /FSSAI License Number/i.test(m))).toBe(true);
+
+      // Now add FSSAI Certificate — still short of the number.
       foodManufacturer.documents.fssaiCertificate = { fileUrl: 'https://cdn.zeebac.com/docs/fssai.pdf' };
+      const missingAfterCertificate = validateApplicationComplete(foodManufacturer);
+      expect(missingAfterCertificate).toEqual(['FSSAI License Number — FSSAI licence number is required']);
+
+      // Certificate + number: complete.
+      foodManufacturer.fssaiNumber = '10019011000123';
       const missingAfterFssai = validateApplicationComplete(foodManufacturer);
       expect(missingAfterFssai).toEqual([]);
     });

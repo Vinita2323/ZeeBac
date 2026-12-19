@@ -940,8 +940,14 @@ export default function VendorOrderDetailPage() {
         </button>
       )}
 
-      {/* Customer Notes */}
-      {order.orderNotes && (
+      {/* Customer Notes.
+          On a delivery order this field holds the delivery instruction the
+          customer picked at checkout ("Leave at door", "Call on arrival",
+          "Leave with guard") -- directions for the rider, not the store, and
+          the rider already sees them on the active-order card. Showing them
+          here only told the seller things they cannot act on. A pickup order
+          has no rider, so the note is genuinely for the store and stays. */}
+      {order.orderNotes && String(order.fulfillmentType || '').toLowerCase() !== 'delivery' && (
         <div className="bg-amber-50/90 border border-amber-300 rounded-2xl p-3.5 text-[12.5px] space-y-1">
           <div className="flex items-center gap-1.5 font-bold text-amber-900">
             <span className="material-symbols-outlined text-amber-700 text-[18px]">edit_note</span>
@@ -1201,7 +1207,12 @@ export default function VendorOrderDetailPage() {
             <button
               disabled={isProcessing}
               onClick={() => {
-                if (order.orderNotes) setRejectReason('Cannot fulfill special customer instructions');
+                // Only pre-fill this reason when the seller can actually see the
+                // note; on a delivery order the note is the rider's and is no
+                // longer shown here.
+                if (order.orderNotes && String(order.fulfillmentType || '').toLowerCase() !== 'delivery') {
+                  setRejectReason('Cannot fulfill special customer instructions');
+                }
                 setRejectModalOpen(true);
               }}
               className="py-2.5 px-4 rounded-xl bg-white hover:bg-rose-50 border border-rose-200 text-rose-600 font-bold text-[12.5px] flex items-center gap-1.5 cursor-pointer"

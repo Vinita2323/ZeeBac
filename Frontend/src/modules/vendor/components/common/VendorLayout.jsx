@@ -1,12 +1,13 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import VendorSidebar from './VendorSidebar';
 import VendorTopBar from './VendorTopBar';
 import VendorBottomNav from './VendorBottomNav';
-import { getSocket } from '../../../../services/socket';
+import { connectSocket, getSocket } from '../../../../services/socket';
 import { startStoreOrderContinuousBell, stopStoreOrderContinuousBell } from '../../../../utils/voiceUtils';
 import { OrderAPI } from '../../../../services/api';
 import { toast } from 'react-hot-toast';
+import useAuthStore from '../../../../store/useAuthStore';
 
 export default function VendorLayout({ children }) {
   const [isDesktopCollapsed, setIsDesktopCollapsed] = useState(false);
@@ -24,6 +25,16 @@ export default function VendorLayout({ children }) {
 
   const location = useLocation();
   const navigate = useNavigate();
+
+  // The vendor session drives every alert below: no token, no popup, no bell.
+  const vendorToken = useAuthStore((s) => s.vendorToken);
+  const vendorId = String(useAuthStore((s) => s.vendorUser?._id || s.vendorUser?.id) || '');
+
+  // Which order last rang, so order:new and order:paid for the same order (and a
+  // catch-up fetch for one already shown) don't restart the bell.
+  const lastAlertedOrderIdRef = useRef(null);
+  const incomingOrderAlertRef = useRef(null);
+  useEffect(() => { incomingOrderAlertRef.current = incomingOrderAlert; }, [incomingOrderAlert]);
 
   // Only show the logo top bar on the dashboard home page (like user app's HomeScreen)
   const isDashboard = location.pathname === '/vendor' || location.pathname === '/vendor/';
@@ -47,40 +58,120 @@ export default function VendorLayout({ children }) {
     };
   }, [isMobileNavOpen]);
 
+  // The incoming-order alert used to do a bare getSocket() once on mount. That
+  // returns null whenever the socket has not been opened yet -- a cold load of
+  // /vendor, a hard refresh, or any mount that beats the connect call -- and the
+  // effect then returned without attaching a single listener, so the seller got
+  // no popup and no bell for the rest of the session. Connect with the vendor's
+  // own token first, and re-attach whenever that token changes.
   useEffect(() => {
+    // No vendor signed in: make sure nothing is left ringing or on screen, and
+    // attach nothing. Without this the previous session's socket kept its
+    // listeners and a logged-out seller still got order popups and the bell.
+    if (!vendorToken) {
+      stopStoreOrderContinuousBell();
+      setIncomingOrderAlert(null);
+      setShowRejectModal(false);
+      return undefined;
+    }
+
     let socket;
     try {
-      socket = getSocket();
-    } catch (_) {}
+      socket = connectSocket(vendorToken) || getSocket();
+    } catch (err) {
+      console.warn('Vendor order socket unavailable:', err?.message || err);
+      return undefined;
+    }
+    if (!socket) return undefined;
 
-    if (socket) {
-      const handleGlobalNewOrder = (data) => {
-        const order = data?.order || data;
-        if (!order) return;
+    const handleGlobalNewOrder = (data) => {
+      const order = data?.order || data;
+      if (!order) return;
 
-        // Start loud restaurant continuous bell chime
+      // A socket that outlived a role switch can still deliver another store's
+      // order. Only alert on orders that belong to the signed-in vendor.
+      const orderVendorId = String(order.vendorId?._id || order.vendorId || '');
+      if (vendorId && orderVendorId && orderVendorId !== vendorId) return;
+
+      // Already accepted (or beyond) — nothing to accept or reject.
+      const status = String(order.status || order.orderStatus || 'PLACED').toUpperCase();
+      if (status && !['PLACED', 'CONFIRMED'].includes(status)) return;
+
+      // Don't restart the bell for an order already on screen (order:new and
+      // order:paid both fire for a prepaid order).
+      const incomingId = String(order.orderId || order._id || '');
+      if (incomingId && incomingId === String(lastAlertedOrderIdRef.current || '')) return;
+      lastAlertedOrderIdRef.current = incomingId;
+
+      // Start loud restaurant continuous bell chime
+      setIsMuted(false);
+      startStoreOrderContinuousBell({
+        orderId: order.orderId,
+        amount: order.finalPayableAmount || order.totalAmount,
+        customerName: order.customerName,
+      });
+
+      // Set active incoming order modal
+      setIncomingOrderAlert(order);
+      setSelectedPrepMinutes(order.estimatedPrepTime || 15);
+    };
+
+    socket.on('order:new', handleGlobalNewOrder);
+    socket.on('order:paid', handleGlobalNewOrder);
+
+    return () => {
+      socket.off('order:new', handleGlobalNewOrder);
+      socket.off('order:paid', handleGlobalNewOrder);
+      stopStoreOrderContinuousBell();
+    };
+  }, [vendorToken, vendorId]);
+
+  // Catch-up for an order that arrived while the app was closed, killed or
+  // simply not connected. The push notification tells the seller an order came
+  // in; this makes the accept/reject card actually be there when they open the
+  // app, instead of only for orders that arrive while it is already running.
+  useEffect(() => {
+    if (!vendorToken) return undefined;
+    let cancelled = false;
+
+    const pickUpPendingOrder = async () => {
+      // Don't interrupt an alert that is already up.
+      if (incomingOrderAlertRef.current) return;
+      try {
+        const res = await OrderAPI.getVendorOrders({ status: 'PLACED', limit: 1 });
+        if (cancelled || incomingOrderAlertRef.current) return;
+        const list = res?.data?.orders || res?.data || [];
+        const pending = Array.isArray(list) ? list[0] : null;
+        if (!pending) return;
+        const status = String(pending.status || pending.orderStatus || '').toUpperCase();
+        if (status && status !== 'PLACED') return;
+        const pendingId = String(pending.orderId || pending._id || '');
+        if (pendingId && pendingId === String(lastAlertedOrderIdRef.current || '')) return;
+        lastAlertedOrderIdRef.current = pendingId;
         setIsMuted(false);
         startStoreOrderContinuousBell({
-          orderId: order.orderId,
-          amount: order.finalPayableAmount || order.totalAmount,
-          customerName: order.customerName,
+          orderId: pending.orderId,
+          amount: pending.finalPayableAmount || pending.totalAmount,
+          customerName: pending.customerName,
         });
+        setIncomingOrderAlert(pending);
+        setSelectedPrepMinutes(pending.estimatedPrepTime || 15);
+      } catch (err) {
+        // A failed catch-up must never break the shell around every vendor page.
+        console.warn('Pending order check failed:', err?.message || err);
+      }
+    };
 
-        // Set active incoming order modal
-        setIncomingOrderAlert(order);
-        setSelectedPrepMinutes(order.estimatedPrepTime || 15);
-      };
-
-      socket.on('order:new', handleGlobalNewOrder);
-      socket.on('order:paid', handleGlobalNewOrder);
-
-      return () => {
-        socket.off('order:new', handleGlobalNewOrder);
-        socket.off('order:paid', handleGlobalNewOrder);
-        stopStoreOrderContinuousBell();
-      };
-    }
-  }, []);
+    pickUpPendingOrder();
+    // Coming back from the background is the other moment an order may have been
+    // missed, so re-check then too.
+    const onVisible = () => { if (!document.hidden) pickUpPendingOrder(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [vendorToken]);
 
   // Mute audio bell
   const handleMute = () => {
@@ -273,8 +364,12 @@ export default function VendorLayout({ children }) {
                 </div>
               </div>
 
-              {/* Order Notes / Instructions (if any) */}
-              {incomingOrderAlert.orderNotes && (
+              {/* Order Notes / Instructions (if any).
+                  Delivery orders carry the customer's *delivery* instruction
+                  here, which belongs to the rider -- see VendorOrderDetailPage.
+                  Only a pickup note is the store's to read. */}
+              {incomingOrderAlert.orderNotes
+                && String(incomingOrderAlert.fulfillmentType || '').toLowerCase() !== 'delivery' && (
                 <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 text-xs">
                   <span className="text-[10px] font-black uppercase tracking-wider text-amber-900 block mb-0.5">
                     📝 Cooking / Packing Instructions:

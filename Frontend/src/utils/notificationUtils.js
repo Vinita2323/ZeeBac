@@ -1,4 +1,4 @@
-import { getToken, onMessage } from 'firebase/messaging';
+import { getToken, onMessage, deleteToken } from 'firebase/messaging';
 import { messaging } from '../config/firebase.js';
 import { apiClient, AdminAPI } from '../services/api.js';
 
@@ -17,6 +17,46 @@ const waitForActiveWorker = (registration, timeoutMs = 10000) =>
       }
     });
   });
+
+// localStorage key holding the FCM token a given role registered. The rider app
+// already used 'zeebac_delivery_fcm_token'; the same shape now covers every role.
+export const pushTokenKey = (role = 'customer') => `zeebac_${role}_fcm_token`;
+
+export const getStoredPushToken = (role = 'customer') => {
+  try {
+    return localStorage.getItem(pushTokenKey(role));
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Forget this device's push token on sign-out.
+ *
+ * Returns the token that was registered so the caller can send it to the server
+ * for removal, and deletes it with Firebase so the browser stops receiving
+ * pushes for it at all. Deleting the Firebase token is per-device, not
+ * per-role, so it only runs when no other role is still signed in on this
+ * device -- otherwise logging out of the partner app would mute the customer
+ * app too.
+ * @param {string} role
+ * @param {{ deleteDeviceToken?: boolean }} options
+ */
+export const clearPushToken = async (role = 'customer', { deleteDeviceToken = false } = {}) => {
+  const token = getStoredPushToken(role);
+  try {
+    localStorage.removeItem(pushTokenKey(role));
+  } catch { /* storage unavailable — the server-side removal still happens */ }
+
+  if (deleteDeviceToken && messaging) {
+    try {
+      await deleteToken(messaging);
+    } catch (err) {
+      console.warn('Could not delete device push token:', err?.message || err);
+    }
+  }
+  return token;
+};
 
 /**
  * Request notification permission and save FCM token to backend
@@ -69,7 +109,7 @@ export const requestNotificationPermission = async (role = 'customer') => {
     if (role === 'delivery') {
       try {
         await apiClient.post('/delivery/fcm-token', { token });
-        localStorage.setItem('zeebac_delivery_fcm_token', token);
+        localStorage.setItem(pushTokenKey('delivery'), token);
       } catch (saveErr) {
         console.warn('Could not save rider push token:', saveErr?.response?.data?.message || saveErr.message);
         return null;
@@ -87,6 +127,10 @@ export const requestNotificationPermission = async (role = 'customer') => {
       } else {
         await apiClient.post('/user/fcm-token', { token });
       }
+      // Remember which token this role registered, so logout can hand it back
+      // to the server to be unregistered. Without it the account kept receiving
+      // pushes -- new orders included -- long after signing out.
+      localStorage.setItem(pushTokenKey(role), token);
       console.log(`FCM token successfully registered at /v1/fcm-tokens/mobile/save for role: ${role}`);
     } catch (saveErr) {
       console.warn(`Could not save FCM token to backend for role ${role}:`, saveErr?.response?.data?.message || saveErr.message);

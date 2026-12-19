@@ -273,8 +273,15 @@ export default function VendorOnboardingWizard({ mode = 'register' }) {
       if (gstErr) next.gstNumber = t(gstErr);
     }
 
-    if (data.fssaiNumber?.trim()) {
-      const fssaiErr = validateFssai(data.fssaiNumber);
+    // A food manufacturer/wholesaler must give the number, not just upload the
+    // certificate -- the admin review screen and the order detail both read
+    // fssaiNumber. Mirrors validateApplicationComplete on the server, which
+    // requires it for the same sellers and no others; a food *retailer* is not
+    // blocked on it, so the wizard does not block them either.
+    const fssaiRequired = isFoodSector(data.category, data.subCategory)
+      && isManufacturerOrWholesaler(data.businessType);
+    if (fssaiRequired || data.fssaiNumber?.trim()) {
+      const fssaiErr = validateFssai(data.fssaiNumber, { required: fssaiRequired });
       if (fssaiErr) next.fssaiNumber = t(fssaiErr);
     }
 

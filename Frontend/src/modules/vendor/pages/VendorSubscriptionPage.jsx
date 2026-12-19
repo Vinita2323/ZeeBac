@@ -245,6 +245,17 @@ export default function VendorSubscriptionPage() {
   const isSubActive = Boolean(subStatus?.isSubActive);
   const isStoreVisible = Boolean(subStatus?.isStoreVisible);
   const walletBalance = subStatus?.walletBalance ?? 0;
+  // Two different numbers were both being read off `walletBalance`:
+  //   - the cashback fund (welcome + earned + purchased coins), which is what
+  //     the "cashback paused" notice is about; and
+  //   - the payable balance (cash earnings + purchased coins), which is the
+  //     only money a subscription can actually be charged to.
+  // Gating "Pay from Wallet" on the total let the button light up on coins the
+  // server will not spend, so the payment failed with "insufficient wallet
+  // balance" on a balance the screen had just shown as sufficient.
+  const cashbackBalance = subStatus?.cashbackCoinsAvailable ?? walletBalance;
+  const spendableBalance = subStatus?.spendableBalance ?? walletBalance;
+  const nonSpendableCoins = subStatus?.nonSpendableCoins ?? 0;
 
   // Bonus length is set by the admin; 0 means the offer is switched off.
   const isBonusEligible = Boolean(subStatus?.isNewUserBonusEligible) && bonusDays > 0;
@@ -368,8 +379,8 @@ export default function VendorSubscriptionPage() {
             <p className="text-[11px] font-bold text-gray-400 uppercase tracking-widest">
               {t('Cashback Wallet Balance')}
             </p>
-            <p className={`text-[18px] font-black mt-0.5 ${walletBalance <= 0 ? 'text-red-600' : 'text-purple-700'}`}>
-              ₹{walletBalance.toLocaleString('en-IN')}
+            <p className={`text-[18px] font-black mt-0.5 ${cashbackBalance <= 0 ? 'text-red-600' : 'text-purple-700'}`}>
+              ₹{cashbackBalance.toLocaleString('en-IN')}
             </p>
           </div>
         </div>
@@ -435,7 +446,7 @@ export default function VendorSubscriptionPage() {
           </div>
         )}
 
-        {walletBalance <= 0 && (
+        {cashbackBalance <= 0 && (
           <div className="p-3.5 bg-amber-50/80 rounded-xl border border-amber-200/80 text-[12.5px] text-amber-900 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <span className="material-symbols-outlined text-amber-700 text-[18px]">account_balance_wallet</span>
@@ -663,17 +674,23 @@ export default function VendorSubscriptionPage() {
                     </div>
                   </div>
                   <div className="text-right">
-                    <span className="text-[11px] text-gray-400 font-bold block uppercase tracking-wider">{t('Balance')}</span>
-                    <span className="text-[14px] font-black text-gray-800">₹{walletBalance.toLocaleString('en-IN')}</span>
+                    <span className="text-[11px] text-gray-400 font-bold block uppercase tracking-wider">{t('Payable')}</span>
+                    <span className="text-[14px] font-black text-gray-800">₹{spendableBalance.toLocaleString('en-IN')}</span>
                   </div>
                 </div>
 
                 {/* Balance calculation preview */}
                 <div className="p-3 bg-gray-50 rounded-xl space-y-1.5 border border-gray-100 text-[12px]">
                   <div className="flex justify-between text-gray-600">
-                    <span>{t('Current Wallet Balance:')}</span>
-                    <span className="font-semibold text-gray-800">₹{walletBalance.toLocaleString('en-IN')}</span>
+                    <span>{t('Payable Wallet Balance:')}</span>
+                    <span className="font-semibold text-gray-800">₹{spendableBalance.toLocaleString('en-IN')}</span>
                   </div>
+                  {nonSpendableCoins > 0 && (
+                    <div className="flex justify-between text-gray-400 text-[11px]">
+                      <span>{t('Cashback coins (cannot pay a plan):')}</span>
+                      <span>₹{nonSpendableCoins.toLocaleString('en-IN')}</span>
+                    </div>
+                  )}
                   <div className="flex justify-between text-gray-600">
                     <span>{t('Subscription Price:')}</span>
                     <span className="font-semibold text-gray-800">- ₹{paymentModalPlan.price.toLocaleString('en-IN')}</span>
@@ -681,14 +698,14 @@ export default function VendorSubscriptionPage() {
                   <hr className="border-gray-200" />
                   <div className="flex justify-between font-bold">
                     <span>{t('Remaining Balance After Payment:')}</span>
-                    <span className={walletBalance >= paymentModalPlan.price ? 'text-emerald-700' : 'text-red-600'}>
-                      ₹{(walletBalance - paymentModalPlan.price).toLocaleString('en-IN')}
+                    <span className={spendableBalance >= paymentModalPlan.price ? 'text-emerald-700' : 'text-red-600'}>
+                      ₹{(spendableBalance - paymentModalPlan.price).toLocaleString('en-IN')}
                     </span>
                   </div>
                 </div>
 
                 {/* Wallet Action Button or Insufficient Alert */}
-                {walletBalance >= paymentModalPlan.price ? (
+                {spendableBalance >= paymentModalPlan.price ? (
                   <button
                     type="button"
                     onClick={handlePayFromWallet}
@@ -702,7 +719,11 @@ export default function VendorSubscriptionPage() {
                   <div className="space-y-2 pt-1">
                     <div className="p-2.5 bg-amber-50 border border-amber-200 text-amber-900 rounded-xl text-[12px] font-medium flex items-center gap-2">
                       <span className="material-symbols-outlined text-[17px] text-amber-600 shrink-0">info</span>
-                      <span>{t('Insufficient wallet balance. Please recharge your wallet or pay using Razorpay.')}</span>
+                      <span>
+                        {nonSpendableCoins > 0
+                          ? t('Your payable balance is short. Cashback coins cannot pay for a plan — recharge your wallet or pay using Razorpay.')
+                          : t('Insufficient wallet balance. Please recharge your wallet or pay using Razorpay.')}
+                      </span>
                     </div>
 
                     <button

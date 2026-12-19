@@ -1,3 +1,5 @@
+import { validateFssai } from './documentValidators.js';
+
 // Tracked fields for application snapshots/diffing — captures onboarding fields
 // including store details, location, media, documents, and chosen cashback rate.
 export const TRACKED_FIELD_PATHS = [
@@ -156,11 +158,15 @@ export function validateApplicationComplete(vendorDoc) {
     if (!vendorDoc.documents?.gstCertificate?.fileUrl) {
       missing.push('GST Certificate');
     }
-    // 3. FSSAI License (for food sector)
+    // 3. FSSAI License (for food sector). The certificate alone was checked, but
+    // the admin review screen and the order detail both read fssaiNumber, so a
+    // food manufacturer could be approved with no number on record at all.
     if (isFoodSector(vendorDoc.category, vendorDoc.subCategory)) {
       if (!vendorDoc.documents?.fssaiCertificate?.fileUrl) {
         missing.push('FSSAI License / Certificate (required for Food Sector)');
       }
+      const fssaiErr = validateFssai(vendorDoc.fssaiNumber, { required: true });
+      if (fssaiErr) missing.push(`FSSAI License Number — ${fssaiErr}`);
     }
   } else {
     // Retailer requirements:

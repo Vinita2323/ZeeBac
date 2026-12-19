@@ -23,14 +23,34 @@ messaging.onBackgroundMessage((payload) => {
   const title = payload.notification?.title || payload.data?.title || '🔔 Zeebac';
   const body = payload.notification?.body || payload.data?.body || payload.data?.message || 'You have a new update';
 
+  const data = payload.data || {};
+
+  // A new store order is the one alert the seller cannot afford to scroll past,
+  // and it is the case where the app is most often closed. Make it sticky, give
+  // it a longer alarm pattern and a direct way into the accept/reject card,
+  // and key it to the order so repeated pushes replace rather than stack.
+  const isNewOrder = data.kind === 'NEW_ORDER';
+
   const notificationOptions = {
     body,
     icon: '/Logo (6).png',
     badge: '/Logo (6).png',
-    data: payload.data || {},
-    vibrate: [200, 100, 200, 100, 200],
-    tag: payload.data?.tag || `zeebac-${Date.now()}`,
+    data,
+    vibrate: isNewOrder
+      ? [400, 150, 400, 150, 400, 150, 400]
+      : [200, 100, 200, 100, 200],
+    tag: data.tag || (isNewOrder && data.orderId ? `zeebac-new-order-${data.orderId}` : `zeebac-${Date.now()}`),
     renotify: true,
+    // Stays on screen until the seller acts on it, instead of auto-dismissing
+    // while the phone is in a pocket.
+    requireInteraction: isNewOrder,
+    silent: false,
+    actions: isNewOrder
+      ? [
+          { action: 'open-order', title: 'Accept / Reject' },
+          { action: 'dismiss', title: 'Later' },
+        ]
+      : undefined,
   };
 
   self.registration.showNotification(title, notificationOptions);
@@ -40,6 +60,9 @@ messaging.onBackgroundMessage((payload) => {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const data = event.notification.data || {};
+
+  // "Later" on a new-order alert: close it and do not open the app.
+  if (event.action === 'dismiss') return;
 
   // Which panel this alert belongs to. `recipientType` is what the server
   // stamps on the notification; `role` is the older key some senders use.

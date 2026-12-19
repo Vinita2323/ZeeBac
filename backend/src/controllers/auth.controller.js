@@ -444,6 +444,18 @@ export const logout = async (req, res) => {
 
       if (account) {
         account.refreshToken = null;
+        // Drop this device's push token from the account. Until now logout only
+        // cleared the refresh token, so the token stayed registered and the
+        // signed-out account kept receiving pushes on this device -- for a
+        // seller that meant new-order alerts after logging out.
+        const { fcmToken } = req.body || {};
+        if (fcmToken && Array.isArray(account.fcmTokens)) {
+          const before = account.fcmTokens.length;
+          account.fcmTokens = account.fcmTokens.filter((t) => t !== fcmToken);
+          if (account.fcmTokens.length !== before) {
+            logger.info(`[logout] Removed push token for ${role} ${id}`);
+          }
+        }
         await account.save();
       }
       logger.info(`[logout] Success for ID: ${id}`);

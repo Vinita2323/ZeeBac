@@ -147,10 +147,35 @@ export const validateGst = (v, { required = false } = {}) => {
   return null;
 };
 
+// FSSAI licence / registration numbers are exactly 14 digits. Only the first
+// digit carries meaning that can be checked offline:
+//   digit 1      1 = Basic Registration, 2 = State/Central Licence. Nothing else is issued.
+//   digits 2-3   state code
+//   digits 4-5   year of issue
+//   digits 6-14  issuing-authority and sequence digits -- nothing to validate against
+// The old rule enforced the same 14-digit + leading-1-or-2 shape but reported
+// every failure as "must be exactly 14 digits", so a number of the right length
+// that failed for any other reason was rejected with a message that did not say
+// why. Each rule now reports itself, and a licence written with the usual
+// spaces/dashes is normalised rather than refused.
 export const validateFssai = (v, { required = false } = {}) => {
-  const n = normalizeFssai(v);
-  if (!n) return required ? 'FSSAI licence number is required' : null;
-  if (!/^[1-2][0-9]{13}$/.test(n)) return 'FSSAI licence number must be exactly 14 digits';
+  const raw = str(v).trim();
+  if (!raw) return required ? 'FSSAI licence number is required' : null;
+
+  // Anything other than digits and the separators people actually type is a typo,
+  // not something to silently strip -- stripping it used to turn "ABC123" into a
+  // short number and then blame the length.
+  if (/[^0-9\s-]/.test(raw)) {
+    return 'FSSAI licence number must contain digits only (no letters or symbols)';
+  }
+
+  const n = normalizeFssai(raw);
+  if (n.length !== 14) {
+    return `FSSAI licence number must be exactly 14 digits (you entered ${n.length})`;
+  }
+  if (!/^[12]/.test(n)) {
+    return 'FSSAI licence number must start with 1 (Basic Registration) or 2 (State/Central Licence)';
+  }
   return null;
 };
 

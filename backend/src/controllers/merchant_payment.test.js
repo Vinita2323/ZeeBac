@@ -379,7 +379,9 @@ describe('Merchant-to-Merchant Payment & Cashback Flow', () => {
     expect(res.json).toHaveBeenCalledWith(
       expect.objectContaining({
         success: false,
-        message: expect.stringContaining('Insufficient wallet balance')
+        // The message now names the *payable* balance (cash earnings + purchased
+        // coins), which is what the debit actually draws from.
+        message: expect.stringContaining('Insufficient payable balance')
       })
     );
 
