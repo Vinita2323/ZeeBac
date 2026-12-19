@@ -1,10 +1,16 @@
 import { useNavigate, useLocation } from 'react-router-dom';
 import useLanguageStore from '../../../../store/useLanguageStore';
+import useKeyboardOpen from '../../../../hooks/useKeyboardOpen';
 
 export default function VendorBottomNav() {
   const navigate = useNavigate();
   const location = useLocation();
   const { t } = useLanguageStore();
+  const isKeyboardOpen = useKeyboardOpen();
+
+  // Hide fixed bottom nav while the on-screen keyboard is open so it never
+  // rides up on top of the keyboard when typing in any field.
+  if (isKeyboardOpen) return null;
 
   // The 5 tabs from the reference design. The drawer that reaches every other
   // page (Wallet, Settlements, GST, POS) opens from the hamburger in the top

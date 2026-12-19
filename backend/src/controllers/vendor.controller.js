@@ -1802,6 +1802,21 @@ const parseTaxationInput = (body = {}, existing = {}) => {
 };
 
 // Create a new product
+const isPastExpiryDate = (raw) => {
+  if (!raw) return false;
+  const str = String(raw).trim();
+  if (!str) return false;
+  const match = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const parsed = match
+    ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+    : new Date(str);
+  if (Number.isNaN(parsed.getTime())) return false;
+  parsed.setHours(0, 0, 0, 0);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  return parsed < today;
+};
+
 export const createProduct = async (req, res) => {
   try {
     const { 
@@ -1811,6 +1826,13 @@ export const createProduct = async (req, res) => {
       isBranded, brandName, brandCompany, brandWebsite, brandDescription, 
       brandEmail, brandContact, cashbackPercentage 
     } = req.body;
+
+    if (isPastExpiryDate(expiryDate)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Expiry date cannot be in the past.',
+      });
+    }
 
     const vendorId = req.user.id;
     
@@ -2039,7 +2061,17 @@ export const updateProduct = async (req, res) => {
     if (updates.stock !== undefined && !soldInOptions) product.stock = Number(updates.stock);
     if (updates.barcode !== undefined) product.barcode = String(updates.barcode).trim();
     if (updates.unit !== undefined) product.unit = String(updates.unit).trim();
-    if (updates.expiryDate !== undefined) product.expiryDate = updates.expiryDate;
+    if (updates.expiryDate !== undefined) {
+      const nextExp = String(updates.expiryDate || '').trim();
+      const prevExp = String(product.expiryDate || '').trim().split('T')[0];
+      if (nextExp && nextExp.split('T')[0] !== prevExp && isPastExpiryDate(nextExp)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Expiry date cannot be in the past.',
+        });
+      }
+      product.expiryDate = updates.expiryDate;
+    }
     if (updates.batchNumber !== undefined) product.batchNumber = String(updates.batchNumber).trim();
     if (updates.brand !== undefined) product.brand = updates.brand;
     if (updates.cashbackPercentage !== undefined) {

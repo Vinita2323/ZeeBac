@@ -298,6 +298,16 @@ export default function StorefrontPage() {
       setAddProductStep(2);
       return;
     }
+    const todayD = new Date();
+    const todayLocal = `${todayD.getFullYear()}-${String(todayD.getMonth() + 1).padStart(2, '0')}-${String(todayD.getDate()).padStart(2, '0')}`;
+    if (productForm.expiryDate) {
+      const currentEditing = editingProductId ? products.find((p) => p._id === editingProductId) : null;
+      const prevExp = currentEditing?.expiryDate ? new Date(currentEditing.expiryDate).toISOString().split('T')[0] : '';
+      if ((!editingProductId || productForm.expiryDate !== prevExp) && productForm.expiryDate < todayLocal) {
+        toast.error(t('Expiry date cannot be in the past.'));
+        return;
+      }
+    }
 
     try {
       const formData = new FormData();
@@ -1428,6 +1438,10 @@ export default function StorefrontPage() {
                         </label>
                         <input
                           type="date"
+                          min={(() => {
+                            const d = new Date();
+                            return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                          })()}
                           value={productForm.expiryDate}
                           onChange={(e) => updateProductForm('expiryDate', e.target.value)}
                           className="w-full h-12 px-3 bg-gray-50 focus:bg-white border-2 border-gray-200 focus:border-purple-600 rounded-xl outline-none font-medium text-[13.5px] transition-all"

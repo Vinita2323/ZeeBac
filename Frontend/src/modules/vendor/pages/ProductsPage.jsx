@@ -516,12 +516,24 @@ export default function ProductsPage() {
     return null;
   };
 
+  const todayIsoLocal = useMemo(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }, []);
+
   // Submit Product (Create / Update)
   const handleSubmitProduct = async (e) => {
     if (e) e.preventDefault();
     if (!productForm.name.trim()) return toast.error('Product name is required');
     const pricingError = validatePricing();
     if (pricingError) return toast.error(pricingError);
+    if (productForm.expiryDate) {
+      const currentEditing = editingProductId ? products.find((p) => p._id === editingProductId) : null;
+      const prevExp = currentEditing?.expiryDate ? String(currentEditing.expiryDate).split('T')[0] : '';
+      if ((!editingProductId || productForm.expiryDate !== prevExp) && productForm.expiryDate < todayIsoLocal) {
+        return toast.error('Expiry date cannot be in the past');
+      }
+    }
 
     // Normalised once, so the multipart and JSON branches cannot disagree about
     // what the seller entered.
@@ -1612,6 +1624,7 @@ export default function ProductsPage() {
                       </label>
                       <input
                         type="date"
+                        min={todayIsoLocal}
                         value={productForm.expiryDate}
                         onChange={(e) => updateProductForm('expiryDate', e.target.value)}
                         className="w-full h-11 px-3.5 bg-white border border-slate-200 rounded-xl text-[13px] font-medium text-slate-900 focus:outline-none focus:border-purple-600"
