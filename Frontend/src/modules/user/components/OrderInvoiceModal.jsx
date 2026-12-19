@@ -1,6 +1,5 @@
 import { createPortal } from 'react-dom';
 import useReceiptModal from '../../../hooks/useReceiptModal';
-import { hasNativeShell } from '../../../services/nativeBridge';
 import { generateOrderInvoicePDF } from '../../../utils/exportUtils';
 import { getOrderGstBreakdown } from '../../../utils/orderGst';
 import { formatBillAmount, getOrderBill, getOrderStore, PAYMENT_METHOD_LABELS } from '../../../utils/orderBill';
@@ -39,8 +38,6 @@ export default function OrderInvoiceModal({ order, customer, onClose }) {
   const gst = getOrderGstBreakdown(order);
   const store = getOrderStore(order);
   const storeAddress = store.address || order.storeLocation?.fullAddress || '';
-  // The app's webview cannot save a generated file, so it only offers Print.
-  const canDownload = !hasNativeShell();
 
   return createPortal(
 
@@ -198,15 +195,13 @@ export default function OrderInvoiceModal({ order, customer, onClose }) {
 
             {/* Actions */}
             <div className="flex gap-2">
-              {canDownload && (
-                <button
-                  onClick={() => generateOrderInvoicePDF(order, customer)}
-                  className="flex-1 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center justify-center gap-1 cursor-pointer transition-all shadow-xs"
-                >
-                  <span className="material-symbols-outlined text-[16px]">download</span>
-                  <span>Save PDF</span>
-                </button>
-              )}
+              <button
+                onClick={() => generateOrderInvoicePDF(order, customer)}
+                className="flex-1 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center justify-center gap-1 cursor-pointer transition-all shadow-xs"
+              >
+                <span className="material-symbols-outlined text-[16px]">download</span>
+                <span>Save PDF</span>
+              </button>
               <button
                 onClick={() => window.print()}
                 className="flex-1 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs flex items-center justify-center gap-1 cursor-pointer transition-all shadow-xs"

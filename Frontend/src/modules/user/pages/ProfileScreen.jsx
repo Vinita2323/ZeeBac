@@ -3,7 +3,7 @@ import { useNavigate, useLocation, useParams } from 'react-router-dom';
 import { UserAPI, SupportAPI } from '../../../services/api';
 import BottomNavBar from '../components/common/BottomNavBar';
 import useAuthStore from '../../../store/useAuthStore';
-import { shareContent, downloadImage } from '../../../utils/exportUtils';
+import { saveFile, shareImage } from '../../../utils/fileActions';
 import useQrCode from '../../../hooks/useQrCode';
 import useSupportConfig, { toWhatsAppHref } from '../../../hooks/useSupportConfig';
 import { getBiometricSupportStatus, describeBiometricUnsupportedReason, registerBiometricCredential } from '../../../utils/biometric.util';
@@ -1813,11 +1813,11 @@ function QRCodeSubView({ profile, onBack, t }) {
 
   const handleShare = async () => {
     const text = `My Zeebac ID: ${zeebacId} — Scan my QR or enter this ID in the Zeebac app to transact with me!`;
-    if (qrImageUrl) await shareContent(qrImageUrl, 'My Zeebac QR', text);
+    if (qrImageUrl) await shareImage(qrImageUrl, { title: 'My Zeebac QR', text, filename: `Zeebac_QR_${zeebacId}.png` });
   };
 
   const handleDownload = () => {
-    if (qrImageUrl) downloadImage(qrImageUrl, `Zeebac_QR_${zeebacId}.png`);
+    if (qrImageUrl) saveFile(qrImageUrl, `Zeebac_QR_${zeebacId}.png`);
   };
 
   return (

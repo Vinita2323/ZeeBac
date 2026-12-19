@@ -1,54 +1,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { saveFile } from './fileActions';
 import { formatBillAmount, getOrderBill, getOrderStore, PAYMENT_METHOD_LABELS } from './orderBill';
-
-// QR Image Download helper
-export const downloadImage = async (url, filename) => {
-  try {
-    const response = await fetch(url);
-    const blob = await response.blob();
-    const objectUrl = URL.createObjectURL(blob);
-    
-    const link = document.createElement('a');
-    link.href = objectUrl;
-    link.download = filename || 'download.png';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(objectUrl);
-  } catch (error) {
-    console.error("Failed to download image:", error);
-    alert("Failed to download image.");
-  }
-};
-
-// Native Share Helper
-export const shareContent = async (url, title, text) => {
-  if (navigator.share) {
-    try {
-      // Trying to fetch the blob to share it as a file (looks better in WhatsApp)
-      const response = await fetch(url);
-      const blob = await response.blob();
-      const file = new File([blob], 'store-qr.png', { type: blob.type });
-
-      await navigator.share({
-        title: title || 'My Zeebac Store',
-        text: text || 'Scan my QR code to pay and earn cashback!',
-        files: [file],
-      });
-    } catch (error) {
-      console.log('Error sharing:', error);
-      // Fallback if sharing files is not supported or failed
-      try {
-        await navigator.share({ title, text, url });
-      } catch(e) {
-         console.log(e);
-      }
-    }
-  } else {
-    alert("Your browser doesn't support direct sharing. You can download it instead!");
-  }
-};
 
 // Generate Passbook PDF
 export const generatePassbookPDF = (ledgerEntries, vendorName, dateRangeLabel) => {
@@ -103,7 +56,7 @@ export const generatePassbookPDF = (ledgerEntries, vendorName, dateRangeLabel) =
   });
 
   // Save PDF
-  doc.save(`ZeeBac_Passbook_${new Date().getTime()}.pdf`);
+  saveFile(doc.output('blob'), `ZeeBac_Passbook_${new Date().getTime()}.pdf`);
 };
 
 // Generate Smart Cashback Settlement Passbook PDF
@@ -175,7 +128,7 @@ export const generateCashbackPassbookPDF = (settlements, vendorName, dateRangeLa
     },
   });
 
-  doc.save(`ZeeBac_Cashback_Passbook_${Date.now()}.pdf`);
+  saveFile(doc.output('blob'), `ZeeBac_Cashback_Passbook_${Date.now()}.pdf`);
 };
 
 // Generate Retail Thermal / POS Receipt PDF (Matching Zeebac Store Receipt)
@@ -365,7 +318,7 @@ export const generateReceiptPDF = (bill) => {
 
   // Save PDF
   const safeBillNo = (bill.billNumber || bill.transactionId || 'Bill').replace(/[^a-zA-Z0-9_-]/g, '_');
-  doc.save(`Zeebac_Receipt_${safeBillNo}.pdf`);
+  saveFile(doc.output('blob'), `Zeebac_Receipt_${safeBillNo}.pdf`);
 };
 
 // Online order tax invoice / bill as a PDF. Built directly, so saving it does
@@ -453,5 +406,5 @@ export const generateOrderInvoicePDF = (order, customer) => {
   if (!bill.hasGst) row('GST:', 'Not applicable', { size: 8 });
   if (order.totalCashbackPoints > 0) row('Zeebac cashback points:', `+${order.totalCashbackPoints}`, { size: 8 });
 
-  doc.save(`Zeebac_Bill_${String(order.orderId || 'Order').replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`);
+  saveFile(doc.output('blob'), `Zeebac_Bill_${String(order.orderId || 'Order').replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`);
 };

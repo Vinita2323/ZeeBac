@@ -6,7 +6,7 @@ import useLanguageStore from '../../../store/useLanguageStore';
 import { VendorAPI } from '../../../services/api';
 import useQrCode from '../../../hooks/useQrCode';
 import useScrollLock from '../../../hooks/useScrollLock';
-import { downloadImage, shareContent } from '../../../utils/exportUtils';
+import { saveFile, shareImage } from '../../../utils/fileActions';
 import { getCounterQrView } from '../utils/counterQrView';
 
 /**
@@ -123,7 +123,7 @@ export default function VendorQRModal({ isOpen, onClose }) {
           <div className="flex gap-2 w-full">
             <button
               type="button"
-              onClick={() => canUseQr && downloadImage(qrImageUrl, `Zeebac_Counter_QR_${zeebacId}.png`)}
+              onClick={() => canUseQr && saveFile(qrImageUrl, `Zeebac_Counter_QR_${zeebacId}.png`)}
               disabled={!canUseQr}
               className="flex-1 py-2.5 px-3 bg-gradient-to-r from-[#16082f] to-[#6000da] hover:opacity-95 text-white rounded-xl font-bold text-[12px] flex items-center justify-center gap-1.5 shadow-xs active:scale-95 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
             >
@@ -134,11 +134,11 @@ export default function VendorQRModal({ isOpen, onClose }) {
               type="button"
               onClick={() =>
                 canUseQr &&
-                shareContent(
-                  qrImageUrl,
-                  `${currentUser?.storeName || 'ZeeBac Store'} QR`,
-                  `Pay at ${currentUser?.storeName || 'my store'} (${zeebacId}) to earn instant cashback!`
-                )
+                shareImage(qrImageUrl, {
+                  title: `${currentUser?.storeName || 'ZeeBac Store'} QR`,
+                  text: `Pay at ${currentUser?.storeName || 'my store'} (${zeebacId}) to earn instant cashback!`,
+                  filename: `Zeebac_Counter_QR_${zeebacId}.png`,
+                })
               }
               disabled={!canUseQr}
               className="flex-1 py-2.5 px-3 bg-white hover:bg-purple-50 text-purple-700 border border-purple-200 rounded-xl font-bold text-[12px] flex items-center justify-center gap-1.5 shadow-xs active:scale-95 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"

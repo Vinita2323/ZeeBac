@@ -19,6 +19,10 @@ dependencies:
   # Hands upi:// and other app links to the installed app. Without it the
   # webview swallows them and UPI payment buttons silently do nothing.
   url_launcher: ^6.3.0
+  # Save and share files the web app generates (QR images, PDF bills). A
+  # webview can do neither on its own.
+  flutter_file_dialog: ^3.0.2
+  share_plus: ^7.2.2
 
 dev_dependencies:
   flutter_test:

@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { VendorAPI } from '../../../services/api';
 import useAuthStore from '../../../store/useAuthStore';
 import { toast } from 'react-hot-toast';
+import { saveFile } from '../../../utils/fileActions';
 
 export default function GSTTaxPage() {
   const navigate = useNavigate();
@@ -204,16 +205,8 @@ export default function GSTTaxPage() {
     }
   };
 
-  const downloadFile = (content, fileName, mime) => {
-    const url = URL.createObjectURL(new Blob([content], { type: mime }));
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = fileName;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-  };
+  const downloadFile = (content, fileName, mime) =>
+    saveFile(new Blob([content], { type: mime }), fileName);
 
   // Exports are built on the server from database records and refused while blocking issues exist
   const runExport = async (format) => {
