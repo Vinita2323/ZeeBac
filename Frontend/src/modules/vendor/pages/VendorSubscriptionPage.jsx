@@ -29,7 +29,7 @@ const loadRazorpayScript = () => {
   });
 };
 
-export default function VendorSubscriptionPage() {
+export default function VendorSubscriptionPage({ standalone = false } = {}) {
   const navigate = useNavigate();
   const { t } = useLanguageStore();
   const updateProfile = useAuthStore((state) => state.updateProfile);
@@ -274,31 +274,56 @@ export default function VendorSubscriptionPage() {
   const isCurrentPlan = (p) => isSubActive && Boolean(p.tierCode) && p.tierCode === subStatus?.tierCode;
 
   return (
-    <div className="w-full space-y-6 pb-12 animate-reveal text-left">
-      {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 sm:gap-2.5 flex-wrap">
-            <h1 className="font-display text-[22px] sm:text-[26px] font-black text-gray-900 tracking-tight">
-              {t('Store Subscription')}
-            </h1>
-            <span className="px-2.5 py-0.5 rounded-full text-[10.5px] sm:text-[11px] font-bold uppercase tracking-wider bg-purple-100 text-purple-700 border border-purple-200">
-              {isBrand ? t('Chain & Brand') : t('Independent Store')}
-            </span>
+    <div className={`w-full text-left ${standalone ? 'min-h-screen bg-[#f8f9fc]' : 'animate-reveal'}`}>
+      {/* Fixed/Sticky Header */}
+      <header
+        className={`sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-outline-variant/15 shadow-xs ${
+          standalone
+            ? 'px-3 sm:px-6 py-3'
+            : '-mx-3 sm:-mx-4 md:-mx-6 lg:-mx-8 -mt-3 sm:-mt-4 md:-mt-6 lg:-mt-8 px-3 sm:px-4 md:px-6 lg:px-8 py-2.5 sm:py-3.5'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => navigate('/vendor')}
+              className="md:hidden w-9 h-9 shrink-0 rounded-full hover:bg-surface-container flex items-center justify-center text-on-surface-variant active:scale-95 cursor-pointer"
+              aria-label={t('Back to Dashboard')}
+            >
+              <span className="material-symbols-outlined text-primary text-[22px]">arrow_back</span>
+            </button>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h1 className="font-display text-[17px] sm:text-[22px] font-black text-gray-900 tracking-tight truncate">
+                  {t('Store Subscription')}
+                </h1>
+                <span className="px-2 py-0.5 rounded-full text-[10px] sm:text-[10.5px] font-bold uppercase tracking-wider bg-purple-100 text-purple-700 border border-purple-200 shrink-0">
+                  {isBrand ? t('Chain & Brand') : t('Independent Store')}
+                </span>
+              </div>
+              <p className="hidden md:block text-[12.5px] text-gray-500 mt-0.5 truncate">
+                {t('Choose a plan to keep your store active, visible on map/search listings, and eligible for customer cashbacks.')}
+              </p>
+            </div>
           </div>
-          <p className="text-[13.5px] text-gray-500 mt-1">
-            {t('Choose a plan to keep your store active, visible on map/search listings, and eligible for customer cashbacks.')}
-          </p>
-        </div>
 
-        <button
-          onClick={() => navigate('/vendor')}
-          className="self-start md:self-auto px-4 py-2 rounded-xl border border-gray-200 text-gray-700 font-bold text-[13px] hover:bg-gray-50 transition-colors flex items-center gap-1.5 cursor-pointer"
-        >
-          <span className="material-symbols-outlined text-[18px]">arrow_back</span>
-          {t('Dashboard')}
-        </button>
-      </div>
+          <button
+            type="button"
+            onClick={() => navigate('/vendor')}
+            className="hidden md:flex shrink-0 px-4 py-2 rounded-xl border border-gray-200 bg-white text-gray-700 font-bold text-[13px] hover:bg-gray-50 transition-colors items-center gap-1.5 cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-[18px]">arrow_back</span>
+            {t('Dashboard')}
+          </button>
+        </div>
+      </header>
+
+      <div className={`space-y-6 pb-12 ${standalone ? 'px-3 sm:px-6 pt-4 max-w-7xl mx-auto' : 'pt-4 sm:pt-5'}`}>
+      {/* Mobile intro line (kept below sticky bar so the header stays compact) */}
+      <p className="md:hidden text-[13px] text-gray-500 leading-snug">
+        {t('Choose a plan to keep your store active, visible on map/search listings, and eligible for customer cashbacks.')}
+      </p>
 
       {/* Notifications / Feedback */}
       {successMessage && (
@@ -757,6 +782,7 @@ export default function VendorSubscriptionPage() {
         </div>,
         document.body
       )}
+      </div>
     </div>
   );
 }

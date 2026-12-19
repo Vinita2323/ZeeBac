@@ -51,8 +51,8 @@ export default function VendorRoutes() {
       <Routes>
         <Route path="application/*" element={<VendorApplicationRoutes />} />
         <Route path="onboarding/*" element={<VendorApplicationRoutes />} />
-        <Route path="subscription" element={<VendorSubscriptionPage />} />
-        <Route path="subscriptions" element={<VendorSubscriptionPage />} />
+        <Route path="subscription" element={<VendorSubscriptionPage standalone />} />
+        <Route path="subscriptions" element={<VendorSubscriptionPage standalone />} />
         <Route path="*" element={<Navigate to="application" replace />} />
       </Routes>
     );
