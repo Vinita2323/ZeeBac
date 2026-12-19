@@ -87,15 +87,50 @@ const riderOrderResponse = async (order) => {
   if (!order) return order;
   try {
     if (typeof order.populate === 'function') {
-      await order.populate({ path: 'items.productId', select: RIDER_ITEM_POPULATE });
+      await order.populate([
+        { path: 'vendorId', select: 'storeName phone address location storeLogo city' },
+        { path: 'items.productId', select: RIDER_ITEM_POPULATE },
+      ]);
     }
   } catch (populateErr) {
     // A missing product reference must never fail a status update mid-delivery.
-    logger.warn(`riderOrderResponse: item populate skipped (${populateErr.message})`);
+    logger.warn(`riderOrderResponse: populate skipped (${populateErr.message})`);
   }
   const obj = typeof order.toObject === 'function' ? order.toObject() : { ...order };
+  if (obj.vendorId && typeof obj.vendorId === 'object' && !obj.vendor) {
+    obj.vendor = obj.vendorId;
+  }
   obj.items = Array.isArray(obj.items) ? enrichOrderItems(obj.items) : [];
   return obj;
+};
+
+/**
+ * Extracts a privacy-safe general locality/city preview from a deliveryAddress
+ * (which is stored as a string on Order, though older payloads may be objects)
+ * without revealing the exact house/flat number, receiver name, or phone.
+ */
+const extractMaskedDropArea = (rawAddress) => {
+  if (!rawAddress) return { area: 'Drop Area', city: '' };
+  if (typeof rawAddress === 'object') {
+    const area = rawAddress.area || rawAddress.landmark || rawAddress.street || rawAddress.city || 'Drop Area';
+    return { area, city: rawAddress.city || '' };
+  }
+  const cleaned = String(rawAddress)
+    .replace(/\([^)]*\)\s*$/, '') // strip "(ReceiverName, phone)" suffix
+    .trim();
+  const parts = cleaned.split(',').map((p) => p.trim()).filter(Boolean);
+  if (parts.length === 0) return { area: 'Drop Area', city: '' };
+  // Drop the first segment (house/flat no) when multiple parts exist for privacy.
+  const withoutHouse = parts.length >= 2 ? parts.slice(1) : parts;
+  const landmarkPart = withoutHouse.find((p) => /^near\s+/i.test(p));
+  const cityPart = withoutHouse[withoutHouse.length - 1]
+    .replace(/\s*-?\s*\b\d{6}\b/g, '')
+    .replace(/PIN:\s*/i, '')
+    .trim();
+  const area = landmarkPart
+    ? landmarkPart.replace(/^near\s+/i, '').trim()
+    : (withoutHouse.length >= 2 ? withoutHouse[withoutHouse.length - 2] : cityPart) || 'Drop Area';
+  return { area: area || 'Drop Area', city: cityPart || '' };
 };
 import { restoreAccount, anonymiseRider } from '../utils/accountDeletion.util.js';
 import { verifyOtpOnly } from './auth.controller.js';
@@ -1003,9 +1038,9 @@ export const getDeliveryOrders = async (req, res) => {
 
           // Zomato Privacy Rule: Mask customer identity & exact address before acceptance!
           // Only show store pickup location, drop general locality, distance, and earnings.
-          const customerArea = ord.deliveryAddress?.area || ord.deliveryAddress?.landmark || ord.deliveryAddress?.city || 'Drop Area';
+          const { area: customerArea, city: customerCity } = extractMaskedDropArea(ord.deliveryAddress);
           const maskedDeliveryAddress = {
-            city: ord.deliveryAddress?.city || '',
+            city: customerCity,
             area: customerArea,
             formattedAddress: `${customerArea} (Drop ~${deliveryDistanceKm} km)`,
           };
@@ -1238,6 +1273,9 @@ export const acceptDeliveryOrder = async (req, res) => {
       .populate('vendorId', 'storeName phone address location storeLogo city')
       .populate('items.productId', RIDER_ITEM_POPULATE)
       .lean();
+    if (populatedOrder?.vendorId && typeof populatedOrder.vendorId === 'object') {
+      populatedOrder.vendor = populatedOrder.vendorId;
+    }
     if (Array.isArray(populatedOrder?.items)) {
       populatedOrder.items = enrichOrderItems(populatedOrder.items);
     }

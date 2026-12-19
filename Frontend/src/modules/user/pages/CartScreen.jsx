@@ -7,6 +7,7 @@ import useCartStore from '../../../store/useCartStore';
 import useLanguageStore from '../../../store/useLanguageStore';
 import BottomNavBar from '../components/common/BottomNavBar';
 import { getStoreTimingStatus } from '../../../utils/storeTiming';
+import MapPicker from '../../vendor/pages/onboarding/components/MapPicker';
 
 // Helper to format address object or string
 const formatAddress = (addr) => {
@@ -114,6 +115,8 @@ export default function CartScreen() {
     receiverName: currentUser?.name || '',
     receiverPhone: currentUser?.phone || '',
     label: 'Home', // 'Home', 'Work', 'Other'
+    latitude: null,
+    longitude: null,
     isDefault: false,
   });
   const [isSavingAddress, setIsSavingAddress] = useState(false);
@@ -527,6 +530,8 @@ export default function CartScreen() {
       pincode: addr.pincode || '',
       receiverName: addr.receiverName || currentUser?.name || '',
       receiverPhone: addr.receiverPhone || currentUser?.phone || '',
+      latitude: Number.isFinite(Number(addr.latitude)) && addr.latitude !== null && addr.latitude !== '' ? Number(addr.latitude) : null,
+      longitude: Number.isFinite(Number(addr.longitude)) && addr.longitude !== null && addr.longitude !== '' ? Number(addr.longitude) : null,
       isDefault: Boolean(addr.isDefault),
     });
     setAddressFormError('');
@@ -546,6 +551,8 @@ export default function CartScreen() {
       pincode: currentUser?.location?.pincode || '',
       receiverName: currentUser?.name || '',
       receiverPhone: currentUser?.phone || '',
+      latitude: null,
+      longitude: null,
       isDefault: savedAddresses.length === 0,
     });
     setAddressFormError('');
@@ -651,6 +658,8 @@ export default function CartScreen() {
         receiverName: currentUser?.name || '',
         receiverPhone: currentUser?.phone || '',
         label: 'Home',
+        latitude: null,
+        longitude: null,
         isDefault: false,
       });
     } catch (err) {
@@ -2224,6 +2233,17 @@ export default function CartScreen() {
                     <p className="text-[11px] text-slate-500 mt-0.5">
                       {addr.city} - {addr.pincode} • Phone: {addr.receiverPhone || currentUser?.phone}
                     </p>
+                    {Number.isFinite(Number(addr.latitude)) && Number.isFinite(Number(addr.longitude)) && !(Number(addr.latitude) === 0 && Number(addr.longitude) === 0) ? (
+                      <span className="inline-flex items-center gap-1 mt-1.5 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-bold">
+                        <span className="material-symbols-outlined text-[12px]">my_location</span>
+                        Exact map pin saved
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 mt-1.5 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-700 text-[10px] font-bold">
+                        <span className="material-symbols-outlined text-[12px]">location_searching</span>
+                        Tap edit to pin exact map location
+                      </span>
+                    )}
                   </div>
                 );
               })}
@@ -2281,6 +2301,55 @@ export default function CartScreen() {
             )}
 
             <form onSubmit={handleSaveNewAddress} className="space-y-3.5 text-xs">
+              {/* Pin Exact Delivery Location on Map */}
+              <div className="bg-slate-50/80 border border-slate-200 rounded-2xl p-3 space-y-2">
+                <MapPicker
+                  lat={newAddressForm.latitude}
+                  lng={newAddressForm.longitude}
+                  label="Pin Exact Location on Map"
+                  required={false}
+                  height={200}
+                  foreignErrorText="This pin appears to be outside India. Please pick a delivery location in India."
+                  hintText={
+                    newAddressForm.latitude != null && newAddressForm.longitude != null
+                      ? 'Exact pin saved — drag to adjust so the rider reaches your exact doorstep.'
+                      : 'Tap the map or use "Use Current Location" so the rider gets your exact drop pin.'
+                  }
+                  onChange={(lat, lng) =>
+                    setNewAddressForm((prev) => ({
+                      ...prev,
+                      latitude: Number(lat),
+                      longitude: Number(lng),
+                    }))
+                  }
+                  onAddressResolved={(resolved) =>
+                    setNewAddressForm((prev) => ({
+                      ...prev,
+                      street: resolved.fullAddress || prev.street,
+                      landmark: resolved.landmark || prev.landmark,
+                      city: resolved.city || prev.city,
+                      state: resolved.state || prev.state,
+                      pincode: resolved.pincode || prev.pincode,
+                    }))
+                  }
+                />
+                {newAddressForm.latitude != null && newAddressForm.longitude != null && (
+                  <div className="flex items-center justify-between text-[10.5px] text-emerald-700 font-bold pt-0.5">
+                    <span className="flex items-center gap-1">
+                      <span className="material-symbols-outlined text-[13px]">pin_drop</span>
+                      Pinned: {Number(newAddressForm.latitude).toFixed(5)}, {Number(newAddressForm.longitude).toFixed(5)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setNewAddressForm((prev) => ({ ...prev, latitude: null, longitude: null }))}
+                      className="text-slate-500 hover:text-red-600 underline cursor-pointer"
+                    >
+                      Clear pin
+                    </button>
+                  </div>
+                )}
+              </div>
+
               {/* Tag Selection */}
               <div>
                 <label className="block font-bold text-slate-700 mb-1.5">Save Address As</label>

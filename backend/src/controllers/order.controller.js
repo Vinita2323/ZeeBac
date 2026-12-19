@@ -504,6 +504,10 @@ export const createOrder = async (req, res) => {
             house = resolvedDeliveryAddress.replace(/\s*\([^)]+\)$/, '').trim();
           }
 
+          const autoPinCoords =
+            normalizeCoordinates(deliveryCoordinates) ||
+            (typeof deliveryAddress === 'object' ? normalizeCoordinates(deliveryAddress) : null);
+
           customer.savedAddresses.push({
             label: customer.savedAddresses.length === 0 ? 'Home' : 'Other',
             houseNo: house,
@@ -514,6 +518,7 @@ export const createOrder = async (req, res) => {
             pincode: customer.location?.pincode || '',
             receiverName: recName,
             receiverPhone: recPhone,
+            ...(autoPinCoords ? { latitude: autoPinCoords.latitude, longitude: autoPinCoords.longitude } : {}),
             isDefault: customer.savedAddresses.length === 0,
             createdAt: new Date(),
           });

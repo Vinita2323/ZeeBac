@@ -7,6 +7,7 @@ import DeliveryBottomNav from '../components/DeliveryBottomNav';
 import reverseGeocode from '../../../utils/reverseGeocode';
 import { calculateDistance } from '../../../utils/distance';
 import OrderItemRow from '../components/OrderItemRow';
+import RiderDropPinMap from '../components/RiderDropPinMap';
 import { toast } from 'react-hot-toast';
 import { getSocket } from '../../../services/socket';
 import {
@@ -35,22 +36,46 @@ const formatAddress = (addr) => {
   return String(addr);
 };
 
+const extractLatLng = (coords) => {
+  if (!coords) return null;
+  // GeoJSON Point: { type: 'Point', coordinates: [lng, lat] }
+  if (Array.isArray(coords.coordinates) && coords.coordinates.length === 2) {
+    const lng = Number(coords.coordinates[0]);
+    const lat = Number(coords.coordinates[1]);
+    if (Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0)) {
+      return { lat, lng };
+    }
+  }
+  const lat = Number(coords.latitude ?? coords.lat);
+  const lng = Number(coords.longitude ?? coords.lng);
+  if (
+    coords.latitude !== null && coords.latitude !== '' &&
+    coords.longitude !== null && coords.longitude !== '' &&
+    Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0)
+  ) {
+    return { lat, lng };
+  }
+  return null;
+};
+
+const stripRecipientSuffix = (addr) =>
+  String(addr || '').replace(/\s*\([^)]*\)\s*$/, '').trim();
+
 const resolveStoreAddress = (order) => {
-  if (!order) return 'Corporate House, RNT Marg, Regal Square, Indore';
+  if (!order) return 'Store address not available';
   const vendor = order.vendor || order.vendorId;
   const rawAddr = vendor?.address || order.pickupAddress || order.vendorAddress;
   const formatted = formatAddress(rawAddr);
-  if (formatted && formatted.length > 5) return formatted;
-  const storeName = vendor?.storeName || order.storeName || 'Partner Store';
-  return `${storeName}, Corporate House, RNT Marg, Regal Square, Indore`;
+  if (formatted && formatted.length > 3) return formatted;
+  return vendor?.storeName || order.storeName || 'Store address not available';
 };
 
 const resolveCustomerAddress = (order) => {
-  if (!order) return 'Corporate House, RNT Marg, Near Regal Square, Indore - 452001';
+  if (!order) return 'Address not provided — please call customer';
   const rawAddr = order.deliveryAddress;
   const formatted = formatAddress(rawAddr);
-  if (formatted && formatted.length > 5) return formatted;
-  return 'Corporate House, RNT Marg, Near Regal Square, Indore - 452001';
+  if (formatted && formatted.length > 3 && formatted !== 'Customer Address') return formatted;
+  return 'Address not provided — please call customer';
 };
 
 // Available Shift / Gig Definitions (matching DeliveryGigsScreen)
@@ -793,8 +818,14 @@ export default function DeliveryDashboardScreen() {
     }
   };
 
-  const openMaps = (address, label = '') => {
-    const query = encodeURIComponent(`${label ? label + ', ' : ''}${address}`);
+  const openMaps = (address, label = '', coords = null) => {
+    const pin = extractLatLng(coords);
+    if (pin) {
+      window.open(`https://www.google.com/maps/dir/?api=1&destination=${pin.lat},${pin.lng}`, '_blank');
+      return;
+    }
+    const cleanAddr = stripRecipientSuffix(address);
+    const query = encodeURIComponent(`${label ? label + ', ' : ''}${cleanAddr}`);
     window.open(`https://www.google.com/maps/dir/?api=1&destination=${query}`, '_blank');
   };
 
@@ -1072,13 +1103,15 @@ export default function DeliveryDashboardScreen() {
             const isStep3 = status === 'OUT_FOR_DELIVERY' || status === 'PICKED_UP';
             const isStep4 = status === 'ARRIVED_AT_CUSTOMER';
 
-            const storeName = activeOrder.vendor?.storeName || activeOrder.vendorName || 'Partner Store';
+            const storeName = activeOrder.vendor?.storeName || activeOrder.vendorName || activeOrder.storeName || 'Partner Store';
             const storeAddr = resolveStoreAddress(activeOrder);
             const storePhone = activeOrder.vendor?.phone || activeOrder.vendorPhone;
+            const storeCoords = extractLatLng(activeOrder.pickupCoordinates || activeOrder.vendor?.location || activeOrder.vendorId?.location);
 
             const customerName = activeOrder.customerName || activeOrder.deliveryAddress?.receiverName || 'Customer';
             const customerAddr = resolveCustomerAddress(activeOrder);
             const customerPhone = activeOrder.customerPhone || activeOrder.deliveryAddress?.receiverPhone;
+            const customerCoords = extractLatLng(activeOrder.deliveryCoordinates);
 
             return (
               <div className="bg-white rounded-3xl border-2 border-emerald-500 shadow-xl overflow-hidden animate-in fade-in">
@@ -1131,7 +1164,7 @@ export default function DeliveryDashboardScreen() {
                         <div className="flex gap-2 pt-1">
                           <button
                             type="button"
-                            onClick={() => openMaps(storeAddr, storeName)}
+                            onClick={() => openMaps(storeAddr, storeName, storeCoords)}
                             className="flex-1 py-2.5 rounded-xl bg-purple-700 hover:bg-purple-800 text-white font-display font-black text-xs flex items-center justify-center gap-1.5 shadow-md shadow-purple-700/20 active:scale-95 cursor-pointer"
                           >
                             <span className="material-symbols-outlined text-[16px]">navigation</span>
@@ -1288,10 +1321,32 @@ export default function DeliveryDashboardScreen() {
 
                         <div>
                           <h3 className="font-display font-black text-base text-slate-900">{customerName}</h3>
-                          <p className="text-xs text-slate-700 font-medium mt-0.5 leading-relaxed">
+                          <p className="text-xs text-slate-700 font-medium mt-0.5 leading-relaxed break-words">
                             {customerAddr}
                           </p>
+                          <div className="mt-2">
+                            {customerCoords ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 border border-emerald-300 text-emerald-800 text-[10px] font-bold">
+                                <span className="material-symbols-outlined text-[12px]">pin_drop</span>
+                                Exact map pin available
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-amber-800 text-[10px] font-bold">
+                                <span className="material-symbols-outlined text-[12px]">info</span>
+                                No map pin — navigating by address text
+                              </span>
+                            )}
+                          </div>
                         </div>
+
+                        {customerCoords && (
+                          <RiderDropPinMap
+                            dropCoords={customerCoords}
+                            riderCoords={riderCoords}
+                            customerName={customerName}
+                            height={155}
+                          />
+                        )}
 
                         {/* Payment Type Alert */}
                         <div className={`p-2.5 rounded-xl border text-xs font-bold flex items-center gap-2 ${
@@ -1318,7 +1373,7 @@ export default function DeliveryDashboardScreen() {
                         <div className="flex gap-2 pt-1">
                           <button
                             type="button"
-                            onClick={() => openMaps(customerAddr, customerName)}
+                            onClick={() => openMaps(customerAddr, customerCoords ? '' : customerName, customerCoords)}
                             className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-display font-black text-xs flex items-center justify-center gap-1.5 shadow-md shadow-emerald-600/20 active:scale-95 cursor-pointer"
                           >
                             <span className="material-symbols-outlined text-[16px]">navigation</span>
@@ -1353,6 +1408,45 @@ export default function DeliveryDashboardScreen() {
                   ──────────────────────────────────────────────────────── */}
                   {isStep4 && (
                     <div className="space-y-4">
+                      {/* Keep drop address, pin & call button visible on arrival */}
+                      <div className="bg-slate-50 rounded-2xl p-3.5 border border-slate-200 space-y-2.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700 flex items-center gap-1">
+                              <span className="material-symbols-outlined text-[14px]">home_pin</span>
+                              Drop Location
+                            </span>
+                            <h4 className="font-display font-black text-sm text-slate-900 mt-0.5">{customerName}</h4>
+                            <p className="text-xs text-slate-600 font-medium leading-snug break-words">{customerAddr}</p>
+                          </div>
+                          {customerCoords && (
+                            <span className="shrink-0 inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                              <span className="material-symbols-outlined text-[12px]">pin_drop</span>
+                              Pinned
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => openMaps(customerAddr, customerCoords ? '' : customerName, customerCoords)}
+                            className="flex-1 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-1 active:scale-95 cursor-pointer"
+                          >
+                            <span className="material-symbols-outlined text-[15px]">navigation</span>
+                            <span>Open Map</span>
+                          </button>
+                          {customerPhone && (
+                            <a
+                              href={`tel:${customerPhone}`}
+                              className="px-3.5 py-2 rounded-xl bg-white border border-emerald-400 text-emerald-800 font-bold text-xs flex items-center justify-center gap-1 active:scale-95"
+                            >
+                              <span className="material-symbols-outlined text-[15px]">call</span>
+                              <span>Call</span>
+                            </a>
+                          )}
+                        </div>
+                      </div>
+
                       {/* COD Cash Collection Confirmation */}
                       {isCod && (
                         <div className="p-3.5 rounded-2xl bg-amber-50 border-2 border-amber-300 space-y-2">

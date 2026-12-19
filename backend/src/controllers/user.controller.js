@@ -2988,6 +2988,18 @@ export const getSavedAddresses = async (req, res) => {
   }
 };
 
+const parseValidCoordPair = (lat, lng) => {
+  const nLat = Number(lat);
+  const nLng = Number(lng);
+  if (lat === null || lat === undefined || lat === '' || lng === null || lng === undefined || lng === '') {
+    return null;
+  }
+  if (!Number.isFinite(nLat) || !Number.isFinite(nLng)) return null;
+  if (nLat === 0 && nLng === 0) return null;
+  if (nLat < -90 || nLat > 90 || nLng < -180 || nLng > 180) return null;
+  return { latitude: nLat, longitude: nLng };
+};
+
 export const addSavedAddress = async (req, res) => {
   try {
     const {
@@ -3000,6 +3012,8 @@ export const addSavedAddress = async (req, res) => {
       pincode = '',
       receiverName = '',
       receiverPhone = '',
+      latitude,
+      longitude,
       isDefault = false,
     } = req.body;
 
@@ -3017,6 +3031,7 @@ export const addSavedAddress = async (req, res) => {
       user.savedAddresses.forEach((a) => { a.isDefault = false; });
     }
 
+    const pinnedCoords = parseValidCoordPair(latitude, longitude);
     const newAddr = {
       label: (label || 'Home').trim(),
       houseNo: houseNo.trim(),
@@ -3027,6 +3042,7 @@ export const addSavedAddress = async (req, res) => {
       pincode: (pincode || '').trim(),
       receiverName: (receiverName || user.name || 'Customer').trim(),
       receiverPhone: (receiverPhone || user.phone || '').trim(),
+      ...(pinnedCoords ? { latitude: pinnedCoords.latitude, longitude: pinnedCoords.longitude } : {}),
       isDefault: shouldBeDefault,
       createdAt: new Date(),
     };
@@ -3105,6 +3121,8 @@ export const updateSavedAddress = async (req, res) => {
       pincode,
       receiverName,
       receiverPhone,
+      latitude,
+      longitude,
       isDefault,
     } = req.body;
 
@@ -3132,6 +3150,16 @@ export const updateSavedAddress = async (req, res) => {
     if (receiverName !== undefined) addr.receiverName = receiverName.trim();
     if (receiverPhone !== undefined) addr.receiverPhone = receiverPhone.trim();
     if (label !== undefined) addr.label = label.trim();
+    if (latitude !== undefined || longitude !== undefined) {
+      const pinnedCoords = parseValidCoordPair(latitude, longitude);
+      if (pinnedCoords) {
+        addr.latitude = pinnedCoords.latitude;
+        addr.longitude = pinnedCoords.longitude;
+      } else if (latitude === null && longitude === null) {
+        addr.latitude = undefined;
+        addr.longitude = undefined;
+      }
+    }
 
     if (isDefault) {
       user.savedAddresses.forEach((a) => {

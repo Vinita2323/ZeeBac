@@ -36,6 +36,20 @@ function RecenterOnPin({ lat, lng, hasPin }) {
   return null;
 }
 
+/** Fixes blank/grey tiles when the map mounts inside an animated modal or bottom sheet. */
+function InvalidateSize() {
+  const map = useMap();
+  useEffect(() => {
+    const t1 = setTimeout(() => map.invalidateSize(), 150);
+    const t2 = setTimeout(() => map.invalidateSize(), 450);
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+    };
+  }, [map]);
+  return null;
+}
+
 /**
  * @param onChange          (lat, lng) — always called when the pin moves.
  * @param onAddressResolved (address)  — optional; called with the real
@@ -43,7 +57,18 @@ function RecenterOnPin({ lat, lng, hasPin }) {
  *        parent can fill its address fields. Never called with made-up values:
  *        if the lookup fails the user is told and the fields are left alone.
  */
-export default function MapPicker({ lat, lng, onChange, onAddressResolved, error }) {
+export default function MapPicker({
+  lat,
+  lng,
+  onChange,
+  onAddressResolved,
+  error,
+  label = 'Business Location',
+  required = true,
+  height = 260,
+  hintText,
+  foreignErrorText,
+}) {
   const [locating, setLocating] = useState(false);
   const [resolving, setResolving] = useState(false);
   const [resolvedLabel, setResolvedLabel] = useState('');
@@ -68,7 +93,7 @@ export default function MapPicker({ lat, lng, onChange, onAddressResolved, error
       if (controller.signal.aborted) return;
 
       if (address.country && !/india/i.test(address.country)) {
-        toast(`This pin is in ${address.country}. ZeeBac stores must be in India.`, 'error');
+        toast(foreignErrorText || `This pin is in ${address.country}. ZeeBac stores must be in India.`, 'error');
         return;
       }
 
@@ -134,7 +159,7 @@ export default function MapPicker({ lat, lng, onChange, onAddressResolved, error
     <div className="space-y-2">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2">
         <label className="block text-[12px] font-bold text-gray-500 uppercase tracking-wider">
-          Business Location<span className="text-red-500">*</span>
+          {label}{required && <span className="text-red-500">*</span>}
         </label>
         <button
           type="button"
@@ -149,12 +174,13 @@ export default function MapPicker({ lat, lng, onChange, onAddressResolved, error
         </button>
       </div>
 
-      <div className={`rounded-xl overflow-hidden border-2 ${error ? 'border-red-300' : 'border-gray-200'}`} style={{ height: 260 }}>
+      <div className={`rounded-xl overflow-hidden border-2 ${error ? 'border-red-300' : 'border-gray-200'}`} style={{ height }}>
         <MapContainer center={center} zoom={hasPin ? 16 : 5} style={{ height: '100%', width: '100%' }}>
           <TileLayer
             attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
             url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
           />
+          <InvalidateSize />
           <ClickHandler onPick={handleManualPick} />
           <RecenterOnPin lat={lat} lng={lng} hasPin={hasPin} />
           {hasPin && (
@@ -181,9 +207,9 @@ export default function MapPicker({ lat, lng, onChange, onAddressResolved, error
 
       <p className="text-[11px] text-gray-500 flex items-center gap-1 ml-1">
         <span className="material-symbols-outlined text-[13px]">info</span>
-        {hasPin
+        {hintText || (hasPin
           ? 'Drag the pin to fine-tune — the address below updates to match.'
-          : 'Tap the map to drop a pin, or use "Use Current Location" to fill the address automatically.'}
+          : 'Tap the map to drop a pin, or use "Use Current Location" to fill the address automatically.')}
       </p>
       {error && (
         <p className="text-[11.5px] font-bold text-red-500 flex items-center gap-1 ml-1">
