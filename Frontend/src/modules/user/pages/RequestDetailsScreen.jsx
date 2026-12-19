@@ -1,7 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { UserAPI } from '../../../services/api';
-import { playCustomerCashbackCreditedVoice, playNotificationChime } from '../../../utils/voiceUtils';
 
 const TIMELINE_STEPS = [
   "Draft",
@@ -17,38 +16,6 @@ export default function RequestDetailsScreen() {
   const navigate = useNavigate();
   const [request, setRequest] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [verifyInputCode, setVerifyInputCode] = useState('');
-  const [isVerifying, setIsVerifying] = useState(false);
-  const [verifyError, setVerifyError] = useState('');
-  const [verifySuccessMsg, setVerifySuccessMsg] = useState('');
-
-  const handleVerifyCode = async () => {
-    const cleanCode = verifyInputCode.trim().toUpperCase();
-    if (!cleanCode || cleanCode.length < 3) return;
-    setIsVerifying(true);
-    setVerifyError('');
-    try {
-      const res = await UserAPI.verifyCashbackRequestCode(id, cleanCode);
-      if (res.success) {
-        setVerifySuccessMsg('Approved successfully! Cashback credited to your wallet (locked for 24h from bank withdrawal).');
-        setRequest((prev) => ({
-          ...prev,
-          status: 'Approved',
-          lockedUntil: res.data.lockedUntil,
-        }));
-
-        // Audio chime and voice note: "{amount} cashback credited"
-        playNotificationChime('success');
-        const cbAmount = res.data?.cashbackAmount || request?.cashbackAmount || 15;
-        playCustomerCashbackCreditedVoice(cbAmount);
-      }
-    } catch (err) {
-      setVerifyError(err.response?.data?.message || 'Verification failed. Please check the vendor code.');
-    } finally {
-      setIsVerifying(false);
-    }
-  };
-
   useEffect(() => {
     const fetchRequest = async () => {
       try {
@@ -170,67 +137,9 @@ export default function RequestDetailsScreen() {
           </div>
         </div>
 
-        {/* 4-Digit/Character Verification Code Input (For Pending Cash Claims) */}
-        {request.status === 'Pending' && (request.requestType === 'cash_claim' || request.paymentMethod === 'Cash') && (
-          <div className="bg-gradient-to-br from-primary/10 via-white to-primary/5 rounded-2xl p-5 border-2 border-primary/30 shadow-md animate-reveal space-y-4">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-primary text-white flex items-center justify-center shadow-sm">
-                <span className="material-symbols-outlined text-[20px]">pin</span>
-              </div>
-              <div>
-                <h3 className="font-bold text-[16px] text-on-surface leading-tight">Enter 4-Digit Vendor Code</h3>
-                <p className="text-[12px] text-on-surface-variant mt-0.5 leading-snug">
-                  Ask the shopkeeper for the code (e.g. <strong>Z584</strong>) on their app for <strong>instant auto-approval</strong>.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-col sm:flex-row gap-3 items-center">
-              <input
-                type="text"
-                maxLength={4}
-                autoCapitalize="characters"
-                placeholder="Z • • •"
-                value={verifyInputCode}
-                onChange={(e) => {
-                  const val = e.target.value.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 4);
-                  setVerifyInputCode(val);
-                  setVerifyError('');
-                }}
-                className="w-full sm:w-44 h-12 text-center text-[22px] font-black tracking-widest bg-white rounded-xl border border-primary/40 focus:border-primary focus:ring-2 focus:ring-primary/20 outline-none text-on-surface shadow-inner font-mono"
-              />
-              <button
-                disabled={verifyInputCode.length < 3 || isVerifying}
-                onClick={handleVerifyCode}
-                className="w-full sm:flex-1 h-12 rounded-xl bg-primary text-white font-title-md font-bold shadow-md hover:bg-primary/90 active:scale-[0.98] transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer"
-              >
-                {isVerifying ? (
-                  <>
-                    <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                    <span>Verifying...</span>
-                  </>
-                ) : (
-                  <>
-                    <span className="material-symbols-outlined text-[18px]">verified</span>
-                    <span>Verify & Auto-Approve</span>
-                  </>
-                )}
-              </button>
-            </div>
-
-            {verifyError && (
-              <p className="text-red-500 text-[12px] font-bold flex items-center gap-1">
-                <span className="material-symbols-outlined text-[16px]">error</span>
-                <span>{verifyError}</span>
-              </p>
-            )}
-
-            {verifySuccessMsg && (
-              <div className="bg-green-50 border border-green-200 text-green-800 text-[12px] font-medium p-3 rounded-xl flex items-start gap-2">
-                <span className="material-symbols-outlined text-green-600 text-[18px] flex-shrink-0">check_circle</span>
-                <span>{verifySuccessMsg}</span>
-              </div>
-            )}
+        {request.status === 'Pending' && (
+          <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-[12px] text-amber-900 text-left">
+            Cashback is now earned only on orders and store bills, so this request can no longer be approved.
           </div>
         )}
 

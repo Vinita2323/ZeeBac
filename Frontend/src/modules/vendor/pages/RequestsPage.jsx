@@ -1106,14 +1106,7 @@ export default function RequestsPage() {
 
                     <div className="flex gap-2 mt-3">
                       <button
-                        onClick={() => handleRequestAction(req._id, 'Approved')}
-                        disabled={isProcessing}
-                        className="py-1.5 px-3 rounded-lg bg-emerald-600 text-white font-bold text-[11px] cursor-pointer"
-                      >
-                        Approve
-                      </button>
-                      <button
-                        onClick={() => handleRequestAction(req._id, 'Rejected')}
+                        onClick={() => handleRequestAction(req._id, 'Reject')}
                         disabled={isProcessing}
                         className="py-1.5 px-3 rounded-lg bg-rose-600 text-white font-bold text-[11px] cursor-pointer"
                       >

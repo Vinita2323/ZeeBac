@@ -1,7 +1,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { saveFile } from './fileActions';
-import { formatBillAmount, getOrderBill, getOrderStore, PAYMENT_METHOD_LABELS } from './orderBill';
+import { formatBillAmount, getOrderBill, getOrderCashback, getOrderStore, PAYMENT_METHOD_LABELS } from './orderBill';
 
 // Generate Passbook PDF
 export const generatePassbookPDF = (ledgerEntries, vendorName, dateRangeLabel) => {
@@ -404,7 +404,7 @@ export const generateOrderInvoicePDF = (order, customer) => {
   row(`${bill.payableLabel}:`, rs(bill.payable), { bold: true, size: 10.5 });
   if (bill.includedTax > 0) row('GST included in item prices:', rs(bill.includedTax), { size: 8 });
   if (!bill.hasGst) row('GST:', 'Not applicable', { size: 8 });
-  if (order.totalCashbackPoints > 0) row('Zeebac cashback points:', `+${order.totalCashbackPoints}`, { size: 8 });
+  if (getOrderCashback(order) > 0) row('Zeebac cashback points:', `+${getOrderCashback(order)}`, { size: 8 });
 
   saveFile(doc.output('blob'), `Zeebac_Bill_${String(order.orderId || 'Order').replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`);
 };

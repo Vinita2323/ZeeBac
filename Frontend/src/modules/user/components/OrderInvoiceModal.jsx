@@ -2,7 +2,7 @@ import { createPortal } from 'react-dom';
 import useReceiptModal from '../../../hooks/useReceiptModal';
 import { generateOrderInvoicePDF } from '../../../utils/exportUtils';
 import { getOrderGstBreakdown } from '../../../utils/orderGst';
-import { formatBillAmount, getOrderBill, getOrderStore, PAYMENT_METHOD_LABELS } from '../../../utils/orderBill';
+import { formatBillAmount, getOrderBill, getOrderCashback, getOrderStore, PAYMENT_METHOD_LABELS } from '../../../utils/orderBill';
 
 const ITEM_GRID = 'grid grid-cols-[minmax(0,1fr)_2rem_4rem_4.5rem] gap-1.5';
 
@@ -184,7 +184,7 @@ export default function OrderInvoiceModal({ order, customer, onClose }) {
                     <span className="material-symbols-outlined text-[13px] align-middle">redeem</span> ZEEBAC INSTANT REWARD
                   </span>
                   <span className="font-mono font-black text-sm text-purple-700 block">
-                    +{order.totalCashbackPoints} Cashback Points
+                    +{getOrderCashback(order)} Cashback Points
                   </span>
                   <span className="text-[10px] text-purple-800 font-medium block">
                     {order.orderStatus === 'DELIVERED' ? 'Points Credited to Customer Wallet!' : 'Credited after delivery'}

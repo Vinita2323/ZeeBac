@@ -81,7 +81,7 @@ describe('handleRazorpayWebhook', () => {
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: false, message: 'Invalid webhook signature' }));
   });
 
-  it('processes payment.captured for customer online payment and credits cashback', async () => {
+  it('processes payment.captured for customer online payment without cashback', async () => {
     const vendor = await makeVendor();
     const customer = await makeCustomer();
     const paymentId = `pay_${Date.now()}_1`;
@@ -117,19 +117,19 @@ describe('handleRazorpayWebhook', () => {
     expect(res.status).toHaveBeenCalledWith(200);
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: true }));
 
-    // Customer wallet should be credited with ₹50 cashback (10% of ₹500)
+    // Cashback is earned on orders and store bills only
     const customerWallet = await Wallet.findOne({ ownerId: customer._id, ownerType: 'User' });
-    expect(customerWallet.balance).toBe(50);
+    expect(customerWallet.balance).toBe(0);
 
-    // Vendor is credited the ₹500 that reached ZeeBac's account, less ₹50 cashback (1000 + 500 - 50)
+    // Vendor is credited the full ₹500 (1000 + 500)
     const vendorWallet = await Wallet.findOne({ ownerId: vendor._id, ownerType: 'Vendor' });
-    expect(vendorWallet.balance).toBe(1450);
+    expect(vendorWallet.balance).toBe(1500);
 
     // Transaction record created
     const tx = await Transaction.findOne({ 'gateway.gatewayPaymentId': paymentId });
     expect(tx).toBeDefined();
     expect(tx.amount).toBe(500);
-    expect(tx.cashbackAmount).toBe(50);
+    expect(tx.cashbackAmount).toBe(0);
   });
 
   it('handles idempotency gracefully when payment was already processed', async () => {
@@ -210,7 +210,7 @@ describe('handleRazorpayWebhook', () => {
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: true, message: 'Payment failure logged' }));
   });
 
-  it('automatically credits cashback when customer pays via PhonePe UPI without customerId in notes', async () => {
+  it('records a PhonePe payment without cashback when customer pays via UPI without customerId in notes', async () => {
     const vendor = await makeVendor();
     const customerPhone = '9335812345';
     const customer = await makeCustomer(customerPhone);
@@ -251,17 +251,17 @@ describe('handleRazorpayWebhook', () => {
       data: expect.objectContaining({
         type: 'customer_purchase',
         registered: true,
-        cashbackAmount: 50,
+        cashbackAmount: 0,
       }),
     }));
 
-    // Customer wallet credited ₹50
+    // No cashback credited
     const customerWallet = await Wallet.findOne({ ownerId: customer._id, ownerType: 'User' });
-    expect(customerWallet.balance).toBe(50);
+    expect(customerWallet.balance).toBe(0);
 
-    // Vendor credited the ₹500 payment, less ₹50 cashback (1000 + 500 - 50)
+    // Vendor credited the full ₹500 payment (1000 + 500)
     const vendorWallet = await Wallet.findOne({ ownerId: vendor._id, ownerType: 'Vendor' });
-    expect(vendorWallet.balance).toBe(1450);
+    expect(vendorWallet.balance).toBe(1500);
 
     // Approved Transaction created
     const tx = await Transaction.findOne({ 'gateway.gatewayPaymentId': paymentId });
@@ -269,15 +269,10 @@ describe('handleRazorpayWebhook', () => {
     expect(tx.status).toBe('Approved');
     expect(tx.source).toBe('upi_qr_scan');
     expect(tx.customerPhone).toBe(customerPhone);
-    expect(tx.cashbackAmount).toBe(50);
+    expect(tx.cashbackAmount).toBe(0);
 
-    // Notification dispatched to customer: "You received ₹50 cashback from Webhook Store!"
-    expect(sendNotification).toHaveBeenCalledWith(expect.objectContaining({
-      recipientId: customer._id,
-      recipientType: 'customer',
-      title: 'Cashback Received! 💸',
-      message: `You received ₹50 cashback from ${vendor.storeName}!`,
-    }));
+    // No cashback message goes to the customer
+    expect(sendNotification).not.toHaveBeenCalledWith(expect.objectContaining({ recipientId: customer._id }));
   });
 
   it('records payment for vendor with ₹0 cashback when customer is NOT registered in ZeeBac', async () => {
@@ -345,7 +340,7 @@ describe('handleRazorpayWebhook', () => {
     }));
   });
 
-  it('matches customer via Google Pay contact number with +91 prefix and credits cashback', async () => {
+  it('matches customer via Google Pay contact number with +91 prefix, without cashback', async () => {
     const vendor = await makeVendor();
     const customerPhone = '9335899999';
     const customer = await makeCustomer(customerPhone);
@@ -383,13 +378,13 @@ describe('handleRazorpayWebhook', () => {
 
     expect(res.status).toHaveBeenCalledWith(200);
 
-    // Customer wallet credited with ₹30 (10% of ₹300)
+    // No cashback credited
     const customerWallet = await Wallet.findOne({ ownerId: customer._id, ownerType: 'User' });
-    expect(customerWallet.balance).toBe(30);
+    expect(customerWallet.balance).toBe(0);
 
-    // Vendor credited the ₹300 payment, less ₹30 cashback (1000 + 300 - 30)
+    // Vendor credited the full ₹300 payment (1000 + 300)
     const vendorWallet = await Wallet.findOne({ ownerId: vendor._id, ownerType: 'Vendor' });
-    expect(vendorWallet.balance).toBe(1270);
+    expect(vendorWallet.balance).toBe(1300);
   });
 
   describe('claimUpiCashbackByUtr (GPay Backup Flow)', () => {

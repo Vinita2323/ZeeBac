@@ -1129,23 +1129,6 @@ export const UserAPI = {
     return res.data;
   },
   // Create Transaction (Customer pays vendor - Cash)
-  createTransaction: async (data) => {
-    const res = await apiClient.post('/user/transactions', data);
-    return res.data;
-  },
-  // Razorpay Flow
-  createRazorpayOrder: async (amount, vendorZeebacId) => {
-    const res = await apiClient.post('/user/transactions/razorpay/order', { amount, vendorZeebacId });
-    return res.data;
-  },
-  verifyRazorpayAndCreateTransaction: async (data) => {
-    const res = await apiClient.post('/user/transactions/razorpay/verify', data);
-    return res.data;
-  },
-  processWalletPayment: async (data) => {
-    const res = await apiClient.post('/user/pay-via-wallet', data);
-    return res.data;
-  },
   // POS Flow: Claim printed bill QR (ZEEBAC-89214)
   claimPosBill: async (billCode) => {
     const res = await apiClient.post('/pos/claim', { billCode });
@@ -1157,16 +1140,6 @@ export const UserAPI = {
   },
   payPosBillIntent: async (data) => {
     const res = await apiClient.post('/pos/pay-bill-intent', data);
-    return res.data;
-  },
-  // Cash claim OTP verification flow
-  verifyCashbackRequestCode: async (requestId, code) => {
-    const res = await apiClient.post(`/user/cashback-requests/${requestId}/verify-code`, { code });
-    return res.data;
-  },
-  // UPI Flow: Claim cashback via 12-digit UPI Reference ID / UTR (e.g. GPay)
-  claimUpiCashback: async (utr) => {
-    const res = await apiClient.post('/user/transactions/claim-upi-utr', { utr });
     return res.data;
   },
   getNearbyVendors: async (lat, lng, radius = 10000) => {
@@ -1290,14 +1263,6 @@ export const UserAPI = {
     return res.data;
   },
   removeProfilePhoto: async () => (await apiClient.delete('/user/profile/photo')).data,
-  // `data` must be a FormData instance (a real bill photo is now mandatory
-  // and goes through multer, not a base64 string in a JSON body).
-  createCashbackRequest: async (data) => {
-    const res = await apiClient.post('/user/cashback-requests', data, {
-      headers: { 'Content-Type': 'multipart/form-data' }
-    });
-    return res.data;
-  },
   getMyCashbackRequests: async () => {
     const res = await apiClient.get('/user/cashback-requests');
     return res.data;
@@ -1488,6 +1453,8 @@ export const SupportAPI = {
 
 // ── Order & Delivery Service (Direct UPI Intent & Product-Level Cashback) ──
 export const OrderAPI = {
+  // The bill for a cart, priced by the server exactly as the order will be.
+  getQuote: async (data) => (await apiClient.post('/orders/quote', data, { timeout: 8000 })).data,
   verifyRazorpayPayment: async (orderId, data) => (await apiClient.post(`/orders/${orderId}/razorpay/verify`, data)).data,
   getRazorpayCheckout: async (orderId) => (await apiClient.get(`/orders/${orderId}/razorpay/checkout`)).data,
   createOrder: async (data) => {

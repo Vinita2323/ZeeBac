@@ -117,22 +117,16 @@ export default function FindVendorScreen() {
               </div>
 
               <button
-                onClick={() => navigate('/pay-vendor', { state: { vendor: foundVendor } })}
+                onClick={() => navigate('/vendor-detail', { state: { vendor: foundVendor } })}
                 className="w-full h-[48px] rounded-xl bg-primary text-white font-title-md shadow-lg hover:bg-primary/90 active:scale-[0.98] transition-all flex items-center justify-center gap-2 cursor-pointer"
               >
-                <span className="material-symbols-outlined text-[20px]">payments</span>
-                Pay & Earn Cashback
+                <span className="material-symbols-outlined text-[20px]">storefront</span>
+                View Store
               </button>
             </div>
           </div>
         )}
 
-        <div className="mt-8">
-          <p className="text-[11px] font-bold text-on-surface-variant uppercase tracking-wider mb-3">Recent Transactions</p>
-          <p className="text-[13px] text-on-surface-variant/60 text-center py-6">
-            Your recent vendor payments will appear here.
-          </p>
-        </div>
       </main>
     </div>
   );

@@ -724,14 +724,12 @@ export default function VendorDetailScreen() {
               </button>
             </div>
 
-            <button
-              onClick={() => navigate('/pay-vendor', { state: { vendor } })}
-              className="mt-1 w-full md:w-auto md:px-6 md:py-2 py-1.5 px-3 rounded-xl btn-primary-gradient text-white flex items-center justify-center gap-1.5 shadow-xs active:scale-95 transition-all cursor-pointer"
-            >
+            {/* Publicity only: cashback is earned on orders, not from this badge. */}
+            <div className="mt-1 w-full md:w-fit md:px-6 md:py-2 py-1.5 px-3 rounded-xl btn-primary-gradient text-white flex items-center justify-center gap-1.5 shadow-xs">
               <span className="font-display font-black text-[12px] tracking-wide">
                 {vendor.cashbackRate ? `${vendor.cashbackRate}%+ Cashback` : '3%+ Cashback'}
               </span>
-            </button>
+            </div>
 
             {/* Store Points Redemption Capacity Indicator */}
             {vendor.redemptionCapacity && (
@@ -936,18 +934,11 @@ export default function VendorDetailScreen() {
                   {t('No Products Listed Yet')}
                 </h3>
                 <p className="text-[12.5px] text-slate-500 leading-relaxed">
-                  <strong>{vendor.storeName || 'This store'}</strong> {t('has not added products to their online catalog yet. You can still pay at their store counter to earn instant cashback!')}
+                  <strong>{vendor.storeName || 'This store'}</strong> {t('has not added products to their online catalog yet. Please check back soon.')}
                 </p>
               </div>
 
               <div className="pt-2 flex flex-col sm:flex-row gap-2.5 justify-center max-w-xs mx-auto">
-                <button
-                  onClick={() => navigate('/pay-vendor', { state: { vendor } })}
-                  className="w-full py-2.5 px-4 rounded-xl btn-primary-gradient text-white text-[12.5px] font-black inline-flex items-center justify-center gap-1.5 shadow-xs cursor-pointer active:scale-95 transition-all"
-                >
-                  <span className="material-symbols-outlined text-[16px]">qr_code_scanner</span>
-                  <span>Pay Counter with Cashback</span>
-                </button>
                 <button
                   onClick={() => navigate('/shops')}
                   className="w-full py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[12.5px] font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition-all"
@@ -1336,13 +1327,13 @@ export default function VendorDetailScreen() {
           </button>
 
           <button
-            onClick={products.length === 0 && cartItemsCount === 0 ? () => navigate('/pay-vendor', { state: { vendor } }) : handleShopAtStore}
+            onClick={handleShopAtStore}
             className="h-11 lg:w-[210px] rounded-full btn-primary-gradient text-white font-black text-[13px] flex items-center justify-center gap-1.5 shadow-md shadow-primary/25 active:scale-95 transition-all cursor-pointer"
           >
             <span className="material-symbols-outlined text-[18px]">
-              {cartItemsCount > 0 ? 'shopping_bag' : products.length === 0 ? 'qr_code_scanner' : 'storefront'}
+              {cartItemsCount > 0 ? 'shopping_bag' : 'storefront'}
             </span>
-            <span>{cartItemsCount > 0 ? `${t('Cart')} (${cartItemsCount})` : products.length === 0 ? t('Pay Counter') : t('Shop at Store')}</span>
+            <span>{cartItemsCount > 0 ? `${t('Cart')} (${cartItemsCount})` : t('Shop at Store')}</span>
           </button>
         </div>
       </footer>
@@ -1404,17 +1395,8 @@ export default function VendorDetailScreen() {
 
             <div className="pt-2 flex gap-2">
               <button
-                onClick={() => {
-                  setShowShopDetailsModal(false);
-                  navigate('/pay-vendor', { state: { vendor } });
-                }}
-                className="flex-1 py-2.5 rounded-xl btn-primary-gradient text-white font-bold text-xs shadow-xs"
-              >
-                {t('Pay Directly')}
-              </button>
-              <button
                 onClick={() => setShowShopDetailsModal(false)}
-                className="px-4 py-2.5 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs"
+                className="flex-1 px-4 py-2.5 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs"
               >
                 {t('Close')}
               </button>

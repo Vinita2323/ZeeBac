@@ -95,7 +95,9 @@ const hideHandoverCodeUntilDue = (order) => {
   return obj;
 };
 
-export const createOrder = async (req, res) => {
+// With `quoteOnly` it stops after pricing and returns the bill without saving
+// anything, so the cart shows exactly what placing the order will charge.
+const priceOrPlaceOrder = async (req, res, { quoteOnly = false } = {}) => {
   const session = await mongoose.startSession();
   try {
     const {
@@ -454,10 +456,47 @@ export const createOrder = async (req, res) => {
 
     // ── Smart Cashback Issuance Capacity Cap ──
     const effectiveIssuanceCapacity = Math.round(((vendorCapacity.remainingIssuanceCapacity || 0) + pointsToRedeem) * 100) / 100;
+    let cashbackLimitedByStore = false;
     if (totalCashbackPoints > effectiveIssuanceCapacity) {
+      // Share the reduced total across the lines so they still add up to it.
+      const capRatio = Math.max(0, effectiveIssuanceCapacity) / totalCashbackPoints;
       totalCashbackPoints = Math.max(0, effectiveIssuanceCapacity);
       processedItems.forEach((it) => {
-        it.cashbackPoints = Math.min(it.cashbackPoints, totalCashbackPoints);
+        it.cashbackPoints = Math.round(it.cashbackPoints * capRatio * 100) / 100;
+      });
+      cashbackLimitedByStore = true;
+    }
+
+    if (quoteOnly) {
+      return res.status(200).json({
+        success: true,
+        data: {
+          itemTotal,
+          deliveryCharge: safeDelivery,
+          packagingCharge: safePackaging,
+          platformFee,
+          taxAmount: safeTax,
+          includedTaxAmount: charges.includedTaxAmount || 0,
+          tipAmount,
+          grossTotal: totalBillAmount,
+          pointsRedeemed: pointsToRedeem,
+          finalPayableAmount,
+          totalCashbackPoints,
+          cashbackLimitedByStore,
+          items: processedItems.map((it, i) => ({
+            name: it.name,
+            price: it.price,
+            quantity: it.quantity,
+            cashbackPercentage: it.cashbackPercentage,
+            cashbackPoints: it.cashbackPoints,
+            lineTotal: charges.taxLines[i].lineTotal,
+            taxable: charges.taxLines[i].taxableValue,
+            rate: charges.taxLines[i].gstPercentage,
+            tax: Math.round((charges.taxLines[i].taxAmount + charges.taxLines[i].cessAmount) * 100) / 100,
+            addedTax: charges.taxLines[i].addedTax,
+            includedTax: charges.taxLines[i].includedTax,
+          })),
+        },
       });
     }
 
@@ -889,6 +928,11 @@ export const createOrder = async (req, res) => {
     session.endSession();
   }
 };
+
+export const createOrder = (req, res) => priceOrPlaceOrder(req, res);
+
+/** POST /orders/quote — the bill for a cart, priced by the same code that places the order. */
+export const quoteOrder = (req, res) => priceOrPlaceOrder(req, res, { quoteOnly: true });
 
 // ─── 2. Verify Direct UPI Payment (by Customer with 12-digit UTR or Instant Confirm) ───
 export const verifyOrderUpiPayment = async (req, res) => {

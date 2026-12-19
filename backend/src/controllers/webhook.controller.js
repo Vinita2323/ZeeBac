@@ -1,7 +1,6 @@
 import mongoose from 'mongoose';
 import { verifyWebhookSignature } from '../utils/webhook.util.js';
-import { debitWallet, creditWallet, assertGatewayPaymentNotProcessed, DuplicatePaymentError, InsufficientBalanceError, debitVendorCashbackCoins, isBucketedWallet } from '../utils/wallet.util.js';
-import { calculateCashback } from '../utils/cashback.util.js';
+import { creditWallet, assertGatewayPaymentNotProcessed, DuplicatePaymentError, InsufficientBalanceError, isBucketedWallet } from '../utils/wallet.util.js';
 import { claimFirstPurchaseReferralBonus } from '../utils/referral.util.js';
 import { getVendorSubscriptionState } from '../utils/subscription.util.js';
 import { extractCustomerPhoneFromUpi } from '../utils/phone.util.js';
@@ -15,7 +14,6 @@ import PaymentWebhookEvent from '../models/PaymentWebhookEvent.js';
 import UnassignedPayment from '../models/UnassignedPayment.js';
 import { applyCapturedOrderPayment, applyRefundEvent } from '../utils/orderPayment.util.js';
 import { sendNotification } from '../services/notification.service.js';
-import { getIO } from '../socket/socket.js';
 import { activateSubscriptionFromPayment, isSubscriptionOrder } from '../utils/subscriptionActivation.util.js';
 import { fetchVerifiedPaymentAmount } from '../utils/razorpay.util.js';
 import { syncOpenCycleWithPlan } from '../utils/orderUsage.util.js';
@@ -30,7 +28,7 @@ import { syncOpenCycleWithPlan } from '../utils/orderUsage.util.js';
  * 2. In-app Customer online purchase (notes.vendorZeebacId && notes.customerId)
  * 3. Direct counter QR UPI scans (PhonePe, Paytm, Google Pay, BHIM):
  *    - Extracts customer phone from payment.contact or payment.vpa
- *    - If customer registered: auto-credits cashback to Zeebac wallet & sends notification
+ *    - If customer registered: logs the payment against them, with no cashback
  *    - If customer not registered: logs payment for vendor with ₹0 cashback without debiting vendor
  */
 export const handleRazorpayWebhook = async (req, res) => {
@@ -86,7 +84,6 @@ export const handleRazorpayWebhook = async (req, res) => {
 
       const session = await mongoose.startSession();
       let notificationsToSend = [];
-      let socketEventsToEmit = [];
       let result = null;
 
       try {
@@ -204,157 +201,57 @@ export const handleRazorpayWebhook = async (req, res) => {
 
             if (customer) {
               // -------------------------------------------------------------
-              // CASE 1: Customer IS REGISTERED in ZeeBac -> Automatic Cashback
+              // CASE 1: Registered customer. The payment is recorded for both sides with no
+              // cashback: that is earned on orders and store bills only.
               // -------------------------------------------------------------
+              const [txn] = await Transaction.create([{
+                transactionId,
+                customerId: customer._id,
+                customerZeebacId: customer.zeebacId,
+                customerPhone: customer.phone,
+                customerName: customer.name,
+                vendorId: vendor._id,
+                vendorZeebacId: vendor.zeebacId,
+                vendorName: vendor.storeName,
+                vendorCategory: vendor.category,
+                amount: verifiedAmount,
+                cashbackPercent: 0,
+                cashbackAmount: 0,
+                type: 'qr_cashback',
+                initiatedBy: 'customer',
+                source: 'upi_qr_scan',
+                status: 'Approved',
+                paymentMethod: safePaymentMethod,
+                gateway: { gatewayName: 'Razorpay', gatewayOrderId: orderId, gatewayPaymentId: paymentId, utr },
+              }], { session });
+
+              // The referral first-purchase rule is unchanged: it never applied while the
+              // store's subscription blocked cashback or the store offered none.
               const vendorWallet = await Wallet.findOne({ ownerId: vendor._id, ownerType: 'Vendor' }).session(session);
-              const vendorBalance = vendorWallet ? (vendorWallet.balance || 0) : 0;
-              const subState = getVendorSubscriptionState(vendor, vendorBalance);
-              const cashbackRate = vendor.cashbackRate || 0;
-              let cashbackAmount = calculateCashback(verifiedAmount, cashbackRate);
-              let canGiveCashback = !subState.cashbackBlocked && cashbackAmount > 0;
-
-              if (canGiveCashback) {
-                // Fund cashback from the store's coins (earned, then purchased); stops at zero coins.
-                const funded = await debitVendorCashbackCoins({
-                  session,
-                  vendorId: vendor._id,
-                  ownerZeebacId: vendor.zeebacId,
-                  amount: cashbackAmount,
-                  category: 'cashback',
-                  description: `Cashback paid to customer ${customer.name || customer.phone} (Webhook ${paymentId})`,
-                });
-                cashbackAmount = funded.amount;
-                canGiveCashback = cashbackAmount > 0;
-              }
-
-              if (canGiveCashback) {
-
-                // Credit customer wallet with cashback
-                await creditWallet({
-                  session,
-                  ownerId: customer._id,
-                  ownerType: 'User',
-                  ownerZeebacId: customer.zeebacId,
-                  amount: cashbackAmount,
-                  category: 'cashback',
-                  description: `Cashback earned at ${vendor.storeName} (Webhook ${paymentId})`,
-                });
-
-                // Create Approved Transaction
-                const [txn] = await Transaction.create([{
-                  transactionId,
-                  customerId: customer._id,
-                  customerZeebacId: customer.zeebacId,
-                  customerPhone: customer.phone,
-                  customerName: customer.name,
-                  vendorId: vendor._id,
-                  vendorZeebacId: vendor.zeebacId,
-                  vendorName: vendor.storeName,
-                  vendorCategory: vendor.category,
-                  amount: verifiedAmount,
-                  cashbackPercent: cashbackRate,
-                  cashbackAmount,
-                  type: 'qr_cashback',
-                  initiatedBy: 'customer',
-                  source: 'upi_qr_scan',
-                  status: 'Approved',
-                  paymentMethod: safePaymentMethod,
-                  gateway: { gatewayName: 'Razorpay', gatewayOrderId: orderId, gatewayPaymentId: paymentId, utr },
-                }], { session });
-
-                // Trigger referral first purchase bonus
+              const subState = getVendorSubscriptionState(vendor, vendorWallet?.balance || 0);
+              if (!subState.cashbackBlocked && Number(vendor.cashbackRate) > 0) {
                 await claimFirstPurchaseReferralBonus({ session, customer });
-
-                // Queue Customer Notification
-                notificationsToSend.push({
-                  recipientId: customer._id,
-                  recipientType: 'customer',
-                  fcmTokens: customer.fcmTokens || [],
-                  type: 'credit',
-                  title: 'Cashback Received! 💸',
-                  message: `You received ₹${cashbackAmount} cashback from ${vendor.storeName}!`,
-                  icon: 'account_balance_wallet',
-                  referenceId: txn._id,
-                  referenceType: 'transaction',
-                });
-
-                // Queue Vendor Notification
-                notificationsToSend.push({
-                  recipientId: vendor._id,
-                  recipientType: 'vendor',
-                  fcmTokens: vendor.fcmTokens || [],
-                  type: 'credit',
-                  title: 'Payment Received',
-                  message: `₹${verifiedAmount} payment received via UPI from ${customer.name || customer.phone}. ₹${cashbackAmount} cashback given.`,
-                  icon: 'payments',
-                  referenceId: txn._id,
-                  referenceType: 'transaction',
-                });
-
-                // Queue Real-time Socket Event
-                socketEventsToEmit.push({
-                  room: `user_${customer._id}`,
-                  event: 'wallet_updated',
-                  data: {
-                    balanceCredit: cashbackAmount,
-                    message: `You received ₹${cashbackAmount} cashback from ${vendor.storeName}!`,
-                    transactionId,
-                  },
-                });
-
-                result = {
-                  type: 'customer_purchase',
-                  registered: true,
-                  transactionId,
-                  cashbackAmount,
-                  customerPhone: customer.phone,
-                };
-              } else {
-                // Customer registered, but cashback blocked (vendor wallet 0 or subscription expired)
-                logger.warn(`[Razorpay Webhook] Cashback blocked for payment ${paymentId}: ${subState.cashbackBlockedReason || 'insufficient balance'}`);
-
-                const [txn] = await Transaction.create([{
-                  transactionId,
-                  customerId: customer._id,
-                  customerZeebacId: customer.zeebacId,
-                  customerPhone: customer.phone,
-                  customerName: customer.name,
-                  vendorId: vendor._id,
-                  vendorZeebacId: vendor.zeebacId,
-                  vendorName: vendor.storeName,
-                  vendorCategory: vendor.category,
-                  amount: verifiedAmount,
-                  cashbackPercent: 0,
-                  cashbackAmount: 0,
-                  type: 'qr_cashback',
-                  initiatedBy: 'customer',
-                  source: 'upi_qr_scan',
-                  status: 'Approved',
-                  flagReason: subState.cashbackBlockedReason || 'Cashback blocked due to vendor subscription or balance',
-                  paymentMethod: safePaymentMethod,
-                  gateway: { gatewayName: 'Razorpay', gatewayOrderId: orderId, gatewayPaymentId: paymentId, utr },
-                }], { session });
-
-                notificationsToSend.push({
-                  recipientId: vendor._id,
-                  recipientType: 'vendor',
-                  fcmTokens: vendor.fcmTokens || [],
-                  type: 'system',
-                  title: 'Cashback Blocked',
-                  message: `₹${verifiedAmount} payment received from ${customer.phone}, but cashback was blocked: ${subState.cashbackBlockedReason || 'Insufficient balance'}. Please recharge your wallet.`,
-                  icon: 'warning',
-                  referenceId: txn._id,
-                  referenceType: 'transaction',
-                });
-
-                result = {
-                  type: 'customer_purchase',
-                  registered: true,
-                  transactionId,
-                  cashbackAmount: 0,
-                  reason: subState.cashbackBlockedReason,
-                };
               }
+
+              notificationsToSend.push({
+                recipientId: vendor._id,
+                recipientType: 'vendor',
+                fcmTokens: vendor.fcmTokens || [],
+                type: 'credit',
+                title: 'Payment Received',
+                message: `₹${verifiedAmount} payment received via UPI from ${customer.name || customer.phone}.`,
+                icon: 'payments',
+                referenceId: txn._id,
+                referenceType: 'transaction',
+              });
+
+              result = {
+                type: 'customer_purchase',
+                registered: true,
+                transactionId,
+                cashbackAmount: 0,
+                customerPhone: customer.phone,
+              };
             } else {
               // -------------------------------------------------------------
               // CASE 2: Customer NOT REGISTERED in ZeeBac
@@ -410,22 +307,13 @@ export const handleRazorpayWebhook = async (req, res) => {
           }
         });
 
-        // 3. Post-Transaction Notification & Socket Broadcasts
+        // 3. Post-Transaction Notifications
         for (const notif of notificationsToSend) {
           try {
             await sendNotification(notif);
           } catch (err) {
             logger.error(`[Razorpay Webhook] Notification failed: ${err.message}`);
           }
-        }
-
-        try {
-          const io = getIO();
-          for (const ev of socketEventsToEmit) {
-            io.to(ev.room).emit(ev.event, ev.data);
-          }
-        } catch {
-          // Socket.io might not be initialized in certain environments (e.g. testing)
         }
 
         logger.info(`[Razorpay Webhook] Successfully processed payment ${paymentId}`);

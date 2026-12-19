@@ -2301,7 +2301,7 @@ function PendingAuditsSubView({ onBack, onSelectRequest, t }) {
             </div>
             <h3 className="font-semibold text-sm text-on-surface">{filter === 'pending' ? (t ? t('No Pending Requests Found') : 'No Pending Requests Found') : (t ? t('No Requests Found') : 'No Requests Found')}</h3>
             <p className="text-xs text-on-surface-variant max-w-xs mx-auto leading-relaxed">
-              {t ? t('When you pay cash at merchant stores or upload bill receipts, your cashback requests will appear here for audit tracking.', 'When you pay cash at merchant stores or upload bill receipts, your cashback requests will appear here for audit tracking.') : 'When you pay cash at merchant stores or upload bill receipts, your cashback requests will appear here for audit tracking.'}
+              {t ? t('Your earlier cashback requests appear here. Cashback is now earned on orders and store bills.', 'Your earlier cashback requests appear here. Cashback is now earned on orders and store bills.') : 'Your earlier cashback requests appear here. Cashback is now earned on orders and store bills.'}
             </p>
           </div>
         ) : (

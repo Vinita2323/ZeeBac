@@ -136,7 +136,7 @@ export default function VendorQRModal({ isOpen, onClose }) {
                 canUseQr &&
                 shareImage(qrImageUrl, {
                   title: `${currentUser?.storeName || 'ZeeBac Store'} QR`,
-                  text: `Pay at ${currentUser?.storeName || 'my store'} (${zeebacId}) to earn instant cashback!`,
+                  text: `Shop at ${currentUser?.storeName || 'my store'} (${zeebacId}) on Zeebac and earn cashback on your orders!`,
                   filename: `Zeebac_Counter_QR_${zeebacId}.png`,
                 })
               }

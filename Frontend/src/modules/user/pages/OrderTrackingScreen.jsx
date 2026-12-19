@@ -4,7 +4,7 @@ import { OrderAPI } from '../../../services/api';
 import useAuthStore from '../../../store/useAuthStore';
 import useCartStore from '../../../store/useCartStore';
 import { getOrderGstBreakdown, getOrderGstLabel } from '../../../utils/orderGst';
-import { getOrderStore } from '../../../utils/orderBill';
+import { getOrderCashback, getOrderStore } from '../../../utils/orderBill';
 import { getSocket } from '../../../services/socket';
 import { computeDeliveryEta } from '../../../utils/deliveryEta';
 import { playNotificationChime } from '../../../utils/voiceUtils';
@@ -689,7 +689,7 @@ export default function OrderTrackingScreen() {
                   {isDelivered ? 'Points Credited to Zeebac Wallet' : 'Decided Product Cashback Reward'}
                 </p>
                 <p className="font-display font-black text-[24px] text-primary">
-                  +{order.totalCashbackPoints} Zeebac Points
+                  +{formatCurrency(getOrderCashback(order))} Zeebac Points
                 </p>
                 <p className="text-[11px] text-slate-600">
                   {isDelivered

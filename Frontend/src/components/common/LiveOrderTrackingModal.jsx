@@ -703,7 +703,7 @@ export default function LiveOrderTrackingModal({ order, onClose, variant = 'cust
             </div>
             <div className="min-w-0 flex-1">
               <h4 className="font-bold text-[13px] text-slate-900 leading-tight">
-                You've won ₹{currentOrder.totalCashbackPoints || 50} Zeebac Cashback
+                You've won ₹{currentOrder.cashbackIssued ?? currentOrder.totalCashbackPoints ?? 0} Zeebac Cashback
               </h4>
               <p className="text-[11px] text-slate-500 mt-0.5">
                 Automatically credited to your Zeebac wallet for subsequent orders and vouchers.

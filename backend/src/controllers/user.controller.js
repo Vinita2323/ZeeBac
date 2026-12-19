@@ -260,7 +260,7 @@ export const lookupVendorById = async (req, res) => {
     }
 
     const vendor = await Vendor.findOne(vendorFilter)
-      .select('zeebacId storeName businessType category subCategory customCategories cashbackRate phone address storeLogo profilePic storeCoverImage storeImages isStoreOpen description operatingHours businessHours stats socialLinks subscription shopType location deliverySettings cashbackIssued cashbackRedeemed additionalRedemptionLimit');
+      .select('zeebacId storeName businessType category subCategory customCategories cashbackRate phone address storeLogo profilePic storeCoverImage storeImages isStoreOpen description operatingHours businessHours stats socialLinks subscription shopType location deliverySettings cashbackIssued cashbackRedeemed additionalRedemptionLimit cashbackCoins initialIssuanceLimit gstNumber');
 
     if (!vendor) {
       return res.status(404).json({ success: false, message: 'No verified vendor found with this ID or phone.' });
@@ -306,6 +306,8 @@ export const lookupVendorById = async (req, res) => {
     // A seller without a valid GSTIN must not collect GST separately, so the
     // cart shows no tax line for their store at all.
     vendorObj.gstRegistered = isGstRegistered(vendor);
+    // Only needed for the check above; the number itself is not sent to customers.
+    delete vendorObj.gstNumber;
     vendorObj.platformFee = { fixed: pricing.platformFeeFixed, percent: pricing.platformFeePercent };
     vendorObj.deliverySettings = {
       ...(vendorObj.deliverySettings || {}),

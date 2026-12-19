@@ -23,10 +23,6 @@ export default function WalletScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [subView, setSubView] = useState(location.state?.subView || null); // 'cashout' | 'perks' | 'recharge' | 'addFunds'
   const [withdrawals, setWithdrawals] = useState([]);
-  const [showUtrModal, setShowUtrModal] = useState(false);
-  const [utrInput, setUtrInput] = useState('');
-  const [utrError, setUtrError] = useState('');
-  const [isClaimingUtr, setIsClaimingUtr] = useState(false);
   const [showLoanModal, setShowLoanModal] = useState(false);
 
   useEffect(() => {
@@ -98,31 +94,6 @@ export default function WalletScreen() {
       }).catch(console.error);
     }
   }, [subView]);
-
-  const handleClaimUtr = async () => {
-    if (!utrInput.trim() || isClaimingUtr) return;
-    setIsClaimingUtr(true);
-    setUtrError('');
-    try {
-      const res = await UserAPI.claimUpiCashback(utrInput.trim());
-      if (res.success) {
-        useAuthStore.getState().updateBalance(res.data.newWalletBalance);
-        setShowUtrModal(false);
-        navigate('/transaction-success', {
-          state: {
-            vendorName: res.data.vendorName,
-            amount: res.data.amount,
-            cashback: res.data.cashbackEarned,
-            transactionId: res.data.transactionId,
-          }
-        });
-      }
-    } catch (err) {
-      setUtrError(err.response?.data?.message || err.message || 'No payment found matching this UPI UTR.');
-    } finally {
-      setIsClaimingUtr(false);
-    }
-  };
 
   if (subView === 'addFunds') {
     return (
@@ -327,68 +298,6 @@ export default function WalletScreen() {
             </div>
           )}
         </div>
-
-        {/* UTR Claim Modal */}
-        {showUtrModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-reveal">
-            <div className="bg-white w-full max-w-[340px] rounded-3xl p-5 shadow-2xl relative text-left">
-              <button
-                onClick={() => setShowUtrModal(false)}
-                className="absolute top-4 right-4 w-8 h-8 flex items-center justify-center rounded-full bg-surface-container hover:bg-surface-container-high transition-colors text-on-surface-variant cursor-pointer"
-              >
-                <span className="material-symbols-outlined text-[20px]">close</span>
-              </button>
-
-              <div className="w-11 h-11 rounded-2xl bg-primary/10 text-primary flex items-center justify-center mb-3">
-                <span className="material-symbols-outlined text-[24px]">receipt_long</span>
-              </div>
-
-              <h3 className="font-display font-bold text-[18px] text-on-surface leading-tight">{t('Claim UPI Cashback')}</h3>
-              <p className="text-[12px] text-on-surface-variant mt-1 mb-4 leading-relaxed">
-                {t("If Google Pay or your UPI app didn't share your contact number, enter the 12-digit UPI Reference No. (UTR) from your payment receipt to claim your cashback!")}
-              </p>
-
-              <div className="space-y-3">
-                <div>
-                  <label className="text-[11px] font-bold text-on-surface-variant uppercase tracking-wider block mb-1">
-                    {t('12-Digit UPI Ref No. / UTR')}
-                  </label>
-                  <input
-                    autoFocus
-                    type="text"
-                    value={utrInput}
-                    onChange={(e) => { setUtrInput(e.target.value.trim()); setUtrError(''); }}
-                    onKeyDown={(e) => e.key === 'Enter' && handleClaimUtr()}
-                    placeholder="e.g. 425512345678"
-                    className="w-full h-12 px-4 bg-[#f3f4f6] rounded-xl outline-none border-2 border-transparent focus:border-primary text-[15px] font-bold text-on-surface tracking-wider transition-all"
-                  />
-                </div>
-
-                {utrError && (
-                  <p className="text-red-500 text-[11px] font-medium flex items-center gap-1">
-                    <span className="material-symbols-outlined text-[14px]">error</span>
-                    {utrError}
-                  </p>
-                )}
-
-                <button
-                  onClick={handleClaimUtr}
-                  disabled={!utrInput.trim() || isClaimingUtr}
-                  className="w-full py-3 bg-primary text-white rounded-xl font-bold text-[13px] flex items-center justify-center gap-1.5 shadow-md active:scale-95 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {isClaimingUtr ? (
-                    <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                  ) : (
-                    <>
-                      <span className="material-symbols-outlined text-[18px]">redeem</span>
-                      {t('Verify & Claim Cashback')}
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
 
       </main>
 

@@ -1638,13 +1638,6 @@ export default function DashboardPage() {
                       >
                         {t('Reject')}
                       </button>
-                      <button
-                        disabled={isProcessing}
-                        onClick={() => handleRequestAction(req._id, 'Approve')}
-                        className="flex-1 h-9 rounded-xl bg-gradient-to-r from-[#16082f] to-[#6000da] hover:opacity-95 text-white font-bold text-[12px] active:scale-95 transition-all disabled:opacity-50 cursor-pointer shadow-xs"
-                      >
-                        {t('Approve')}
-                      </button>
                     </div>
                   </div>
                 </div>

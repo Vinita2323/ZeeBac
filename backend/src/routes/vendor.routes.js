@@ -186,7 +186,17 @@ router.post('/bank-account/lookup-upi', searchLimiter, lookupVendorUpi);
 
 // Cashback Requests (Phase 4 Approvals)
 router.get('/requests/pending', requireApprovedVendor, getPendingRequests);
-router.post('/requests/:id/respond', requireApprovedVendor, respondToCashbackRequest);
+// Cashback comes from orders and store bills only, so an old request can still be
+// rejected but no longer approved.
+const refuseCashbackApproval = (req, res, next) =>
+  req.body?.action === 'Approve'
+    ? res.status(410).json({
+        success: false,
+        code: 'CASHBACK_CLAIMS_REMOVED',
+        message: 'Cashback requests can no longer be approved. Please create a store bill for the customer instead.',
+      })
+    : next();
+router.post('/requests/:id/respond', requireApprovedVendor, refuseCashbackApproval, respondToCashbackRequest);
 router.post('/requests/:id/hold', requireApprovedVendor, holdCashbackTransaction);
 router.post('/requests/:id/unhold', requireApprovedVendor, unholdCashbackTransaction);
 

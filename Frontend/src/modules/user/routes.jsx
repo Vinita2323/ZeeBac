@@ -1,20 +1,17 @@
-import { Routes, Route, Outlet, useLocation } from 'react-router-dom';
+import { Routes, Route, Navigate, Outlet, useLocation } from 'react-router-dom';
 import SplashScreen from './pages/SplashScreen';
 import LocationPermissionScreen from './pages/LocationPermissionScreen';
 import HomeScreen from './pages/HomeScreen';
 import ExploreScreen from './pages/ExploreScreen';
 import VendorDetailScreen from './pages/VendorDetailScreen';
 import ProductDetailScreen from './pages/ProductDetailScreen';
-import CreateTransactionScreen from './pages/CreateTransactionScreen';
 import TransactionSuccessScreen from './pages/TransactionSuccessScreen';
 import WalletScreen from './pages/WalletScreen';
 import WalletPassbookScreen from './pages/WalletPassbookScreen';
-import RequestCashbackScreen from './pages/RequestCashbackScreen';
 import RequestDetailsScreen from './pages/RequestDetailsScreen';
 import ProfileScreen from './pages/ProfileScreen';
 import ScanQRScreen from './pages/ScanQRScreen';
 import FindVendorScreen from './pages/FindVendorScreen';
-import PayVendorScreen from './pages/PayVendorScreen';
 import ChatScreen from './pages/ChatScreen';
 import ApplyLoanScreen from './pages/ApplyLoanScreen';
 import NotificationsScreen from './pages/NotificationsScreen';
@@ -40,21 +37,22 @@ export default function UserRoutes() {
         <Route path="/vendor-detail" element={<VendorDetailScreen />} />
         <Route path="/product/:productId" element={<ProductDetailScreen />} />
         <Route path="/chat" element={<ChatScreen />} />
-        <Route path="/create-transaction" element={<CreateTransactionScreen />} />
+        <Route path="/create-transaction" element={<Navigate to="/home" replace />} />
         <Route path="/transaction-success" element={<TransactionSuccessScreen />} />
         <Route path="/wallet" element={<WalletScreen />} />
         <Route path="/passbook" element={<WalletPassbookScreen />} />
         <Route path="/wallet/passbook" element={<WalletPassbookScreen />} />
         <Route path="/bills" element={<WalletPassbookScreen initialTab="Bills" />} />
         <Route path="/invoices" element={<WalletPassbookScreen initialTab="Bills" />} />
-        <Route path="/request-cashback" element={<RequestCashbackScreen />} />
+        <Route path="/request-cashback" element={<Navigate to="/home" replace />} />
         <Route path="/request/:id" element={<RequestDetailsScreen />} />
         <Route path="/profile" element={<ProfileScreen />} />
         <Route path="/profile/:section" element={<ProfileScreen />} />
         <Route path="/refer-earn" element={<ProfileScreen forcedSection="refer-earn" />} />
         <Route path="/scan" element={<ScanQRScreen />} />
         <Route path="/find-vendor" element={<FindVendorScreen />} />
-        <Route path="/pay-vendor" element={<PayVendorScreen />} />
+        {/* Paying a store directly was removed; old links go home. */}
+        <Route path="/pay-vendor" element={<Navigate to="/home" replace />} />
         <Route path="/apply-loan" element={<ApplyLoanScreen />} />
         <Route path="/bnpl" element={<BnplScreen />} />
         <Route path="/cart" element={<CartScreen />} />

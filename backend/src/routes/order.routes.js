@@ -1,6 +1,7 @@
 import express from 'express';
 import {
   createOrder,
+  quoteOrder,
   verifyOrderUpiPayment,
   assignRider,
   updateOrderStatus,
@@ -28,6 +29,7 @@ const router = express.Router();
 
 // ── Customer Order Routes ──
 router.post('/', protect, requireRole('customer'), createOrder);
+router.post('/quote', protect, requireRole('customer'), quoteOrder);
 router.get('/my-orders', protect, requireRole('customer'), getMyCustomerOrders);
 router.post('/:orderId/feedback', protect, requireRole('customer'), submitOrderFeedback);
 router.post('/:orderId/verify-upi', protect, verifyOrderUpiPayment);

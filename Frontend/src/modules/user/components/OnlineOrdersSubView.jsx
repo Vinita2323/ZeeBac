@@ -18,7 +18,7 @@ const isAwaitingPayment = (order) =>
   UNPAID_METHODS.includes(order?.paymentMethod) &&
   order?.paymentStatus !== 'PAID' &&
   !['DELIVERED', 'CANCELLED'].includes(order?.orderStatus);
-import { getOrderStore } from '../../../utils/orderBill';
+import { getOrderCashback, getOrderStore } from '../../../utils/orderBill';
 import { getSocket } from '../../../services/socket';
 import {
   playNotificationChime,
@@ -670,9 +670,9 @@ export default function OnlineOrdersSubView({ onBack, t = (k, d) => d || k }) {
                           <span className="font-display font-black text-[14.5px] text-slate-900 block leading-tight">
                             ₹{order.finalPayableAmount ?? order.totalAmount}
                           </span>
-                          {Number(order.totalCashbackPoints) > 0 && (
+                          {getOrderCashback(order) > 0 && (
                             <span className="text-[9.5px] font-black text-purple-700 bg-purple-50 px-1.5 py-0.2 rounded inline-block">
-                              +{order.totalCashbackPoints} Pts
+                              +{getOrderCashback(order)} Pts
                             </span>
                           )}
                         </div>

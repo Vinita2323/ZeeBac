@@ -5,9 +5,6 @@ import {
   sendUserBankOtp,
   updateLinkedAccount,
   lookupVendorById, 
-  createCustomerTransaction,
-  createRazorpayOrder,
-  verifyRazorpayAndCreateTransaction,
   searchVendors,
   getCategories,
   getVendorsByCategory,
@@ -18,10 +15,8 @@ import {
   updateUserProfile,
   uploadProfilePhoto,
   removeProfilePhoto,
-  createCashbackRequest,
   getMyCashbackRequests,
   getCashbackRequestById,
-  verifyCashbackRequestCode,
   getVendorProducts,
   getProductDetail,
   getNearbyVendors,
@@ -30,9 +25,7 @@ import {
   getUserWithdrawals,
   getRewardData,
   claimScratchCard,
-  processWalletPayment,
   getMyQrToken,
-  claimUpiCashbackByUtr,
   setupSecurityPin,
   toggleBiometricSecurity,
   verifySecurityPin,
@@ -105,8 +98,19 @@ router.get('/vendors/:vendorId/promotions', getVendorPromotions);
 // Vendor Lookup (for QR Scan / Manual Search)
 router.get('/vendors/:query', lookupVendorById);
 
-// Customer Transaction (Core Payment Engine - For Cash)
-router.post('/transactions', createCustomerTransaction);
+// Paying a store directly from the app (cash claim, Razorpay, wallet) was removed:
+// cashback is earned on orders and store bills only. Older app builds still call
+// these, so they get a clear answer instead of a 404.
+const directPayRemoved = (req, res) =>
+  res.status(410).json({
+    success: false,
+    code: 'DIRECT_PAY_REMOVED',
+    message: 'Paying a store directly is no longer available. Please order from the store page.',
+  });
+router.post('/transactions', directPayRemoved);
+router.post('/transactions/razorpay/order', directPayRemoved);
+router.post('/transactions/razorpay/verify', directPayRemoved);
+router.post('/pay-via-wallet', directPayRemoved);
 
 // Wallet & Passbook (Phase 4D)
 router.get('/wallet', getMyWallet);
@@ -133,21 +137,20 @@ router.post('/security/setup-pin', pinLimiter, setupSecurityPin);
 router.post('/security/toggle-biometric', toggleBiometricSecurity);
 router.post('/security/verify-pin', pinLimiter, verifySecurityPin);
 
-// Razorpay Flow (For UPI/Cards)
-router.post('/transactions/razorpay/order', createRazorpayOrder);
-router.post('/transactions/razorpay/verify', verifyRazorpayAndCreateTransaction);
-
-// Claim Cashback via 12-digit UPI Reference ID / UTR (GPay Backup)
-router.post('/transactions/claim-upi-utr', claimUpiCashbackByUtr);
-
-// Wallet Payment (Phase 9)
-router.post('/pay-via-wallet', processWalletPayment);
+// Cashback comes from orders and store bills only: no UTR claims, no bill-photo requests.
+const cashbackClaimsRemoved = (req, res) =>
+  res.status(410).json({
+    success: false,
+    code: 'CASHBACK_CLAIMS_REMOVED',
+    message: 'Cashback is now earned only on orders and store bills.',
+  });
+router.post('/transactions/claim-upi-utr', cashbackClaimsRemoved);
 
 // Cashback Requests (Phase 4E)
-router.post('/cashback-requests', upload.single('billImg'), createCashbackRequest);
+router.post('/cashback-requests', cashbackClaimsRemoved);
 router.get('/cashback-requests', getMyCashbackRequests);
 router.get('/cashback-requests/:id', getCashbackRequestById);
-router.post('/cashback-requests/:id/verify-code', verifyCashbackRequestCode);
+router.post('/cashback-requests/:id/verify-code', cashbackClaimsRemoved);
 
 // Referrals (Phase 8)
 router.get('/referrals', getMyReferrals);

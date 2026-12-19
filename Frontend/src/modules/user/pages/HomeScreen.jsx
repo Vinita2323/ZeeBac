@@ -668,25 +668,6 @@ export default function HomeScreen() {
         </div>
         )}
 
-        {/* Upload Bill Banner (Flow 1 Banner) */}
-        {/* <div 
-          onClick={() => navigate('/request-cashback')}
-          className="bg-gradient-to-r from-[#16082f] via-[#3b0764] to-[#6000da] rounded-2xl p-4 text-white shadow-md cursor-pointer hover:shadow-lg transition-all active:scale-[0.98] flex items-center justify-between"
-        >
-          <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-full bg-white/20 backdrop-blur-md flex items-center justify-center text-white flex-shrink-0">
-              <span className="material-symbols-outlined text-[24px]">receipt_long</span>
-            </div>
-            <div className="text-left">
-              <p className="text-[13px] font-extrabold text-white leading-tight">Claim Cashback on Cash Bills</p>
-              <p className="text-[10px] text-white/80 font-medium mt-0.5">Upload receipt photo & earn instant rewards</p>
-            </div>
-          </div>
-          <button className="px-3.5 py-2 bg-white text-[#6000da] rounded-xl font-extrabold text-[11px] shadow-sm hover:bg-white/90 whitespace-nowrap">
-            Upload
-          </button>
-        </div> */}
-
         {/* Recently Visited */}
         {recentVendors.length > 0 && (
           <div className="space-y-2">

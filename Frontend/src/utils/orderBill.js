@@ -28,12 +28,16 @@ export const getOrderBill = (order) => {
     charges,
     includedTax: r2(order.includedTaxAmount),
     hasGst: order.taxAmount > 0 || order.includedTaxAmount > 0,
-    total: r2(order.totalAmount ?? payable + points),
+    // order.totalAmount is the items only, without GST or fees.
+    total: r2(payable + points),
     points,
     payable,
     payableLabel: ['PAID', 'REFUNDED'].includes(order.paymentStatus) ? 'Amount Paid' : 'Amount Payable',
   };
 };
+
+/** Cashback on an order: what was actually credited once settled, else what was promised. */
+export const getOrderCashback = (order) => r2(order?.cashbackIssued ?? order?.totalCashbackPoints);
 
 export const PAYMENT_METHOD_LABELS = {
   CASH: 'Cash',

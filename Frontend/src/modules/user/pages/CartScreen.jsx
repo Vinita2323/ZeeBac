@@ -71,6 +71,7 @@ export default function CartScreen() {
     gstRegistered: true,
     platformFeeFixed: 0,
     platformFeePercent: 0,
+    redemptionCapacity: null,
   });
 
   // Saved Delivery Addresses (Zomato-style step-by-step management)
@@ -317,6 +318,7 @@ export default function CartScreen() {
             gstRegistered: v.gstRegistered !== false,
             platformFeeFixed: Number(v.platformFee?.fixed ?? 0),
             platformFeePercent: Number(v.platformFee?.percent ?? 0),
+            redemptionCapacity: v.redemptionCapacity || null,
           });
         }
       } catch (e) {
@@ -391,13 +393,71 @@ export default function CartScreen() {
   const selectedSavedAddress = savedAddresses.find((a) => a._id === selectedAddressId) || savedAddresses[0] || null;
 
   // ── Financial Calculations (Zomato Breakdown) ──
-  const itemTotal = totalAmount;
   const isPickup = fulfillmentType === 'pickup';
+
+  // Rider Tip State (100% passed to delivery partner)
+  const [riderTip, setRiderTip] = useState(0);
+  const [customTipInput, setCustomTipInput] = useState('');
+  const [showCustomTipInput, setShowCustomTipInput] = useState(false);
+  const safeTip = !isPickup && riderTip > 0 ? Number(riderTip) : 0;
+
+  // Points redemption (1 Point = ₹1) capped to store remaining redemption limit
+  const [usePoints, setUsePoints] = useState(false);
+  // Server enforces the same minimum (RewardConfig.minRedeemablePoints, default 100).
+  const MIN_REDEEMABLE_POINTS = 100;
+  const meetsMinRedeem = walletBalance >= MIN_REDEEMABLE_POINTS;
+
+  // The bill comes from the server, priced by the same code that places the order,
+  // so the cart and the order cannot disagree on price, GST or cashback. The sums
+  // below are only the fallback while a quote is loading or unavailable.
+  const quoteKey =
+    hasResolvedVendor && currentUser && items.length > 0
+      ? JSON.stringify({
+          vendorZeebacId: vendor.zeebacId || vendor._id,
+          fulfillmentType,
+          tipAmount: safeTip,
+          redeemPoints: usePoints && meetsMinRedeem ? walletBalance : 0,
+          items: items.map((item) => ({
+            productId: item._id || item.id,
+            name: item.name,
+            price: item.price,
+            quantity: item.quantity,
+            cashbackPercentage: item.cashbackPercentage,
+            gstPercentage: item.gstPercentage,
+            variantId: item.variantId || null,
+            variant: item.variant || '',
+          })),
+        })
+      : null;
+  const [quoteResult, setQuoteResult] = useState({ key: null, data: null });
+  useEffect(() => {
+    if (!quoteKey) return undefined;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      let data = null;
+      try {
+        const res = await OrderAPI.getQuote(JSON.parse(quoteKey));
+        if (res.success) data = res.data;
+      } catch (e) {
+        console.warn('Could not load the cart bill from the server, using local totals', e);
+      }
+      if (!cancelled) setQuoteResult({ key: quoteKey, data });
+    }, 200);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [quoteKey]);
+  // A quote for an earlier version of the cart is never shown.
+  const quote = quoteKey && quoteResult.key === quoteKey ? quoteResult.data : null;
+  const isQuoting = Boolean(quoteKey) && quoteResult.key !== quoteKey;
+
+  const itemTotal = quote?.itemTotal ?? totalAmount;
   // Mirrors backend utils/orderPricing.util.js: delivery/platform fee/GST by admin, packaging by seller
   const qualifiesForFreeDelivery =
     isPickup || (storeDeliveryConfig.freeDeliveryAbove > 0 && itemTotal >= storeDeliveryConfig.freeDeliveryAbove);
-  const deliveryFee = isPickup ? 0 : qualifiesForFreeDelivery ? 0 : storeDeliveryConfig.deliveryCharge;
-  const packagingFee = isPickup ? 0 : storeDeliveryConfig.packagingCharge;
+  const deliveryFee = quote ? quote.deliveryCharge : isPickup ? 0 : qualifiesForFreeDelivery ? 0 : storeDeliveryConfig.deliveryCharge;
+  const packagingFee = quote ? quote.packagingCharge : isPickup ? 0 : storeDeliveryConfig.packagingCharge;
   // GST is charged per product (Product.gst). The admin rate is only the fallback
   // for an item with no rate of its own, and platformTaxEnabled switches it all off.
   // Mirrors backend utils/orderPricing.util.js — computeItemsTax.
@@ -406,7 +466,7 @@ export default function CartScreen() {
   // An unregistered seller must not collect GST separately.
   const sellerGstRegistered = storeDeliveryConfig.gstRegistered !== false;
   const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
-  const taxLines = items.map((item) => {
+  const taxLines = quote?.items ?? items.map((item) => {
     const quantity = Number(item.quantity) || 0;
     const lineTotal = r2((Number(item.price) || 0) * quantity);
     const tx = item.taxation || {};
@@ -462,31 +522,26 @@ export default function CartScreen() {
       ? Math.round((taxAmount / itemTotal) * 100 * 100) / 100
       : 0;
   const hasMixedTaxRates = distinctTaxRates.length > 1;
-  const platformFee =
+  const platformFee = quote?.platformFee ??
     Math.round((storeDeliveryConfig.platformFeeFixed + (itemTotal * storeDeliveryConfig.platformFeePercent) / 100) * 100) / 100;
 
-  // Rider Tip State (100% passed to delivery partner)
-  const [riderTip, setRiderTip] = useState(0);
-  const [customTipInput, setCustomTipInput] = useState('');
-  const [showCustomTipInput, setShowCustomTipInput] = useState(false);
-  const safeTip = !isPickup && riderTip > 0 ? Number(riderTip) : 0;
-
   // Gross total bill before points redemption
-  const grossBillTotal = Math.round((itemTotal + deliveryFee + packagingFee + platformFee + taxAmount + safeTip) * 100) / 100;
+  const grossBillTotal = quote?.grossTotal ?? Math.round((itemTotal + deliveryFee + packagingFee + platformFee + taxAmount + safeTip) * 100) / 100;
 
   // Smart Cashback Redemption Capacity Check for effectiveVendor
-  const vendorCapacity = effectiveVendor?.redemptionCapacity;
+  const vendorCapacity = storeDeliveryConfig.redemptionCapacity || effectiveVendor?.redemptionCapacity;
   const storeRemainingCapacity = vendorCapacity ? Number(vendorCapacity.remainingCapacity) : 1000;
   const canStoreRedeem = vendorCapacity ? (storeRemainingCapacity > 0) : true;
 
-  // Points redemption (1 Point = ₹1) capped to store remaining redemption limit
-  const [usePoints, setUsePoints] = useState(false);
-  // Server enforces the same minimum (RewardConfig.minRedeemablePoints, default 100).
-  const MIN_REDEEMABLE_POINTS = 100;
-  const meetsMinRedeem = walletBalance >= MIN_REDEEMABLE_POINTS;
   const maxRedeemablePoints = Math.max(0, Math.round(Math.min(walletBalance, grossBillTotal, storeRemainingCapacity) * 100) / 100);
-  const pointsRedeemed = (usePoints && canStoreRedeem && meetsMinRedeem) ? maxRedeemablePoints : 0;
-  const finalPayableAmount = Math.max(0, Math.round((grossBillTotal - pointsRedeemed) * 100) / 100);
+  const pointsRedeemed = quote ? quote.pointsRedeemed : (usePoints && canStoreRedeem && meetsMinRedeem) ? maxRedeemablePoints : 0;
+  const finalPayableAmount = quote?.finalPayableAmount ?? Math.max(0, Math.round((grossBillTotal - pointsRedeemed) * 100) / 100);
+
+  // Cashback is a % of the product subtotal (never of GST or fees), and only for
+  // the share of the bill paid with money rather than with points.
+  const paidRatio = grossBillTotal > 0 ? finalPayableAmount / grossBillTotal : 0;
+  const storeCashbackLeft = Number(vendorCapacity?.remainingIssuanceCapacity ?? Infinity) + pointsRedeemed;
+  const cashbackToEarn = quote?.totalCashbackPoints ?? r2(Math.min(totalCashback * paidRatio, storeCashbackLeft));
 
   // Checkout states
   // 'Online' (Razorpay into admin account) | 'Cash' (COD / pay at store) | 'Points'
@@ -770,7 +825,7 @@ export default function CartScreen() {
   };
 
   const handlePlaceOrder = async () => {
-    if (items.length === 0 || isProcessing) return;
+    if (items.length === 0 || isProcessing || isQuoting) return;
 
     // Refuse rather than guess. A cart that has lost its vendor used to fall
     // back to a hardcoded store id, which quietly sent the order to the wrong
@@ -1124,8 +1179,11 @@ export default function CartScreen() {
           </div>
 
           <div className="divide-y divide-slate-100">
-            {items.map((item) => {
-              const itemCashback = Math.round(item.price * item.quantity * (item.cashbackPercentage / 100) * 100) / 100;
+            {items.map((item, index) => {
+              const quoted = quote?.items?.[index];
+              const unitPrice = quoted?.price ?? item.price;
+              const cashbackPercentage = quoted?.cashbackPercentage ?? item.cashbackPercentage;
+              const itemCashback = quoted?.cashbackPoints ?? r2(unitPrice * item.quantity * (cashbackPercentage / 100));
 
               return (
                 <div
@@ -1151,14 +1209,14 @@ export default function CartScreen() {
                         </span>
                       )}
                       <div className="flex items-center gap-2 mt-0.5">
-                        <span className="font-black text-[13px] text-slate-900">₹{item.price}</span>
-                        {item.originalPrice && item.originalPrice > item.price && (
+                        <span className="font-black text-[13px] text-slate-900">₹{unitPrice}</span>
+                        {item.originalPrice && item.originalPrice > unitPrice && (
                           <span className="text-[11px] text-slate-400 line-through">₹{item.originalPrice}</span>
                         )}
                       </div>
                       {/* Product Specific Cashback Badge */}
                       <span className="inline-block text-[9.5px] font-extrabold text-primary bg-purple-50 px-1.5 py-0.2 rounded-md mt-0.5">
-                        {item.cashbackPercentage}% Cashback = +{formatCurrency(itemCashback)} Zeebac Points
+                        {cashbackPercentage}% Cashback = +{formatCurrency(itemCashback)} Zeebac Points
                       </span>
                     </div>
                   </div>
@@ -1843,9 +1901,17 @@ export default function CartScreen() {
               <span className="truncate">You&apos;ll earn on delivery</span>
             </span>
             <span className="font-mono font-extrabold text-[13px] text-primary whitespace-nowrap shrink-0">
-              +{formatCurrency(totalCashback)} pts
+              +{formatCurrency(cashbackToEarn)} pts
             </span>
           </div>
+          {quote?.cashbackLimitedByStore ? (
+            <p className="text-[10.5px] text-slate-500">This store has limited cashback points left right now.</p>
+          ) : (
+            pointsRedeemed > 0 &&
+            totalCashback > 0 && (
+              <p className="text-[10.5px] text-slate-500">Cashback is not earned on the part paid with points.</p>
+            )
+          )}
         </div>
 
         {/* ── STEP 5: DELIVERY ADDRESS / STORE PICKUP (RIGHT BEFORE PAYMENT) ── */}
@@ -2120,9 +2186,9 @@ export default function CartScreen() {
           ) : (
             <button
               onClick={handlePlaceOrder}
-              disabled={isProcessing}
+              disabled={isProcessing || isQuoting}
               className={`flex-1 lg:flex-none lg:w-[400px] py-3.5 px-4 rounded-2xl btn-primary-gradient text-white font-bold text-[13.5px] flex items-center justify-center gap-2 shadow-md shadow-primary/25 cursor-pointer active:scale-95 transition-all ${
-                isProcessing ? 'opacity-70 cursor-not-allowed' : ''
+                isProcessing || isQuoting ? 'opacity-70 cursor-not-allowed' : ''
               }`}
             >
               {isProcessing ? (
