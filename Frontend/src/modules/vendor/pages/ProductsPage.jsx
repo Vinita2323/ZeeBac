@@ -647,7 +647,7 @@ export default function ProductsPage() {
               title="Add a new product category"
             >
               <span className="material-symbols-outlined text-[14px]">add</span>
-              <span>+ Add Category</span>
+              <span>Add Category</span>
             </button>
             {allCategories.map((cat) => {
               const isSelected = selectedCategory === cat;
