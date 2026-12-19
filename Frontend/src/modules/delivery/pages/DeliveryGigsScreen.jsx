@@ -3,18 +3,19 @@ import { useNavigate } from 'react-router-dom';
 import DeliveryTopBar from '../components/DeliveryTopBar';
 import DeliveryBottomNav from '../components/DeliveryBottomNav';
 import { DeliveryAPI } from '../../../services/api';
+import { chooseWorkingZone, detectWorkingZone } from '../utils/workingZone';
 import useDeliveryStore from '../../../store/useDeliveryStore';
 import { toast } from 'react-hot-toast';
 
 export default function DeliveryGigsScreen() {
   const navigate = useNavigate();
-  const rider = useDeliveryStore((state) => state.rider);
   const setOnlineStatus = useDeliveryStore((state) => state.setOnlineStatus);
 
   const [loading, setLoading] = useState(true);
   const [zones, setZones] = useState([]);
-  const [selectedZone, setSelectedZone] = useState(rider?.workingZone || 'Gomti Nagar');
-  const [selectedCity, setSelectedCity] = useState(rider?.workingCity || 'Lucknow');
+  const [selectedZone, setSelectedZone] = useState('');
+  const [selectedCity, setSelectedCity] = useState('');
+  const [zoneReady, setZoneReady] = useState(false);
   const [days, setDays] = useState([]);
   const [slots, setSlots] = useState([]);
   const [bookedGigs, setBookedGigs] = useState([]);
@@ -29,19 +30,16 @@ export default function DeliveryGigsScreen() {
   const currentYear = currentDate.getFullYear();
 
   // Load zones & gigs
-  const loadData = async (zoneName = selectedZone) => {
+  const loadData = async (zoneName = selectedZone, city = selectedCity) => {
     try {
       setLoading(true);
       const [zonesRes, gigsRes] = await Promise.all([
-        DeliveryAPI.getZones({ city: selectedCity }),
-        DeliveryAPI.getGigs({ zoneName }),
+        DeliveryAPI.getZones(city ? { city } : {}),
+        DeliveryAPI.getGigs(zoneName ? { zoneName } : {}),
       ]);
 
       if (zonesRes.success && zonesRes.data) {
         setZones(zonesRes.data.zones || []);
-        if (zonesRes.data.currentZone && !rider?.workingZone && zonesRes.data.currentZone !== zoneName) {
-          setSelectedZone(zonesRes.data.currentZone);
-        }
       }
 
       if (gigsRes.success && gigsRes.data) {
@@ -62,22 +60,51 @@ export default function DeliveryGigsScreen() {
     }
   };
 
+  // Start from the zone the rider is in (found when the app opened), or the one
+  // they last chose. Nothing is preselected when there is neither.
   useEffect(() => {
-    loadData(selectedZone);
-  }, [selectedZone, selectedCity]);
+    let cancelled = false;
+    const start = async () => {
+      await detectWorkingZone();
+      try {
+        const res = await DeliveryAPI.getZones();
+        if (!cancelled && res.success) {
+          setSelectedZone(res.data.currentZone || '');
+          setSelectedCity(res.data.currentCity || '');
+        }
+      } catch (err) {
+        console.error('Error fetching working zone:', err);
+      }
+      if (!cancelled) setZoneReady(true);
+    };
+    start();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (zoneReady) loadData(selectedZone);
+  }, [zoneReady]);
 
   const handleZoneChange = async (newZone) => {
-    setSelectedZone(newZone);
+    const city = zones.find((z) => z.name === newZone)?.city || selectedCity;
     try {
-      await DeliveryAPI.updateWorkingZone({ zoneName: newZone, city: selectedCity });
+      await chooseWorkingZone({ zoneName: newZone, city });
+      setSelectedZone(newZone);
+      setSelectedCity(city);
       toast.success(`Working zone changed to ${newZone}`);
-      loadData(newZone);
+      loadData(newZone, city);
     } catch {
       toast.error('Failed to update zone');
     }
   };
 
   const handleBookSlot = async (dayObj, slot) => {
+    if (!selectedZone) {
+      toast.error('Please choose your working zone first');
+      return;
+    }
     setIsSubmitting(true);
     try {
       const res = await DeliveryAPI.bookGig({
@@ -182,7 +209,11 @@ export default function DeliveryGigsScreen() {
             <div>
               <p className="text-[10px] font-black uppercase text-slate-400">Current Working Zone</p>
               <h4 className="font-display font-black text-xs text-slate-900">
-                {selectedZone} • {selectedCity}
+                {!zoneReady
+                  ? 'Locating…'
+                  : selectedZone
+                  ? [selectedZone, selectedCity].filter(Boolean).join(' • ')
+                  : 'Not set'}
               </h4>
             </div>
           </div>
@@ -193,6 +224,11 @@ export default function DeliveryGigsScreen() {
             onChange={(e) => handleZoneChange(e.target.value)}
             className="text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-slate-800 outline-hidden cursor-pointer"
           >
+            {!selectedZone && (
+              <option value="" disabled>
+                Choose zone
+              </option>
+            )}
             {zones.map((z) => (
               <option key={z.zoneId || z._id} value={z.name}>
                 {z.name} {z.surgeBonus > 0 ? `(+₹${z.surgeBonus} Surge)` : ''}
@@ -310,7 +346,7 @@ export default function DeliveryGigsScreen() {
                   {selectedDay.dayName}, {selectedDay.fullDateFormatted || selectedDay.date}
                 </span>
                 <span className="text-slate-500 text-[11px]">
-                  {selectedZone} Area
+                  {selectedZone ? `${selectedZone} Area` : 'Choose your zone'}
                 </span>
               </div>
             )}

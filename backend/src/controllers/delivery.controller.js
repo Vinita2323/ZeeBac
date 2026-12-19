@@ -30,7 +30,7 @@ import { LATE_CANCEL_STAGES } from '../utils/pointsPolicy.util.js';
 import { getIO } from '../socket/index.js';
 import { haversineDistanceMeters } from '../utils/geo.util.js';
 import { enrichOrderItems } from '../utils/orderItemEnricher.util.js';
-import { distanceKmBetween } from '../utils/geo.util.js';
+import { distanceKmBetween, normalizeCoordinates } from '../utils/geo.util.js';
 import { TEST_OTP, isTestOtpEnabled } from '../utils/testOtp.util.js';
 
 // Handover codes: the shared test code is accepted whenever USE_DEFAULT_OTP is
@@ -1124,9 +1124,9 @@ export const getDeliveryOrders = async (req, res) => {
           name: rider.name,
           phone: rider.phone,
           riderId: rider.riderId || rider.zeebacId || ('ZBD-' + (rider._id || '').toString().slice(-6).toUpperCase()),
-          city: rider.workingCity || rider.address?.city || rider.city || 'Lucknow',
-          workingCity: rider.workingCity || rider.address?.city || rider.city || 'Lucknow',
-          workingZone: rider.workingZone || 'Gomti Nagar',
+          city: riderCity(rider),
+          workingCity: riderCity(rider),
+          workingZone: riderZone(rider),
           workingZoneId: rider.workingZoneId || null,
           vehicleType: rider.vehicleType || 'Bike',
           vehicleNo: rider.vehicleNo || '',
@@ -3204,20 +3204,76 @@ export const adminVerifyRiderCashDeposit = async (req, res) => {
   }
 };
 
+// Older accounts were created with 'Gomti Nagar, Lucknow' already filled in. A zone
+// that was really chosen or detected always has its id saved too, so a name without
+// an id is that old default and must not be shown as where the rider works.
+const riderZone = (rider) => (rider?.workingZoneId ? rider.workingZone : null);
+const riderCity = (rider) =>
+  (rider?.workingZoneId && rider.workingCity) || rider?.address?.city || rider?.city || '';
+
+/** The active zone this point lies in; where zones overlap, the one whose centre is nearest. */
+const findZoneAt = async (point) => {
+  const zones = await DeliveryZone.find({ isActive: true }).lean();
+  return (
+    zones
+      .map((zone) => ({ zone, km: distanceKmBetween(point, zone.centerCoordinates) }))
+      .filter(({ zone, km }) => km !== null && km <= (zone.radiusKm || 6))
+      .sort((a, b) => a.km - b.km)[0]?.zone || null
+  );
+};
+
+// ─────────────────────────────────────────────────────────────
+// 29b. SET THE WORKING ZONE FROM THE RIDER'S CURRENT LOCATION
+// ─────────────────────────────────────────────────────────────
+export const detectRiderWorkingZone = async (req, res) => {
+  try {
+    const point = normalizeCoordinates(req.body);
+    if (!point) {
+      return res.status(400).json({ success: false, message: 'A valid current location is required' });
+    }
+    const rider = await DeliveryPartner.findById(req.user.id);
+    if (!rider) {
+      return res.status(404).json({ success: false, message: 'Delivery partner not found' });
+    }
+
+    await DeliveryZone.seedDefaultZonesIfEmpty();
+    const zone = await findZoneAt(point);
+    // Outside every zone, a zone the rider chose earlier is left as it is.
+    if (zone && String(rider.workingZoneId) !== String(zone._id)) {
+      await DeliveryPartner.updateOne(
+        { _id: rider._id },
+        { $set: { workingZone: zone.name, workingZoneId: zone._id, workingCity: zone.city } }
+      );
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        inZone: Boolean(zone),
+        workingZone: zone?.name || null,
+        workingZoneId: zone?._id || null,
+        workingCity: zone?.city || null,
+      },
+    });
+  } catch (error) {
+    logger.error(`[detectRiderWorkingZone] Error: ${error.message}`);
+    return res.status(500).json({ success: false, message: 'Server error detecting working zone' });
+  }
+};
+
 // ─────────────────────────────────────────────────────────────
 // 30. GET DELIVERY ZONES & ACTIVE CLUSTERS
 // ─────────────────────────────────────────────────────────────
 export const getDeliveryZones = async (req, res) => {
   try {
     const rider = await DeliveryPartner.findById(req.user.id);
-    const city = req.query.city || rider?.workingCity || rider?.address?.city || 'Lucknow';
+    const city = req.query.city || riderCity(rider);
 
     await DeliveryZone.seedDefaultZonesIfEmpty();
 
-    let zones = await DeliveryZone.find({
-      city: new RegExp(`^${city}$`, 'i'),
-      isActive: true,
-    }).lean();
+    let zones = city
+      ? await DeliveryZone.find({ city: new RegExp(`^${city}$`, 'i'), isActive: true }).lean()
+      : [];
 
     if (!zones.length) {
       zones = await DeliveryZone.find({ isActive: true }).lean();
@@ -3228,7 +3284,7 @@ export const getDeliveryZones = async (req, res) => {
       data: {
         zones,
         currentCity: city,
-        currentZone: rider?.workingZone || (zones[0] ? zones[0].name : 'Gomti Nagar'),
+        currentZone: riderZone(rider),
         workingZoneId: rider?.workingZoneId || null,
         preferredZones: rider?.preferredZones || [],
       },
@@ -3265,7 +3321,7 @@ export const updateRiderWorkingZone = async (req, res) => {
     }
 
     const assignedZoneName = targetZone ? targetZone.name : zoneName;
-    const assignedCity = city || (targetZone ? targetZone.city : (rider.workingCity || 'Lucknow'));
+    const assignedCity = targetZone?.city || city || riderCity(rider);
 
     rider.workingZone = assignedZoneName;
     rider.workingCity = assignedCity;
@@ -3306,13 +3362,15 @@ export const getRiderGigs = async (req, res) => {
 
     await DeliveryZone.seedDefaultZonesIfEmpty();
 
-    const zoneName = req.query.zoneName || rider.workingZone || 'Gomti Nagar';
-    let zone = await DeliveryZone.findOne({
-      $or: [{ name: new RegExp(`^${zoneName}$`, 'i') }, { zoneId: zoneName }],
-      isActive: true,
-    }).lean();
+    const zoneName = req.query.zoneName || riderZone(rider);
+    let zone = zoneName
+      ? await DeliveryZone.findOne({
+          $or: [{ name: new RegExp(`^${zoneName}$`, 'i') }, { zoneId: zoneName }],
+          isActive: true,
+        }).lean()
+      : null;
 
-    if (!zone) {
+    if (!zone && zoneName) {
       zone = await DeliveryZone.findOne({ isActive: true }).lean();
     }
 
@@ -3348,8 +3406,8 @@ export const getRiderGigs = async (req, res) => {
     return res.status(200).json({
       success: true,
       data: {
-        zone: zone?.name || rider.workingZone,
-        city: zone?.city || rider.workingCity,
+        zone: zone?.name || null,
+        city: zone?.city || riderCity(rider),
         days,
         slots,
         bookedGigs: activeBookedGigs,
@@ -3401,7 +3459,10 @@ export const bookRiderGig = async (req, res) => {
 
     await DeliveryZone.seedDefaultZonesIfEmpty();
 
-    const targetZoneName = zoneName || rider.workingZone || 'Gomti Nagar';
+    const targetZoneName = zoneName || riderZone(rider);
+    if (!targetZoneName) {
+      return res.status(400).json({ success: false, message: 'Please choose your working zone first.' });
+    }
     let zone = await DeliveryZone.findOne({
       $or: [{ name: new RegExp(`^${targetZoneName}$`, 'i') }, { zoneId: targetZoneName }],
       isActive: true,
@@ -3529,7 +3590,12 @@ export const checkInRiderGig = async (req, res) => {
     rider.isOnline = true;
     rider.status = rider.activeOrderId ? 'BUSY' : 'AVAILABLE';
     if (gig.zone) {
+      const gigZone = await DeliveryZone.findOne({ name: gig.zone }).select('name city').lean();
       rider.workingZone = gig.zone;
+      if (gigZone) {
+        rider.workingZoneId = gigZone._id;
+        rider.workingCity = gigZone.city;
+      }
     }
 
     await rider.save();

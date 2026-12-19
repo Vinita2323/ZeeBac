@@ -147,15 +147,16 @@ const deliveryPartnerSchema = new mongoose.Schema(
     },
 
     // ── Working Area, Clusters & Shift Gigs ──
+    // No default place: a rider has no working zone until GPS or the rider sets one.
     workingCity: {
       type: String,
-      default: 'Lucknow',
+      default: null,
       trim: true,
       index: true,
     },
     workingZone: {
       type: String,
-      default: 'Gomti Nagar',
+      default: null,
       trim: true,
       index: true,
     },

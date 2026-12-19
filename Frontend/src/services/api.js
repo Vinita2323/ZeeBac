@@ -1753,6 +1753,7 @@ export const DeliveryAPI = {
     const res = await apiClient.get('/delivery/zones', { params });
     return res.data;
   },
+  detectWorkingZone: async (coords) => (await apiClient.post('/delivery/zone/detect', coords)).data,
   updateWorkingZone: async (data) => {
     const res = await apiClient.put('/delivery/zone', data);
     return res.data;
