@@ -5,6 +5,7 @@ import useDeliveryStore from '../../../store/useDeliveryStore';
 import DeliveryTopBar from '../components/DeliveryTopBar';
 import DeliveryBottomNav from '../components/DeliveryBottomNav';
 import reverseGeocode from '../../../utils/reverseGeocode';
+import { chooseWorkingZone, detectWorkingZone } from '../utils/workingZone';
 import { calculateDistance } from '../../../utils/distance';
 import OrderItemRow from '../components/OrderItemRow';
 import RiderDropPinMap from '../components/RiderDropPinMap';
@@ -209,8 +210,11 @@ export default function DeliveryDashboardScreen() {
   // Working Area & Zone State
   const [showZoneModal, setShowZoneModal] = useState(false);
   const [zonesList, setZonesList] = useState([]);
-  const [selectedCity, setSelectedCity] = useState('Lucknow');
+  const [selectedCity, setSelectedCity] = useState('');
   const [isUpdatingZone, setIsUpdatingZone] = useState(false);
+  // The zone the rider is standing in right now, checked each time the app opens:
+  // 'locating' → 'zone' | 'outside' (in no zone) | 'unknown' (no GPS) | 'chosen' (picked by hand).
+  const [zoneStatus, setZoneStatus] = useState('locating');
 
   const fetchZones = async (city) => {
     try {
@@ -227,7 +231,7 @@ export default function DeliveryDashboardScreen() {
   const handleSelectZone = async (zone) => {
     setIsUpdatingZone(true);
     try {
-      const res = await DeliveryAPI.updateWorkingZone({
+      const res = await chooseWorkingZone({
         zoneName: zone.name,
         zoneId: zone._id || zone.zoneId,
         city: selectedCity,
@@ -235,6 +239,8 @@ export default function DeliveryDashboardScreen() {
       if (res.success) {
         toast.success(`📍 Working zone set to ${zone.name} (${zone.demandBadge || zone.demandLevel})`);
         setShowZoneModal(false);
+        setZoneStatus('chosen');
+        setRiderDetails((prev) => ({ ...prev, workingZone: zone.name, workingCity: zone.city }));
         fetchDashboardData();
       }
     } catch (err) {
@@ -244,8 +250,8 @@ export default function DeliveryDashboardScreen() {
     }
   };
 
-  // Rider location coordinates (Default Indore Central)
-  const [riderCoords, setRiderCoords] = useState({ lat: 22.7176, lng: 75.8720 });
+  // Null until GPS reports a real position, so no place is ever assumed.
+  const [riderCoords, setRiderCoords] = useState(null);
   // Whereabouts resolved from GPS, so the header reports where the rider
   // actually is instead of a hardcoded locality name.
   const [currentArea, setCurrentArea] = useState('');
@@ -486,13 +492,26 @@ export default function DeliveryDashboardScreen() {
   // One-shot fix on open, so the area shows before the rider goes online (the
   // continuous watch below only runs while online).
   useEffect(() => {
-    if (!('geolocation' in navigator)) return;
-    navigator.geolocation.getCurrentPosition(
-      (pos) => setRiderCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
-      (err) => console.warn('Initial geolocation unavailable:', err.message),
-      { enableHighAccuracy: false, maximumAge: 300000, timeout: 10000 }
-    );
+    let cancelled = false;
+    detectWorkingZone().then(({ status, coords, workingZone, workingCity }) => {
+      if (cancelled) return;
+      // The online watch may already have a newer fix.
+      if (coords) setRiderCoords((prev) => prev || coords);
+      // A zone picked by hand while this was running wins.
+      setZoneStatus((prev) => (prev === 'locating' ? status : prev));
+      if (status === 'zone') setRiderDetails((prev) => ({ ...prev, workingZone, workingCity }));
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
+
+  const zoneLabel =
+    zoneStatus === 'locating'
+      ? 'Locating…'
+      : zoneStatus === 'outside'
+      ? currentArea || (isLocatingArea ? 'Locating…' : 'Outside delivery zones')
+      : riderDetails?.workingZone || currentArea || 'Set working area';
 
   // 1-Tap Book Current Gig Slot
   const handleBookCurrentGig = () => {
@@ -872,13 +891,8 @@ export default function DeliveryDashboardScreen() {
               title="Change Delivery Zone"
             >
               <span className="material-symbols-outlined text-[15px] text-emerald-600">near_me</span>
-              {/* The rider's chosen zone, else wherever GPS says they are.
-                  It used to fall back to a hardcoded 'Gomti Nagar', which told
-                  every rider in the country they were in one Lucknow suburb. */}
-              <span>
-                {riderDetails?.workingZone || currentArea || (isLocatingArea ? 'Locating…' : 'Set working area')}
-              </span>
-              {!riderDetails?.workingZone && currentArea && (
+              <span>{zoneLabel}</span>
+              {(zoneStatus === 'zone' || (zoneStatus === 'outside' && currentArea)) && (
                 <span className="text-[9px] text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded font-black">GPS</span>
               )}
               <span className="material-symbols-outlined text-[14px] text-slate-400">expand_more</span>
@@ -1987,7 +2001,7 @@ export default function DeliveryDashboardScreen() {
                   </h3>
                 </div>
                 <span className="text-[10.5px] font-bold text-slate-400 uppercase">
-                  {riderDetails?.city || 'Indore'}
+                  {riderDetails?.city || currentArea || '—'}
                 </span>
               </div>
 

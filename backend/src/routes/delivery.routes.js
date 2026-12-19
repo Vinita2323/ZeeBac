@@ -23,6 +23,7 @@ import {
   deliveryLogout,
   getDeliveryZones,
   updateRiderWorkingZone,
+  detectRiderWorkingZone,
   getRiderGigs,
   bookRiderGig,
   cancelRiderGig,
@@ -57,6 +58,7 @@ router.patch('/location', updateDeliveryLocation);
 // Zone & Gigs Endpoints
 router.get('/zones', getDeliveryZones);
 router.put('/zone', updateRiderWorkingZone);
+router.post('/zone/detect', detectRiderWorkingZone);
 router.get('/gigs', getRiderGigs);
 router.post('/gigs/book', bookRiderGig);
 router.post('/gigs/:gigId/cancel', cancelRiderGig);

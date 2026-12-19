@@ -7,6 +7,7 @@ import DeliveryPayoutConfig from '../models/DeliveryPayoutConfig.js';
 import {
   getDeliveryZones,
   updateRiderWorkingZone,
+  detectRiderWorkingZone,
   getRiderGigs,
   bookRiderGig,
   cancelRiderGig,
@@ -107,6 +108,50 @@ describe('Rider Working Area Selection & Gig Booking Lifecycle Suite', () => {
 
     const updatedRider = await DeliveryPartner.findById(rider._id);
     expect(updatedRider.workingZone).toBe('Hazratganj & Central');
+  });
+
+  describe('working zone from the current location', () => {
+    const detect = async (body) => {
+      const res = mockRes();
+      await detectRiderWorkingZone({ user: { id: rider._id.toString() }, body }, res);
+      return res;
+    };
+    const currentZone = async () => {
+      const res = mockRes();
+      await getDeliveryZones({ user: { id: rider._id.toString() }, query: {} }, res);
+      return res.data.data.currentZone;
+    };
+
+    it('does not report the old pre-filled default as the rider zone', async () => {
+      expect(await currentZone()).toBe(null);
+      const fresh = await DeliveryPartner.create({ riderId: 'RDR-2', name: 'New', phone: '9876543211' });
+      expect(fresh.workingZone).toBe(null);
+      expect(fresh.workingCity).toBe(null);
+    });
+
+    it('saves the zone the rider is standing in', async () => {
+      const res = await detect({ lat: 22.7533, lng: 75.8937 });
+      expect(res.data.data).toMatchObject({ inZone: true, workingZone: 'Vijay Nagar & Scheme 54', workingCity: 'Indore' });
+      expect(await currentZone()).toBe('Vijay Nagar & Scheme 54');
+    });
+
+    it('picks the nearest centre where zones overlap', async () => {
+      // Inside both Gomti Nagar (6 km) and Hazratganj (5 km), closer to Hazratganj.
+      const res = await detect({ lat: 26.851, lng: 80.965 });
+      expect(res.data.data.workingZone).toBe('Hazratganj & Central');
+    });
+
+    it('outside every zone it reports none and keeps an earlier choice', async () => {
+      await detect({ lat: 26.8532, lng: 80.9992 });
+      const res = await detect({ lat: 28.6139, lng: 77.209 });
+      expect(res.data.data).toMatchObject({ inZone: false, workingZone: null });
+      expect(await currentZone()).toBe('Gomti Nagar');
+    });
+
+    it('rejects an unusable location', async () => {
+      expect((await detect({ lat: 0, lng: 0 })).statusCode).toBe(400);
+      expect((await detect({})).statusCode).toBe(400);
+    });
   });
 
   it('3. returns 7-day gig schedule and slots for working zone', async () => {
