@@ -118,6 +118,7 @@ const transactionSchema = new mongoose.Schema(
     items: [
       {
         productId: { type: mongoose.Schema.Types.ObjectId, ref: 'Product' },
+        variantId: { type: mongoose.Schema.Types.ObjectId, default: null },
         name: String,
         price: Number,
         quantity: Number,

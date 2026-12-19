@@ -234,18 +234,24 @@ export default function InventoryPage() {
   });
 
   // Update Stock Delta (+ / -)
-  const handleUpdateStock = async (product, delta) => {
-    const nextStock = Math.max(0, (Number(product.stock) || 0) + delta);
+  const handleUpdateStock = async (product, delta, variantId = null) => {
+    const option = variantId ? product.variants.find((v) => v._id === variantId) : null;
+    const nextStock = Math.max(0, (Number((option || product).stock) || 0) + delta);
+    const updates = option
+      ? { variants: product.variants.map((v) => (v._id === variantId ? { ...v, stock: nextStock } : v)) }
+      : { stock: nextStock };
     try {
-      const res = await VendorAPI.updateProduct(product._id, { stock: nextStock });
+      const res = await VendorAPI.updateProduct(product._id, updates);
       if (res.success) {
+        // The server works out the product total from its options.
+        const { stock, variants } = res.data;
         setProducts((prev) =>
-          prev.map((item) => (item._id === product._id ? { ...item, stock: nextStock } : item))
+          prev.map((item) => (item._id === product._id ? { ...item, stock, variants } : item))
         );
-        toast.success(`Updated "${product.name}" stock: ${nextStock}`);
+        toast.success(`Updated "${product.name}${option ? ` — ${option.label}` : ''}" stock: ${nextStock}`);
       }
-    } catch {
-      toast.error('Failed to update stock');
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to update stock');
     }
   };
 
@@ -348,7 +354,9 @@ export default function InventoryPage() {
       const res = await VendorAPI.discardExpiredStock(discardProduct._id);
       if (res.success) {
         setProducts((prev) =>
-          prev.map((item) => (item._id === discardProduct._id ? { ...item, stock: 0 } : item))
+          prev.map((item) => (item._id === discardProduct._id
+            ? { ...item, stock: 0, variants: (item.variants || []).map((v) => ({ ...v, stock: 0 })) }
+            : item))
         );
         toast.success(`🗑️ Successfully discarded expired stock for "${discardProduct.name}"`);
         setDiscardProduct(null);
@@ -901,25 +909,32 @@ export default function InventoryPage() {
                           </div>
                         </div>
 
-                        {/* Stock Stepper */}
-                        <div className="flex items-center gap-1.5 bg-slate-100 rounded-xl p-1 shrink-0">
-                          <button
-                            onClick={() => handleUpdateStock(p, -1)}
-                            className="w-7 h-7 rounded-lg bg-white flex items-center justify-center text-slate-700 hover:bg-slate-200 active:scale-90 font-bold cursor-pointer"
-                            title="Decrease Stock"
-                          >
-                            -
-                          </button>
-                          <span className="w-8 text-center font-mono font-bold text-[13px]">{p.stock ?? 0}</span>
-                          <button
-                            onClick={() => handleUpdateStock(p, 1)}
-                            className="w-7 h-7 rounded-lg bg-white flex items-center justify-center text-slate-700 hover:bg-slate-200 active:scale-90 font-bold cursor-pointer"
-                            title="Increase Stock"
-                          >
-                            +
-                          </button>
-                        </div>
+                        {/* Stock Stepper. Sold in options: only the total here,
+                            each option has its own stepper below. */}
+                        {p.variants?.length > 0 ? (
+                          <div className="shrink-0 text-right">
+                            <p className="font-mono font-bold text-[13px] text-slate-900">{p.stock ?? 0}</p>
+                            <p className="text-[10px] font-bold text-slate-500">total stock</p>
+                          </div>
+                        ) : (
+                          <StockStepper value={p.stock ?? 0} onStep={(d) => handleUpdateStock(p, d)} />
+                        )}
                       </div>
+
+                      {p.variants?.length > 0 && (
+                        <div className="pl-14 space-y-1.5">
+                          {p.variants.map((v) => (
+                            <div key={v._id} className="flex items-center justify-between gap-3">
+                              <p className="text-[12px] text-slate-700 min-w-0 truncate">
+                                <span className="font-bold">{v.label}</span>
+                                <span className="font-mono text-slate-500"> • ₹{v.price}</span>
+                                {v.isActive === false && <span className="text-slate-400"> • Hidden</span>}
+                              </p>
+                              <StockStepper value={v.stock ?? 0} onStep={(d) => handleUpdateStock(p, d, v._id)} />
+                            </div>
+                          ))}
+                        </div>
+                      )}
 
                       {/* Action Bar for Expiry, Clearance & Discard */}
                       <div className="flex items-center gap-2 pl-14 flex-wrap">
@@ -1328,6 +1343,22 @@ export default function InventoryPage() {
           </div>,
           document.body
         )}
+    </div>
+  );
+}
+
+function StockStepper({ value, onStep }) {
+  const button =
+    'w-7 h-7 rounded-lg bg-white flex items-center justify-center text-slate-700 hover:bg-slate-200 active:scale-90 font-bold cursor-pointer';
+  return (
+    <div className="flex items-center gap-1.5 bg-slate-100 rounded-xl p-1 shrink-0">
+      <button onClick={() => onStep(-1)} className={button} title="Decrease Stock">
+        -
+      </button>
+      <span className="w-8 text-center font-mono font-bold text-[13px]">{value}</span>
+      <button onClick={() => onStep(1)} className={button} title="Increase Stock">
+        +
+      </button>
     </div>
   );
 }

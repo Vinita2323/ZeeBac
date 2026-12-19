@@ -22,7 +22,8 @@ import Review from '../models/Review.js';
 import Notification from '../models/Notification.js';
 import GstFiling from '../models/GstFiling.js';
 import { listSubcategoriesFor, listAllCategoriesWithSubcategories } from '../utils/category.util.js';
-import { parseVariantsInput, assertProductMrp, VariantError } from '../utils/productVariant.util.js';
+import { parseVariantsInput, assertProductMrp, VariantError, deriveFromVariants, syncProductFromVariants } from '../utils/productVariant.util.js';
+import { adjustProductStock } from '../utils/variantStock.util.js';
 import { toCategorySlug } from '../models/Category.js';
 import bcrypt from 'bcryptjs';
 import {
@@ -1681,7 +1682,9 @@ export const discardExpiredProductStock = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Product not found' });
     }
 
-    const previousStock = product.stock || 0;
+    const previousStock = deriveFromVariants(product.variants)?.stock ?? (product.stock || 0);
+    // The expiry date belongs to the whole product, so every option goes too.
+    (product.variants || []).forEach((v) => { v.stock = 0; });
     product.stock = 0;
     await product.save();
 
@@ -1889,24 +1892,28 @@ export const createProduct = async (req, res) => {
 
     // Selling above the printed MRP is not allowed. Checked here so the seller
     // gets a sentence they can act on; the model enforces it regardless.
-    const resolvedMrp = mrp ? Number(mrp) : (discountPrice ? Number(discountPrice) : Number(price));
-    assertProductMrp(price, resolvedMrp);
-
     // Size / weight / colour variants, each with its own price, MRP and stock.
+    // When there are any, they decide the product's price, MRP and stock.
     const variants = parseVariantsInput(req.body.variants) || [];
+    const fromVariants = deriveFromVariants(variants);
+    const resolvedPrice = fromVariants ? fromVariants.price : Number(price);
+    const resolvedMrp = fromVariants
+      ? fromVariants.mrp
+      : (mrp ? Number(mrp) : (discountPrice ? Number(discountPrice) : Number(price)));
+    assertProductMrp(resolvedPrice, resolvedMrp);
 
     const newProduct = new Product({
       vendorId,
       productId: finalProductId,
       name,
-      price: Number(price),
+      price: resolvedPrice,
       discountPrice: discountPrice ? Number(discountPrice) : undefined,
       category: category || 'Bestsellers',
       sku,
       barcode: barcode ? String(barcode).trim() : undefined,
       mrp: resolvedMrp,
       variants,
-      wholesalePrice: wholesalePrice ? Number(wholesalePrice) : Number(price),
+      wholesalePrice: wholesalePrice ? Number(wholesalePrice) : resolvedPrice,
       unit: unit || 'Pcs',
       ...(() => {
         const parsed = parseTaxationInput({ ...req.body, gst });
@@ -1921,7 +1928,7 @@ export const createProduct = async (req, res) => {
       images: imagesList.length > 0 ? imagesList : (imageUrl ? [imageUrl] : []),
       isHighlight: isHighlight === 'true' || isHighlight === true,
       isActive: isActive !== 'false', // Default true unless explicitly false
-      stock: stock ? Number(stock) : 0,
+      stock: fromVariants ? fromVariants.stock : (stock ? Number(stock) : 0),
       cashbackPercentage: parsedCashbackRate,
       branding
     });
@@ -1979,22 +1986,32 @@ export const updateProduct = async (req, res) => {
     // Handle specific boolean fields from form data if necessary
     if (updates.isHighlight !== undefined) product.isHighlight = updates.isHighlight === 'true' || updates.isHighlight === true;
     if (updates.isActive !== undefined) product.isActive = updates.isActive === 'true' || updates.isActive === true;
-    if (updates.price !== undefined) product.price = Number(updates.price);
+    // Variants: absent means "leave them alone", [] means "remove them all".
+    // Existing rows are passed through so an edit keeps each variant's _id and
+    // orders already placed against it still resolve.
+    const parsedVariants = parseVariantsInput(updates.variants, {
+      existing: product.variants?.toObject?.() || product.variants || [],
+    });
+    if (parsedVariants !== null) product.variants = parsedVariants;
+    // A product sold in options takes its price, MRP and stock from them.
+    const soldInOptions = product.variants?.length > 0;
+    // Only a real change is refused: a form that re-sends what is already saved
+    // is not trying to change it.
+    if (soldInOptions && parsedVariants === null
+      && ['price', 'mrp', 'stock'].some((k) =>
+        updates[k] !== undefined && Number(updates[k]) !== (Number(product[k]) || 0))) {
+      throw new VariantError(
+        `"${product.name}" is sold in options. Change the price or stock on the option itself.`
+      );
+    }
+    if (soldInOptions && parsedVariants !== null) syncProductFromVariants(product);
+    if (updates.price !== undefined && !soldInOptions) product.price = Number(updates.price);
     if (updates.discountPrice !== undefined) product.discountPrice = Number(updates.discountPrice);
-    if (updates.mrp !== undefined) product.mrp = Number(updates.mrp);
+    if (updates.mrp !== undefined && !soldInOptions) product.mrp = Number(updates.mrp);
     // Re-check against whichever of the two actually changed: raising the price
     // above an unchanged MRP is just as wrong as lowering the MRP below it.
     if (updates.price !== undefined || updates.mrp !== undefined) {
       assertProductMrp(product.price, product.mrp);
-    }
-    // Variants: absent means "leave them alone", [] means "remove them all".
-    // Existing rows are passed through so an edit keeps each variant's _id and
-    // orders already placed against it still resolve.
-    {
-      const parsedVariants = parseVariantsInput(updates.variants, {
-        existing: product.variants?.toObject?.() || product.variants || [],
-      });
-      if (parsedVariants !== null) product.variants = parsedVariants;
     }
     if (updates.wholesalePrice !== undefined) product.wholesalePrice = Number(updates.wholesalePrice);
     // Return policy: returnable yes/no, window in days, customer-facing note
@@ -2019,7 +2036,7 @@ export const updateProduct = async (req, res) => {
       product.gst = parsed.gst;
       product.taxation = parsed.taxation;
     }
-    if (updates.stock !== undefined) product.stock = Number(updates.stock);
+    if (updates.stock !== undefined && !soldInOptions) product.stock = Number(updates.stock);
     if (updates.barcode !== undefined) product.barcode = String(updates.barcode).trim();
     if (updates.unit !== undefined) product.unit = String(updates.unit).trim();
     if (updates.expiryDate !== undefined) product.expiryDate = updates.expiryDate;
@@ -2377,6 +2394,7 @@ export const logPurchase = async (req, res) => {
 
     const sanitizedItems = (Array.isArray(items) ? items : []).map((i) => ({
       productId: (i.productId && mongoose.Types.ObjectId.isValid(i.productId)) ? i.productId : null,
+      variantId: (i.variantId && mongoose.Types.ObjectId.isValid(i.variantId)) ? i.variantId : null,
       name: String(i.name || 'Store Item').trim(),
       price: Math.max(0, Number(i.price || i.rate || 0)),
       quantity: Math.max(1, Number(i.quantity || 1)),
@@ -2438,10 +2456,12 @@ export const logPurchase = async (req, res) => {
       for (const it of sanitizedItems) {
         if (it.productId && it.quantity > 0) {
           try {
-            await Product.updateOne(
-              { _id: it.productId, vendorId: vendor._id, stock: { $gte: it.quantity } },
-              { $inc: { stock: -it.quantity } },
-              activeSession ? { session: activeSession } : {}
+            await adjustProductStock(
+              {
+                productId: it.productId, vendorId: vendor._id, variantId: it.variantId,
+                delta: -it.quantity, requireAvailable: true,
+              },
+              { session: activeSession }
             );
           } catch (stockErr) {
             logger.warn(`[logPurchase] Stock deduction warning for product ${it.productId}: ${stockErr.message}`);

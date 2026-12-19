@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { createPortal } from 'react-dom';
 import { VendorAPI, getMediaUrl } from '../../../services/api';
+import { onSaleVariants, variantSummary } from '../../../utils/productVariants';
 import useLanguageStore from '../../../store/useLanguageStore';
 import useAuthStore from '../../../store/useAuthStore';
 import { toast } from 'react-hot-toast';
@@ -108,10 +109,15 @@ export default function ProductsPage() {
     String(currentVendor?.gstNumber || '').trim().toUpperCase()
   );
 
+  // Once there is an option row, price, MRP and stock come from the options.
+  const hasVariantRows = productForm.variants.length > 0;
+  const formSummary = variantSummary(productForm.variants);
+  const basePrice = hasVariantRows ? (formSummary?.price || 0) : Number(productForm.price);
+
   // What one unit actually costs the customer, with the settings above applied.
   // Mirrors computeLineTax in backend/src/utils/orderPricing.util.js.
   const gstPreview = useMemo(() => {
-    const price = Number(productForm.price);
+    const price = basePrice;
     if (!sellerGstRegistered || !productForm.gstApplicable || !Number.isFinite(price) || price <= 0) return null;
 
     const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -144,7 +150,7 @@ export default function ProductsPage() {
     };
   }, [
     sellerGstRegistered,
-    productForm.price,
+    basePrice,
     productForm.gst,
     productForm.gstApplicable,
     productForm.gstMode,
@@ -414,14 +420,22 @@ export default function ProductsPage() {
 
   // Toggle In Stock / Out of Stock
   const handleToggleStock = async (product) => {
-    const newStock = product.stock > 0 ? 0 : 50;
+    // Only the seller knows how many arrived, or which option ran out, so both
+    // open the stock step instead of guessing a number.
+    const hasOptions = product.variants?.length > 0;
+    if (hasOptions || !(product.stock > 0)) {
+      handleEditProduct(product);
+      setAddProductStep(2);
+      toast(hasOptions ? 'Update the stock of each option' : 'Enter how many you have in stock');
+      return;
+    }
     try {
-      const res = await VendorAPI.updateProduct(product._id, { stock: newStock });
+      const res = await VendorAPI.updateProduct(product._id, { stock: 0 });
       if (res.success) {
         setProducts((prev) =>
-          prev.map((item) => (item._id === product._id ? { ...item, stock: newStock } : item))
+          prev.map((item) => (item._id === product._id ? { ...item, stock: 0 } : item))
         );
-        toast.success(newStock > 0 ? 'Product marked In Stock' : 'Product marked Out of Stock');
+        toast.success('Product marked Out of Stock');
       }
     } catch {
       toast.error('Failed to update stock status');
@@ -466,13 +480,20 @@ export default function ProductsPage() {
    * after the seller has filled in three steps.
    */
   const validatePricing = () => {
-    const price = Number(productForm.price);
-    if (!productForm.price || !Number.isFinite(price) || price <= 0) {
-      return 'Enter a valid selling price';
-    }
-    const mrp = productForm.mrp === '' ? null : Number(productForm.mrp);
-    if (mrp !== null && Number.isFinite(mrp) && mrp > 0 && mrp < price) {
-      return `MRP ₹${mrp} cannot be less than the selling price ₹${price}`;
+    if (!hasVariantRows) {
+      const price = Number(productForm.price);
+      if (!productForm.price || !Number.isFinite(price) || price <= 0) {
+        return 'Enter a valid selling price';
+      }
+      const mrp = productForm.mrp === '' ? null : Number(productForm.mrp);
+      if (mrp !== null && Number.isFinite(mrp) && mrp > 0 && mrp < price) {
+        return `MRP ₹${mrp} cannot be less than the selling price ₹${price}`;
+      }
+      if (productForm.stock === '' || !(Number(productForm.stock) >= 0)) {
+        return 'Enter how many you have in stock (0 if none)';
+      }
+    } else if (filledVariants.length === 0) {
+      return 'Fill in the option you added, or remove it';
     }
 
     const seen = new Set();
@@ -514,6 +535,10 @@ export default function ProductsPage() {
       isActive: v.isActive !== false,
     }));
 
+    const price = basePrice;
+    const mrp = hasVariantRows ? formSummary.mrp : (Number(productForm.mrp) || price);
+    const stock = hasVariantRows ? formSummary.stock : Number(productForm.stock);
+
     setIsSubmitting(true);
     try {
       let res;
@@ -524,11 +549,11 @@ export default function ProductsPage() {
         formData.append('category', productForm.category || 'General');
         formData.append('brand', productForm.brand || '');
         formData.append('barcode', (productForm.barcode || '').trim());
-        formData.append('price', Number(productForm.price));
-        formData.append('mrp', productForm.mrp ? Number(productForm.mrp) : Number(productForm.price));
-        formData.append('wholesalePrice', productForm.wholesalePrice ? Number(productForm.wholesalePrice) : Number(productForm.price));
+        formData.append('price', price);
+        formData.append('mrp', mrp);
+        formData.append('wholesalePrice', productForm.wholesalePrice ? Number(productForm.wholesalePrice) : price);
         formData.append('discountPrice', productForm.discountPrice || '');
-        formData.append('stock', productForm.stock !== '' ? Number(productForm.stock) : 50);
+        formData.append('stock', stock);
         formData.append('unit', productForm.unit || 'Pcs');
         formData.append('gst', Number(productForm.gst ?? 5));
         formData.append('gstApplicable', productForm.gstApplicable ? 'true' : 'false');
@@ -563,9 +588,9 @@ export default function ProductsPage() {
           ...productForm,
           batchNumber: productForm.batchNumber ? productForm.batchNumber.trim() : undefined,
           expiryDate: productForm.expiryDate || undefined,
-          price: Number(productForm.price),
-          mrp: productForm.mrp ? Number(productForm.mrp) : Number(productForm.price),
-          stock: productForm.stock !== '' ? Number(productForm.stock) : 50,
+          price,
+          mrp,
+          stock,
           variants: variantsPayload,
           cashbackPercentage: Number(productForm.cashbackPercentage || 5),
         };
@@ -700,10 +725,9 @@ export default function ProductsPage() {
         ) : (
           <div className="space-y-2.5 md:space-y-0 md:grid md:grid-cols-2 2xl:grid-cols-3 md:gap-3 md:items-start">
             {filteredProducts.map((product) => {
-              // On a product sold in options the parent `stock` is only a
-              // display fallback — the real inventory is on the variant rows,
-              // so the card must total those or it shows 0 for a full shelf.
-              const liveVariants = (product.variants || []).filter((v) => v.isActive !== false);
+              // On a product sold in options the real inventory is on the
+              // variant rows, so the card totals those.
+              const liveVariants = onSaleVariants(product);
               const hasVariants = liveVariants.length > 0;
               const stockCount = hasVariants
                 ? liveVariants.reduce((sum, v) => sum + (Number(v.stock) || 0), 0)
@@ -760,7 +784,7 @@ export default function ProductsPage() {
                         className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
                           isOutOfStock
                             ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                            : product.stock < 10
+                            : stockCount < 10
                             ? 'bg-amber-50 text-amber-700 border border-amber-200'
                             : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                         }`}
@@ -1134,6 +1158,28 @@ export default function ProductsPage() {
               {/* STEP 2: Pricing & Stock */}
               {addProductStep === 2 && (
                 <div className="space-y-4">
+                  {/* Sold in options: each option carries its own price, MRP and
+                      stock, so there is nothing separate to type here. */}
+                  {hasVariantRows ? (
+                    <div className="rounded-2xl border border-purple-200 bg-purple-50/60 p-3.5">
+                      <div className="grid grid-cols-3 gap-2">
+                        {[
+                          ['Selling price', formSummary?.priceText || '—'],
+                          ['MRP', formSummary?.mrpText || '—'],
+                          ['Total stock', formSummary ? `${formSummary.stock} ${productForm.unit || 'Pcs'}` : '—'],
+                        ].map(([label, value]) => (
+                          <div key={label} className="min-w-0">
+                            <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">{label}</p>
+                            <p className="text-[13.5px] font-mono font-bold text-slate-900 mt-0.5 break-words">{value}</p>
+                          </div>
+                        ))}
+                      </div>
+                      <p className="text-[11px] text-slate-500 mt-2 leading-snug">
+                        Worked out from the options below. Change them there.
+                      </p>
+                    </div>
+                  ) : (
+                  <>
                   <div className="grid grid-cols-2 gap-3">
                     <div>
                       <label className="text-[11px] font-bold text-slate-700 uppercase tracking-wider block mb-1">
@@ -1177,6 +1223,8 @@ export default function ProductsPage() {
                       </span>
                     </p>
                   )}
+                  </>
+                  )}
 
                   {/* ── Variants: sizes, weights, colours, pack sizes ── */}
                   <VariantEditor
@@ -1184,19 +1232,22 @@ export default function ProductsPage() {
                     onChange={(next) => updateProductForm('variants', next)}
                   />
 
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className={hasVariantRows ? '' : 'grid grid-cols-2 gap-3'}>
+                    {!hasVariantRows && (
                     <div>
                       <label className="text-[11px] font-bold text-slate-700 uppercase tracking-wider block mb-1">
-                        Initial Stock Quantity
+                        {editingProductId ? 'Stock Quantity *' : 'Initial Stock Quantity *'}
                       </label>
                       <input
                         type="number"
                         value={productForm.stock}
                         onChange={(e) => updateProductForm('stock', e.target.value)}
-                        placeholder="50"
+                        min="0"
+                        placeholder="How many you have"
                         className="w-full h-11 px-3.5 bg-white border border-slate-200 rounded-xl text-[14px] font-mono font-bold text-slate-900 focus:outline-none focus:border-purple-600"
                       />
                     </div>
+                    )}
                     <div>
                       <label className="text-[11px] font-bold text-slate-700 uppercase tracking-wider block mb-1">
                         Unit
@@ -1427,7 +1478,7 @@ export default function ProductsPage() {
                         {gstPreview && (
                           <div className="bg-white border border-amber-200 rounded-xl p-2.5 text-[11px] space-y-1">
                             <p className="font-bold text-slate-700 uppercase tracking-wider text-[10px]">
-                              Customer pays (1 unit)
+                              Customer pays (1 unit{hasVariantRows ? ', lowest-priced option' : ''})
                             </p>
                             <div className="flex justify-between text-slate-600">
                               <span>Taxable value</span>
@@ -1773,9 +1824,9 @@ export default function ProductsPage() {
                     </div>
 
                     <div className="grid grid-cols-2 gap-2 text-[12px] pt-1 border-t border-purple-100">
-                      <div>Selling Price: <strong className="text-slate-900 font-bold">₹{productForm.price || '0'}</strong></div>
-                      <div>MRP: <strong className="text-slate-900 font-bold">₹{productForm.mrp || productForm.price || '0'}</strong></div>
-                      <div>Stock: <strong className="text-slate-900 font-bold">{productForm.stock || 50} {productForm.unit || 'Pcs'}</strong></div>
+                      <div>Selling Price: <strong className="text-slate-900 font-bold">{hasVariantRows ? formSummary?.priceText : `₹${productForm.price || '0'}`}</strong></div>
+                      <div>MRP: <strong className="text-slate-900 font-bold">{hasVariantRows ? formSummary?.mrpText : `₹${productForm.mrp || productForm.price || '0'}`}</strong></div>
+                      <div>Stock: <strong className="text-slate-900 font-bold">{hasVariantRows ? formSummary?.stock : (productForm.stock || 0)} {productForm.unit || 'Pcs'}</strong></div>
                       <div>Cashback: <strong className="text-emerald-600 font-bold">{productForm.cashbackPercentage || 5}%</strong></div>
                       {productForm.batchNumber && (
                         <div>Batch: <strong className="text-slate-800 font-mono font-bold">{productForm.batchNumber}</strong></div>

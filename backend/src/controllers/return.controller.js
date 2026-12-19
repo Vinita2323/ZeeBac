@@ -64,12 +64,24 @@ import { initiateOrderRefund, createRazorpayCheckoutOrder } from '../utils/order
 import { getRazorpayInstance, verifyRazorpaySignature } from '../utils/razorpay.util.js';
 import { notifyRider } from '../utils/riderNotify.util.js';
 import { sendNotification } from '../services/notification.service.js';
+import { adjustProductStock } from '../utils/variantStock.util.js';
 import logger from '../utils/logger.js';
 
 const otp = () => String(Math.floor(1000 + Math.random() * 9000));
 
 const fail = (res, status, message, code) =>
   res.status(status).json({ success: false, ...(code ? { code } : {}), message });
+
+/**
+ * The order line a returned item came from. Two options of one product are two
+ * lines with the same productId, so the option has to match as well.
+ */
+const returnedLineIndex = (order, line) => {
+  const items = order.items || [];
+  const sameProduct = (i) => String(i.productId) === String(line.productId);
+  const exact = items.findIndex((i) => sameProduct(i) && (i.variant || '') === (line.variant || ''));
+  return exact >= 0 ? exact : items.findIndex(sameProduct);
+};
 
 /** Append a timeline entry and move the request to `status`, enforcing the flow. */
 const transition = (doc, status, { by, byId, note } = {}) => {
@@ -1467,15 +1479,14 @@ const settleReturnRefund = async (doc, { by, byId } = {}) => {
     // 4. Put the returned units back on the shelf and mark them returned.
     for (const line of doc.items) {
       if (line.qcResult === 'FAILED') continue;
-      const idx = (order.items || []).findIndex((i) => String(i.productId) === String(line.productId));
+      const idx = returnedLineIndex(order, line);
       if (idx >= 0) {
         order.items[idx].returnedQuantity = (Number(order.items[idx].returnedQuantity) || 0) + line.quantity;
       }
       if (line.productId) {
-        await Product.updateOne(
-          { _id: line.productId },
-          { $inc: { stock: line.quantity } },
-          session ? { session } : {}
+        await adjustProductStock(
+          { productId: line.productId, variantId: order.items[idx]?.variantId, delta: line.quantity },
+          { session }
         );
       }
     }
@@ -1657,12 +1668,14 @@ export const recordSellerDirectRefund = async (req, res) => {
     // exactly as a platform refund would do — only the money differs.
     for (const line of doc.items) {
       if (line.qcResult === 'FAILED') continue;
-      const idx = (order.items || []).findIndex((i) => String(i.productId) === String(line.productId));
+      const idx = returnedLineIndex(order, line);
       if (idx >= 0) {
         order.items[idx].returnedQuantity = (Number(order.items[idx].returnedQuantity) || 0) + line.quantity;
       }
       if (line.productId) {
-        await Product.updateOne({ _id: line.productId }, { $inc: { stock: line.quantity } });
+        await adjustProductStock({
+          productId: line.productId, variantId: order.items[idx]?.variantId, delta: line.quantity,
+        });
       }
     }
     await order.save();

@@ -71,6 +71,7 @@ const posBillSchema = new mongoose.Schema(
     items: [
       {
         productId: { type: mongoose.Schema.Types.ObjectId, ref: 'Product' },
+        variantId: { type: mongoose.Schema.Types.ObjectId, default: null },
         name: String,
         price: Number,
         quantity: Number,
@@ -91,6 +92,23 @@ const posBillSchema = new mongoose.Schema(
     claimMode: {
       type: String,
       enum: ['SCAN', 'AUTO_PHONE', 'AI_BILL_MATCH', null],
+      default: null,
+    },
+    // A checkout bill waiting for money. It earns cashback only by being paid,
+    // so it can never be claimed like a printed receipt.
+    requiresPayment: {
+      type: Boolean,
+      default: false,
+    },
+    // UPI reference a customer says they paid with. It proves nothing until the
+    // store confirms that the money arrived.
+    submittedUtr: {
+      type: String,
+      default: null,
+    },
+    submittedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
       default: null,
     },
     expiresAt: {

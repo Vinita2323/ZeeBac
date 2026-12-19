@@ -10,6 +10,7 @@ import mongoose from 'mongoose';
 import Product from '../models/Product.js';
 import StockMovement from '../models/StockMovement.js';
 import logger from './logger.js';
+import { variantStockPipeline } from './variantStock.util.js';
 
 const opts = (session) => (session ? { session } : {});
 // Driver v5 returns { value, ok }, v6 returns the document.
@@ -33,8 +34,7 @@ export const deductOrderStock = async (order, { session = null } = {}) => {
     const pid = new mongoose.Types.ObjectId(String(item.productId));
     // A variant line draws down THAT variant's own count, not the parent's:
     // selling three 500 g packs must not empty the 1 kg shelf. The parent
-    // `stock` is left alone for a variant product — it is only a display
-    // fallback there, and the variant rows are the real inventory.
+    // `stock` is the total of the options, so it falls by the same amount.
     const vid = item.variantId ? new mongoose.Types.ObjectId(String(item.variantId)) : null;
 
     // Atomic: stock = max(stock - qty, 0); returns the document BEFORE the update.
@@ -43,23 +43,7 @@ export const deductOrderStock = async (order, { session = null } = {}) => {
         ? { _id: pid, vendorId: new mongoose.Types.ObjectId(String(order.vendorId)), 'variants._id': vid }
         : { _id: pid, vendorId: new mongoose.Types.ObjectId(String(order.vendorId)) },
       vid
-        ? [{
-            $set: {
-              variants: {
-                $map: {
-                  input: '$variants',
-                  as: 'v',
-                  in: {
-                    $cond: [
-                      { $eq: ['$$v._id', vid] },
-                      { $mergeObjects: ['$$v', { stock: { $max: [{ $subtract: [{ $ifNull: ['$$v.stock', 0] }, qty] }, 0] } }] },
-                      '$$v',
-                    ],
-                  },
-                },
-              },
-            },
-          }]
+        ? variantStockPipeline(vid, -qty)
         : [{ $set: { stock: { $max: [{ $subtract: [{ $ifNull: ['$stock', 0] }, qty] }, 0] } } }],
       { ...opts(session), returnDocument: 'before', includeResultMetadata: false }
     ));
@@ -126,10 +110,10 @@ export const restoreOrderStock = async (order, { session = null, reason = 'Order
       rvid
         ? { _id: new mongoose.Types.ObjectId(String(line.productId)), 'variants._id': rvid }
         : { _id: new mongoose.Types.ObjectId(String(line.productId)) },
-      // Positional operator puts the units back on the exact variant they came
-      // off, so a cancelled 500 g order never inflates the 1 kg count.
+      // Puts the units back on the exact variant they came off, so a cancelled
+      // 500 g order never inflates the 1 kg count.
       rvid
-        ? { $inc: { 'variants.$.stock': line.quantity } }
+        ? variantStockPipeline(rvid, Number(line.quantity))
         : { $inc: { stock: line.quantity } },
       { ...opts(session), returnDocument: 'before', includeResultMetadata: false }
     ));

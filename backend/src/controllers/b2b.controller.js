@@ -64,6 +64,10 @@ const safeSocketEmit = (room, event, data) => {
   }
 };
 
+// A total cannot say which option was counted or received.
+const soldInOptionsMessage = (product) =>
+  `"${product.name}" is sold in options. Update the stock of each option from Inventory.`;
+
 /**
  * 1. Search products by Barcode, Product ID, or Name for Scanner / Cashier Billing / Master Catalogue
  * @route GET /api/b2b/products/search
@@ -107,7 +111,7 @@ export const searchB2BProducts = async (req, res) => {
     }
 
     const queryExec = Product.find(filter)
-      .select('name productId barcode mrp wholesalePrice price stock unit category image images description brand expiryDate batchNumber cashbackPercentage branding supplierDetails sourceProductId vendorId')
+      .select('name productId barcode mrp wholesalePrice price stock variants unit category image images description brand expiryDate batchNumber cashbackPercentage branding supplierDetails sourceProductId vendorId')
       .limit(50);
 
     if (isCatalogue) {
@@ -1169,6 +1173,8 @@ export const recordStockPutaway = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Product not found in your inventory' });
     }
 
+    if (product.variants?.length) return res.status(400).json({ success: false, message: soldInOptionsMessage(product) });
+
     const previousStock = Number(product.stock) || 0;
     const newStock = previousStock + qtyNumber;
 
@@ -1240,6 +1246,8 @@ export const recordStockAudit = async (req, res) => {
     if (!product) {
       return res.status(404).json({ success: false, message: 'Product not found in your inventory' });
     }
+
+    if (product.variants?.length) return res.status(400).json({ success: false, message: soldInOptionsMessage(product) });
 
     const previousStock = Number(product.stock) || 0;
     const variance = physicalStock - previousStock;

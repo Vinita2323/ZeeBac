@@ -243,7 +243,7 @@ describe('Variant stock moves on the right shelf', () => {
     let after = await Product.findById(product._id);
     expect(after.variants[0].stock).toBe(4); // 7 − 3
     expect(after.variants[1].stock).toBe(4); // untouched
-    expect(after.stock).toBe(50); // parent is a display fallback, not inventory
+    expect(after.stock).toBe(8); // the total of the options falls with it
 
     // A store cannot cancel an order it has already accepted (ALREADY_ACCEPTED),
     // so the restore path is exercised through an admin cancellation.
@@ -258,5 +258,6 @@ describe('Variant stock moves on the right shelf', () => {
     after = await Product.findById(product._id);
     expect(after.variants[0].stock).toBe(7); // restored to the same shelf
     expect(after.variants[1].stock).toBe(4);
+    expect(after.stock).toBe(11);
   });
 });

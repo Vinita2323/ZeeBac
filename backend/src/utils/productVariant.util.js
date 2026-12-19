@@ -137,4 +137,35 @@ export const assertProductMrp = (price, mrp) => {
   }
 };
 
-export default { parseVariantsInput, assertProductMrp, VariantError };
+/**
+ * What the product itself should say when it is sold in options: the cheapest
+ * option on sale sets the price (with that option's own MRP), and the stock is
+ * the total of every option on sale. Null when the product has no options.
+ *
+ * With every option hidden the price is kept for display but stock is 0, so
+ * the product cannot be bought as if it were a single item.
+ */
+export const deriveFromVariants = (variants) => {
+  const all = (variants || []).filter(Boolean);
+  if (!all.length) return null;
+  const onSale = all.filter((v) => v.isActive !== false);
+  const cheapest = (onSale.length ? onSale : all).reduce((a, b) =>
+    (Number(b.price) < Number(a.price) ? b : a));
+  const price = r2(cheapest.price);
+  return {
+    price,
+    mrp: Math.max(price, r2(cheapest.mrp)),
+    stock: onSale.reduce((sum, v) => sum + Math.max(0, Number(v.stock) || 0), 0),
+  };
+};
+
+/** Copy the figures above onto a product document. No-op without options. */
+export const syncProductFromVariants = (product) => {
+  const derived = deriveFromVariants(product?.variants);
+  if (derived) Object.assign(product, derived);
+  return derived;
+};
+
+export default {
+  parseVariantsInput, assertProductMrp, deriveFromVariants, syncProductFromVariants, VariantError,
+};

@@ -16,6 +16,7 @@ import { getMinRedeemablePoints, redemptionBlockedReason } from '../utils/points
 import { sendNotification } from '../services/notification.service.js';
 import { recordCashbackIssuance, getVendorSettlementSummary } from '../utils/cashbackSettlement.util.js';
 import { getIO } from '../socket/socket.js';
+import { buildPosBillUri, getVendorPayoutUpi } from '../utils/vendorUpi.util.js';
 
 const safeSocketEmit = (room, event, data) => {
   try {
@@ -392,6 +393,10 @@ export const claimPosBill = async (req, res) => {
       return res.status(400).json({ success: false, message: 'This POS Bill has already been claimed!' });
     }
 
+    if (posBill.requiresPayment) {
+      return res.status(400).json({ success: false, message: 'This bill has not been paid yet. Pay it to earn cashback.' });
+    }
+
     if (posBill.expiresAt < new Date()) {
       posBill.status = 'EXPIRED';
       await posBill.save();
@@ -539,6 +544,15 @@ export const getPosBillStatus = async (req, res) => {
       transaction = await Transaction.findById(posBill.transaction).lean();
     }
 
+    // This route is public: the store's bank details must never be in it. The
+    // UPI link is included only when the store has verified its UPI ID.
+    const upi = getVendorPayoutUpi(posBill.vendor);
+    const vendor = posBill.vendor?.toObject ? posBill.vendor.toObject() : posBill.vendor;
+    if (vendor) {
+      delete vendor.bankDetails;
+      delete vendor.upiId;
+    }
+
     res.status(200).json({
       success: true,
       paid: posBill.status === 'CLAIMED',
@@ -554,7 +568,13 @@ export const getPosBillStatus = async (req, res) => {
         customerPhone: posBill.customerPhone,
         customerZeebacId: posBill.customerZeebacId,
         customerName: posBill.customerName || posBill.claimedBy?.name,
-        vendor: posBill.vendor,
+        vendor,
+        upiUri:
+          upi.status === 'VERIFIED'
+            ? buildPosBillUri({ upiId: upi.upiId, storeName: vendor.storeName, billCode: posBill.billCode, amount: posBill.amount })
+            : null,
+        paymentSubmitted: Boolean(posBill.submittedUtr),
+        submittedUtrLast4: posBill.submittedUtr ? posBill.submittedUtr.slice(-4) : null,
         transaction,
       },
     });
@@ -588,6 +608,17 @@ export const createPosBillIntent = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Valid bill amount is required' });
     }
 
+    // Same rule as the Counter QR: money only ever goes to the store's own
+    // OTP-verified UPI ID. No placeholder and no unconfirmed ID.
+    const upi = getVendorPayoutUpi(vendor);
+    if (upi.status !== 'VERIFIED') {
+      return res.status(409).json({
+        success: false,
+        code: upi.code,
+        message: 'Add and verify your UPI ID in Bank Details to accept UPI payments. You can take cash or card until then.',
+      });
+    }
+
     const billCode = (customBillNo || `BILL-${Date.now().toString().slice(-6)}`).toUpperCase().trim();
     const cashbackRate = vendor.cashbackRate || 10;
     const cashbackAmount = Math.round(parsedAmount * (cashbackRate / 100) * 100) / 100;
@@ -619,6 +650,7 @@ export const createPosBillIntent = async (req, res) => {
         items,
         status: 'UNCLAIMED',
         paymentMethod: 'UPI',
+        requiresPayment: true,
         invoiceNumber: billCode,
         expiresAt: new Date(Date.now() + 60 * 60 * 1000), // 1 hour
       });
@@ -631,13 +663,15 @@ export const createPosBillIntent = async (req, res) => {
       if (customerZeebacId) posBill.customerZeebacId = String(customerZeebacId).trim().toUpperCase();
       if (customerName) posBill.customerName = String(customerName).trim();
       posBill.status = 'UNCLAIMED';
+      posBill.requiresPayment = true;
+      posBill.submittedUtr = null;
+      posBill.submittedBy = null;
     }
 
     await posBill.save();
 
-    const upiId = vendor.bankDetails?.upiId || vendor.upiId || 'zeebac@upi';
-    const storeName = vendor.storeName || vendor.ownerName || 'Zeebac Store';
-    const upiUri = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(storeName)}&am=${parsedAmount.toFixed(2)}&cu=INR&tr=${encodeURIComponent(billCode)}&tn=${encodeURIComponent(`Zeebac POS Bill ${billCode}`)}`;
+    const upiId = upi.upiId;
+    const upiUri = buildPosBillUri({ upiId, storeName: vendor.storeName || vendor.ownerName, billCode, amount: parsedAmount });
 
     res.status(200).json({
       success: true,
@@ -692,6 +726,34 @@ export const payPosBillIntent = async (req, res) => {
         alreadyPaid: true,
         transaction: existingTx,
       });
+    }
+
+    // A customer cannot confirm their own UPI payment: we have no way to check a
+    // UTR with the bank. It is passed to the store, which confirms the money.
+    if (paymentMethod === 'UPI') {
+      const cleanUtr = String(utr || '').replace(/\D/g, '');
+      if (cleanUtr.length !== 12) {
+        return res.status(400).json({ success: false, message: 'Please provide a valid 12-digit UPI Reference ID (UTR)' });
+      }
+      if (await Transaction.exists({ 'gateway.utr': cleanUtr })) {
+        return res.status(409).json({ success: false, message: 'This UPI Reference ID has already been used for another payment.' });
+      }
+      await PosBill.updateOne(
+        { _id: posBill._id, status: 'UNCLAIMED' },
+        { $set: { submittedUtr: cleanUtr, submittedBy: customer._id } }
+      );
+      safeSocketEmit(`vendor:${posBill.vendor._id}`, 'pos_bill:payment_submitted', {
+        billCode: posBill.billCode,
+        utrLast4: cleanUtr.slice(-4),
+      });
+      return res.status(202).json({
+        success: true,
+        pendingConfirmation: true,
+        message: 'Sent to the store. Your cashback is added once they confirm the payment.',
+      });
+    }
+    if (paymentMethod !== 'Wallet') {
+      return res.status(400).json({ success: false, message: 'Unsupported payment method' });
     }
 
     const vendor = posBill.vendor;
@@ -920,22 +982,27 @@ export const payPosBillIntent = async (req, res) => {
 };
 
 /**
- * 6. Auto-Confirm POS Bill via 12-digit UPI UTR
- * Used when customer scans and pays via external UPI (GPay/PhonePe)
+ * 6. Store confirms a UPI payment it has received (GPay / PhonePe / Paytm)
+ * Only the store that owns the bill may do this: the UTR cannot be checked with
+ * the bank, so the store vouches that the money arrived. The UTR may be omitted
+ * when the customer has already submitted one.
  */
 export const autoConfirmPosBillUtr = async (req, res) => {
   try {
     const { billCode, utr } = req.body;
     const cleanCode = (billCode || '').toUpperCase().trim();
-    const cleanUtr = String(utr || '').replace(/\D/g, '').trim();
-
-    if (!cleanUtr || cleanUtr.length !== 12) {
-      return res.status(400).json({ success: false, message: 'Please provide a valid 12-digit UPI Reference ID (UTR)' });
-    }
 
     const posBill = await PosBill.findOne({ billCode: cleanCode }).populate('vendor');
     if (!posBill) {
       return res.status(404).json({ success: false, message: 'POS Bill not found' });
+    }
+    if (!posBill.vendor || String(posBill.vendor._id) !== String(req.user?.id)) {
+      return res.status(403).json({ success: false, message: 'Only the store can confirm this payment' });
+    }
+
+    const cleanUtr = String(utr || posBill.submittedUtr || '').replace(/\D/g, '').trim();
+    if (cleanUtr.length !== 12) {
+      return res.status(400).json({ success: false, message: 'Please provide a valid 12-digit UPI Reference ID (UTR)' });
     }
 
     if (posBill.status === 'CLAIMED') {
@@ -948,7 +1015,11 @@ export const autoConfirmPosBillUtr = async (req, res) => {
       });
     }
 
-    // Lookup customer by customerPhone or customerZeebacId if linked
+    if (await Transaction.exists({ 'gateway.utr': cleanUtr })) {
+      return res.status(409).json({ success: false, message: 'This UPI Reference ID has already been used for another payment.' });
+    }
+
+    // The customer linked by the cashier, else whoever submitted the payment
     let customer = null;
     if (posBill.customerPhone) {
       customer = await User.findOne({
@@ -957,6 +1028,9 @@ export const autoConfirmPosBillUtr = async (req, res) => {
     }
     if (!customer && posBill.customerZeebacId) {
       customer = await User.findOne({ zeebacId: posBill.customerZeebacId });
+    }
+    if (!customer && posBill.submittedBy) {
+      customer = await User.findById(posBill.submittedBy);
     }
 
     const vendor = posBill.vendor;

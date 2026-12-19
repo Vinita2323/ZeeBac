@@ -29,6 +29,7 @@ export default function ScanQRScreen() {
   const [isPayingBill, setIsPayingBill] = useState(false);
   const [billUtrInput, setBillUtrInput] = useState('');
   const [isVerifyingBillUtr, setIsVerifyingBillUtr] = useState(false);
+  const [awaitingStore, setAwaitingStore] = useState(false);
   const currentUser = useAuthStore((state) => state.currentUser) || {};
   const walletBalance = useAuthStore((state) => state.walletBalance ?? currentUser?.walletBalance ?? 0);
 
@@ -76,6 +77,8 @@ export default function ScanQRScreen() {
           }
           // Open interactive POS Checkout Drawer
           setPendingPosBill(billRes.data);
+          setAwaitingStore(Boolean(billRes.data.paymentSubmitted));
+          setBillUtrInput('');
           setIsSearching(false);
           isBusyRef.current = false;
           return;
@@ -201,14 +204,11 @@ export default function ScanQRScreen() {
 
   // Open external UPI App for payment
   const handleOpenUpiApp = () => {
-    if (!pendingPosBill) return;
-    const upiId = pendingPosBill.vendor?.upiId || pendingPosBill.vendor?.bankDetails?.upiId || 'zeebac@upi';
-    const storeName = pendingPosBill.vendor?.storeName || 'Zeebac Store';
-    const upiUri = pendingPosBill.upiUri || `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(storeName)}&am=${pendingPosBill.amount}&cu=INR&tr=${encodeURIComponent(pendingPosBill.billCode)}&tn=${encodeURIComponent(`Zeebac POS Bill ${pendingPosBill.billCode}`)}`;
-    window.location.href = upiUri;
+    if (!pendingPosBill?.upiUri) return;
+    window.location.href = pendingPosBill.upiUri;
   };
 
-  // Verify external UPI 12-digit UTR
+  // Send the UTR to the store, which confirms the money has arrived
   const handleVerifyBillUtr = async () => {
     if (!pendingPosBill || isVerifyingBillUtr) return;
     const cleanUtr = billUtrInput.replace(/\D/g, '').trim();
@@ -225,24 +225,7 @@ export default function ScanQRScreen() {
         utr: cleanUtr,
       });
       if (res.success) {
-        if (typeof res.data?.newWalletBalance === 'number') {
-          useAuthStore.getState().updateBalance(res.data.newWalletBalance);
-        }
-        navigate('/transaction-success', {
-          state: {
-            vendorName: pendingPosBill.vendor?.storeName || res.data?.vendorName || 'Zeebac Store',
-            vendorZeebacId: pendingPosBill.vendor?.zeebacId || pendingPosBill.vendorZeebacId,
-            vendorPhone: pendingPosBill.vendor?.phone,
-            amount: pendingPosBill.amount,
-            billAmount: pendingPosBill.amount,
-            cashback: res.data?.cashbackEarned || pendingPosBill.cashbackAmount,
-            transactionId: res.data?.transactionId || res.data?.transaction?.transactionId,
-            billNumber: pendingPosBill.billCode,
-            items: pendingPosBill.items || [],
-            paymentMethod: 'UPI',
-            isStoreBill: true,
-          }
-        });
+        setAwaitingStore(true);
       } else {
         setError(res.message || 'Verification failed');
       }
@@ -252,6 +235,37 @@ export default function ScanQRScreen() {
       setIsVerifyingBillUtr(false);
     }
   };
+
+  // After a UTR is sent, wait for the store to confirm the payment
+  useEffect(() => {
+    if (!awaitingStore || !pendingPosBill) return undefined;
+    const bill = pendingPosBill;
+    const timer = setInterval(async () => {
+      try {
+        const res = await UserAPI.getPosBillDetails(bill.billCode);
+        if (!res?.paid) return;
+        clearInterval(timer);
+        navigate('/transaction-success', {
+          state: {
+            vendorName: bill.vendor?.storeName || 'Zeebac Store',
+            vendorZeebacId: bill.vendor?.zeebacId,
+            vendorPhone: bill.vendor?.phone,
+            amount: bill.amount,
+            billAmount: bill.amount,
+            cashback: res.data?.cashbackAmount || 0,
+            transactionId: res.data?.transaction?.transactionId,
+            billNumber: bill.billCode,
+            items: bill.items || [],
+            paymentMethod: 'UPI',
+            isStoreBill: true,
+          },
+        });
+      } catch {
+        // offline for a moment; the next tick tries again
+      }
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [awaitingStore, pendingPosBill, navigate]);
 
   // Real camera scanning with safe fallback for desktops without webcams
   useEffect(() => {
@@ -581,6 +595,7 @@ export default function ScanQRScreen() {
                 type="button"
                 onClick={() => {
                   setPendingPosBill(null);
+                  setAwaitingStore(false);
                   cameraScannerRef.current?.resume?.();
                 }}
                 className="w-8 h-8 rounded-full bg-slate-200/70 hover:bg-slate-200 flex items-center justify-center text-slate-600 transition-colors cursor-pointer"
@@ -660,6 +675,11 @@ export default function ScanQRScreen() {
                 </button>
 
                 {/* Option 2: UPI Apps (GPay, PhonePe, Paytm) */}
+                {!pendingPosBill.upiUri ? (
+                  <p className="text-[11.5px] text-slate-500 border border-slate-200 rounded-2xl p-3.5 bg-slate-50">
+                    This store has not set up UPI payments yet. Pay from your wallet, or pay by cash or card at the counter.
+                  </p>
+                ) : (
                 <div className="border border-slate-200 rounded-2xl p-3.5 bg-slate-50 space-y-3">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-3">
@@ -683,8 +703,14 @@ export default function ScanQRScreen() {
                   {/* Inline UTR Confirmation */}
                   <div className="pt-2 border-t border-slate-200/60">
                     <p className="text-[10.5px] text-slate-500 mb-1.5 font-medium">
-                      Already paid on GPay / PhonePe? Enter 12-digit UTR to auto-confirm & claim cashback:
+                      Already paid on GPay / PhonePe? Enter the 12-digit UTR. The store confirms it and your cashback is added:
                     </p>
+                    {awaitingStore ? (
+                      <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-medium flex items-center gap-2">
+                        <div className="w-4 h-4 border-2 border-amber-600 border-t-transparent rounded-full animate-spin shrink-0" />
+                        <span>Sent. Waiting for the store to confirm your payment.</span>
+                      </div>
+                    ) : (
                     <div className="flex gap-2">
                       <input
                         type="text"
@@ -700,11 +726,13 @@ export default function ScanQRScreen() {
                         disabled={isVerifyingBillUtr || billUtrInput.length !== 12}
                         className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl active:scale-95 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shadow-xs"
                       >
-                        {isVerifyingBillUtr ? 'Verifying...' : 'Confirm'}
+                        {isVerifyingBillUtr ? 'Sending...' : 'Send'}
                       </button>
                     </div>
+                    )}
                   </div>
                 </div>
+                )}
               </div>
 
               {error && (

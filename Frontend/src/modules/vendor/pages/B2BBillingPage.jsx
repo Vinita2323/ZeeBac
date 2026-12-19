@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { createPortal } from 'react-dom';
 import { B2BAPI, VendorAPI } from '../../../services/api';
 import useAuthStore from '../../../store/useAuthStore';
@@ -8,6 +8,11 @@ import QRCode from 'qrcode';
 import ProductBarcodeScannerModal from '../../../components/common/ProductBarcodeScannerModal';
 import { getSocket } from '../../../services/socket';
 import { playNotificationChime } from '../../../utils/voiceUtils';
+import { UPI_CODES } from '../utils/counterQrView';
+import { onSaleVariants, variantSummary } from '../../../utils/productVariants';
+
+// One bill line per product, or per option of a product sold in options.
+const retailLineKey = (productId, variantId) => (variantId ? `${productId}:${variantId}` : productId);
 
 const getFormattedAddress = (addr) => {
   if (!addr) return 'Verified Merchant Store';
@@ -84,6 +89,7 @@ export default function B2BBillingPage() {
   const [retailItems, setRetailItems] = useState([]);
   const [retailPaymentMethod, setRetailPaymentMethod] = useState('UPI'); // 'UPI' | 'Cash' | 'Card'
   const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const navigate = useNavigate();
   const [receivedCash, setReceivedCash] = useState('');
   const [retailUpiQr, setRetailUpiQr] = useState('');
   const [isLoggingRetailBill, setIsLoggingRetailBill] = useState(false);
@@ -94,12 +100,15 @@ export default function B2BBillingPage() {
   const [isCreatingPosIntent, setIsCreatingPosIntent] = useState(false);
   const [manualUtrInput, setManualUtrInput] = useState('');
   const [isVerifyingUtr, setIsVerifyingUtr] = useState(false);
-  const [showManualUtrInput, setShowManualUtrInput] = useState(false);
+  const [posQrError, setPosQrError] = useState(null); // { needsUpi, message }
+  const [submittedUtrLast4, setSubmittedUtrLast4] = useState(''); // sent by the customer, to be confirmed
   const autoCompletedRef = useRef(false);
 
   // Catalog Picker & Custom Item Modals
   const [showCatalogModal, setShowCatalogModal] = useState(false);
   const [vendorCatalog, setVendorCatalog] = useState([]);
+  // Product waiting for the cashier to say which option is being sold.
+  const [optionPickProduct, setOptionPickProduct] = useState(null);
   const [catalogSearch, setCatalogSearch] = useState('');
   const [isLoadingCatalog, setIsLoadingCatalog] = useState(false);
 
@@ -369,7 +378,21 @@ export default function B2BBillingPage() {
 
     setIsLookingUpRetailProduct(true);
     try {
-      // First check local catalog
+      // An option's own barcode or SKU says exactly which one is being sold
+      for (const p of vendorCatalog) {
+        const option = onSaleVariants(p).find((v) =>
+          [v.barcode, v.sku].some((code) => code && code.toLowerCase() === term.toLowerCase())
+        );
+        if (option) {
+          if (addRetailItem(p, option)) {
+            setRetailBarcode('');
+            toast.success(`Added "${p.name} — ${option.label}" to bill!`);
+          }
+          return;
+        }
+      }
+
+      // Then check local catalog
       const localMatch = vendorCatalog.find(
         (p) =>
           (p.barcode && p.barcode.toLowerCase() === term.toLowerCase()) ||
@@ -378,16 +401,14 @@ export default function B2BBillingPage() {
       );
 
       if (localMatch) {
-        addRetailItem(localMatch);
         setRetailBarcode('');
-        toast.success(`Added "${localMatch.name}" to bill!`);
+        if (addRetailItem(localMatch)) toast.success(`Added "${localMatch.name}" to bill!`);
       } else {
         // Fallback to B2B search endpoint
         const res = await B2BAPI.searchProducts({ query: term });
         if (res.success && Array.isArray(res.data) && res.data.length > 0) {
-          addRetailItem(res.data[0]);
           setRetailBarcode('');
-          toast.success(`Added "${res.data[0].name}" to bill!`);
+          if (addRetailItem(res.data[0])) toast.success(`Added "${res.data[0].name}" to bill!`);
         } else {
           toast.error(`No product found matching "${term}" in store inventory`);
         }
@@ -399,14 +420,26 @@ export default function B2BBillingPage() {
     }
   };
 
-  const addRetailItem = (product) => {
+  // Returns false when nothing was added: the cashier still has to choose an
+  // option, or the chosen one is sold out.
+  const addRetailItem = (product, option = null) => {
+    if (!option && onSaleVariants(product).length > 0) {
+      setOptionPickProduct(product);
+      return false;
+    }
+    if (option && !(Number(option.stock) > 0)) {
+      toast.error(`${product.name} — ${option.label} is out of stock`);
+      return false;
+    }
+    const sold = option || product;
+    const lineKey = retailLineKey(product._id, option?._id);
     setRetailItems((prev) => {
-      const existingIdx = prev.findIndex((i) => i.productId === product._id);
+      const existingIdx = prev.findIndex((i) => i.lineKey === lineKey);
       if (existingIdx > -1) {
         const existing = prev[existingIdx];
         const nextQty = existing.quantity + 1;
-        if (product.stock && nextQty > product.stock) {
-          toast.error(`Max available stock is ${product.stock}`);
+        if (sold.stock && nextQty > sold.stock) {
+          toast.error(`Max available stock is ${sold.stock}`);
           return prev;
         }
         const updated = [...prev];
@@ -418,33 +451,36 @@ export default function B2BBillingPage() {
         return updated;
       }
 
-      const price = Number(product.price || product.mrp || 0);
+      const price = Number(sold.price || sold.mrp || 0);
       const cashbackPct = Number(product.cashbackPercentage || currentVendor?.cashbackRate || 5);
 
       return [
         ...prev,
         {
+          lineKey,
           productId: product._id,
-          name: product.name,
-          barcode: product.barcode || '',
+          variantId: option?._id,
+          name: option ? `${product.name} — ${option.label}` : product.name,
+          barcode: option?.barcode || product.barcode || '',
           productIdString: product.productId || '',
           price,
           quantity: 1,
           total: price,
           cashbackPercentage: cashbackPct,
-          stock: product.stock ?? 999,
+          stock: sold.stock ?? 999,
           unit: product.unit || 'Pcs',
           image: product.image || '',
         },
       ];
     });
+    return true;
   };
 
-  const updateRetailQty = (productId, delta) => {
+  const updateRetailQty = (lineKey, delta) => {
     setRetailItems((prev) =>
       prev
         .map((item) => {
-          if (item.productId === productId) {
+          if (item.lineKey === lineKey) {
             const nextQty = item.quantity + delta;
             if (nextQty <= 0) return null;
             if (item.stock && nextQty > item.stock) {
@@ -463,8 +499,8 @@ export default function B2BBillingPage() {
     );
   };
 
-  const removeRetailItem = (productId) => {
-    setRetailItems((prev) => prev.filter((i) => i.productId !== productId));
+  const removeRetailItem = (lineKey) => {
+    setRetailItems((prev) => prev.filter((i) => i.lineKey !== lineKey));
   };
 
   const handleAddCustomItem = () => {
@@ -478,6 +514,7 @@ export default function B2BBillingPage() {
     if (!parsedQty || parsedQty <= 0) return toast.error('Enter valid quantity');
 
     const newItem = {
+      lineKey: `custom-${Date.now()}`,
       productId: null,
       name: name.trim(),
       barcode: '',
@@ -534,7 +571,10 @@ export default function B2BBillingPage() {
     }
     setReceivedCash(String(finalPayableSubtotal));
     setManualUtrInput('');
-    setShowManualUtrInput(false);
+    setPosBillIntent(null);
+    setRetailUpiQr('');
+    setPosQrError(null);
+    setSubmittedUtrLast4('');
     autoCompletedRef.current = false;
     setShowPaymentModal(true);
 
@@ -547,6 +587,11 @@ export default function B2BBillingPage() {
   const generatePosBillIntent = async () => {
     if (retailSubtotal <= 0) return;
     setIsCreatingPosIntent(true);
+    // Never leave a QR for an earlier amount on screen
+    setPosBillIntent(null);
+    setRetailUpiQr('');
+    setPosQrError(null);
+    setSubmittedUtrLast4('');
     try {
       const generatedBillNo = `BILL-${Date.now().toString().slice(-6)}`;
       const payload = {
@@ -567,13 +612,11 @@ export default function B2BBillingPage() {
         setRetailUpiQr(qrUrl);
       }
     } catch (err) {
-      console.warn('Failed to create POS Bill Intent, falling back to static UPI QR', err);
-      const upiId = currentVendor?.upiId || currentVendor?.bankDetails?.upiId || 'zeebac@upi';
-      const storeName = currentVendor?.storeName || currentVendor?.ownerName || 'Zeebac Store';
-      const uri = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(storeName)}&am=${finalPayableSubtotal}&cu=INR&tn=Zeebac%20POS%20Bill`;
-      QRCode.toDataURL(uri, { width: 220, margin: 1 })
-        .then((url) => setRetailUpiQr(url))
-        .catch((e) => console.warn('Could not generate UPI QR', e));
+      const body = err.response?.data || {};
+      setPosQrError({
+        needsUpi: UPI_CODES.includes(body.code),
+        message: body.message || 'Could not create the payment QR. Check your connection and try again.',
+      });
     } finally {
       setIsCreatingPosIntent(false);
     }
@@ -585,6 +628,14 @@ export default function B2BBillingPage() {
       generatePosBillIntent();
     }
   }, [showPaymentModal, retailPaymentMethod]);
+
+  // Points can be redeemed while the QR is open, which changes what it must charge
+  useEffect(() => {
+    if (!showPaymentModal || retailPaymentMethod !== 'UPI' || !posBillIntent) return undefined;
+    if (posBillIntent.amount === finalPayableSubtotal) return undefined;
+    const timer = setTimeout(generatePosBillIntent, 600);
+    return () => clearTimeout(timer);
+  }, [finalPayableSubtotal, posBillIntent, showPaymentModal, retailPaymentMethod]);
 
   // Real-time Socket & Auto-Polling for POS Bill Payment Confirmation
   useEffect(() => {
@@ -605,8 +656,13 @@ export default function B2BBillingPage() {
       }
     };
 
+    const handleSubmittedEvent = (eventData) => {
+      if (eventData?.billCode === currentBillCode) setSubmittedUtrLast4(eventData.utrLast4 || '');
+    };
+
     if (socket) {
       socket.on('pos_bill:paid', handlePaidEvent);
+      socket.on('pos_bill:payment_submitted', handleSubmittedEvent);
       socket.emit?.('join_room', `pos_bill:${currentBillCode}`);
       if (currentVendor?._id) {
         socket.emit?.('join_room', `vendor:${currentVendor._id}`);
@@ -621,6 +677,8 @@ export default function B2BBillingPage() {
         if (res.paid && res.data && !autoCompletedRef.current) {
           autoCompletedRef.current = true;
           handleAutoPaymentSuccess(res.data);
+        } else if (res.data?.submittedUtrLast4) {
+          setSubmittedUtrLast4(res.data.submittedUtrLast4);
         }
       } catch (_) {}
     }, 2500);
@@ -629,6 +687,7 @@ export default function B2BBillingPage() {
       clearInterval(pollTimer);
       if (socket) {
         socket.off('pos_bill:paid', handlePaidEvent);
+        socket.off('pos_bill:payment_submitted', handleSubmittedEvent);
       }
     };
   }, [showPaymentModal, retailPaymentMethod, posBillIntent, currentVendor]);
@@ -670,20 +729,22 @@ export default function B2BBillingPage() {
     setCustomerQuery('');
   };
 
-  // Verify Manual 12-digit UPI UTR (Backup for external GPay / PhonePe)
+  // The store confirms a payment made from GPay / PhonePe / Paytm
   const handleVerifyManualUtr = async () => {
     if (!posBillIntent?.billCode) return;
     const cleanUtr = manualUtrInput.replace(/\D/g, '').trim();
-    if (cleanUtr.length !== 12) {
+    if (!submittedUtrLast4 && cleanUtr.length !== 12) {
       toast.error('Please enter a valid 12-digit UPI Reference ID (UTR)');
       return;
     }
 
     setIsVerifyingUtr(true);
     try {
-      const res = await VendorAPI.verifyPosBillUtr(posBillIntent.billCode, cleanUtr);
-      if (res.success && res.data) {
-        handleAutoPaymentSuccess(res.data);
+      const res = await VendorAPI.verifyPosBillUtr(posBillIntent.billCode, cleanUtr || undefined);
+      if (res.success && (res.data || res.alreadyPaid)) {
+        if (autoCompletedRef.current) return; // the live update got here first
+        autoCompletedRef.current = true;
+        handleAutoPaymentSuccess(res.data || { transaction: res.transaction });
       } else {
         toast.error(res.message || 'Verification failed. Check UTR.');
       }
@@ -752,6 +813,7 @@ export default function B2BBillingPage() {
         setCustomerQuery('');
         setIsRedeemingPoints(false);
         setPointsToRedeemInput('');
+        fetchCatalog(); // stock just went down
       } else {
         toast.error(res.message || 'Failed to generate bill');
       }
@@ -1251,8 +1313,8 @@ export default function B2BBillingPage() {
                   </div>
                 ) : (
                   <div className="divide-y divide-slate-100 max-h-[380px] overflow-y-auto pr-1">
-                    {retailItems.map((item, idx) => (
-                      <div key={item.productId || `custom-${idx}`} className="py-3 space-y-2.5">
+                    {retailItems.map((item) => (
+                      <div key={item.lineKey} className="py-3 space-y-2.5">
                         {/* Row 1: image + name/details + remove */}
                         <div className="flex items-start gap-3">
                           <div className="w-12 h-12 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-center p-1 shrink-0">
@@ -1277,7 +1339,7 @@ export default function B2BBillingPage() {
                           </div>
 
                           <button
-                            onClick={() => removeRetailItem(item.productId)}
+                            onClick={() => removeRetailItem(item.lineKey)}
                             aria-label="Remove item"
                             className="shrink-0 w-8 h-8 rounded-lg text-red-500 hover:bg-red-50 flex items-center justify-center cursor-pointer"
                           >
@@ -1290,7 +1352,7 @@ export default function B2BBillingPage() {
                         {/* Qty Stepper */}
                         <div className="flex items-center gap-1.5 bg-slate-100 rounded-xl p-1 shrink-0">
                           <button
-                            onClick={() => updateRetailQty(item.productId, -1)}
+                            onClick={() => updateRetailQty(item.lineKey, -1)}
                             className="w-7 h-7 rounded-lg bg-white flex items-center justify-center text-slate-700 hover:bg-slate-200 active:scale-90 font-bold cursor-pointer"
                           >
                             -
@@ -1299,7 +1361,7 @@ export default function B2BBillingPage() {
                             {item.quantity}
                           </span>
                           <button
-                            onClick={() => updateRetailQty(item.productId, 1)}
+                            onClick={() => updateRetailQty(item.lineKey, 1)}
                             className="w-7 h-7 rounded-lg bg-white flex items-center justify-center text-slate-700 hover:bg-slate-200 active:scale-90 font-bold cursor-pointer"
                           >
                             +
@@ -2098,8 +2160,13 @@ export default function B2BBillingPage() {
                 {vendorCatalog
                   .filter((p) => p.name.toLowerCase().includes(catalogSearch.toLowerCase()))
                   .map((product) => {
-                    const existingInBill = currentBillItems.find((i) => i.productId === product._id);
-                    const inBillQty = existingInBill?.quantity || 0;
+                    const inBillQty = currentBillItems
+                      .filter((i) => i.productId === product._id)
+                      .reduce((sum, i) => sum + i.quantity, 0);
+                    const options =
+                      activeTab === 'retail' && onSaleVariants(product).length > 0
+                        ? variantSummary(product.variants)
+                        : null;
 
                     return (
                       <div
@@ -2119,12 +2186,20 @@ export default function B2BBillingPage() {
                           <div className="min-w-0">
                             <p className="font-bold text-[13px] text-slate-900 truncate">{product.name}</p>
                             <p className="text-[11px] text-slate-500 font-mono">
-                              ₹{activeTab === 'retail' ? (product.price || product.mrp) : (product.wholesalePrice || product.price)} • Stock: {product.stock ?? 'N/A'} • {product.cashbackPercentage || 5}% CB
+                              {options ? options.priceText : `₹${activeTab === 'retail' ? (product.price || product.mrp) : (product.wholesalePrice || product.price)}`} • Stock: {options ? options.stock : (product.stock ?? 'N/A')} • {product.cashbackPercentage || 5}% CB
                             </p>
                           </div>
                         </div>
 
-                        {inBillQty > 0 ? (
+                        {options ? (
+                          <button
+                            type="button"
+                            onClick={() => setOptionPickProduct(product)}
+                            className="px-3 py-1.5 rounded-xl bg-purple-50 hover:bg-purple-100 text-purple-700 font-bold text-xs border border-purple-200 cursor-pointer active:scale-95 transition-all shrink-0 whitespace-nowrap"
+                          >
+                            {inBillQty > 0 ? `${inBillQty} added • Change` : 'Choose option'}
+                          </button>
+                        ) : inBillQty > 0 ? (
                           <div className="flex items-center gap-1.5 bg-purple-50 border border-purple-200 rounded-xl p-1 shrink-0 shadow-2xs">
                             <button
                               type="button"
@@ -2209,7 +2284,7 @@ export default function B2BBillingPage() {
                     <div className="flex items-center gap-1.5 overflow-x-auto py-0.5 max-h-12 no-scrollbar">
                       {currentBillItems.map((item) => (
                         <span
-                          key={item.productId || item.name}
+                          key={item.lineKey || item.productId}
                           className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-[11px] font-bold text-slate-800 whitespace-nowrap shrink-0 shadow-2xs"
                         >
                           <span className="truncate max-w-[120px]">{item.name}</span>
@@ -2250,6 +2325,70 @@ export default function B2BBillingPage() {
           document.body
         );
       })()}
+
+      {/* ─── MODAL: WHICH OPTION IS BEING SOLD ───────────────────── */}
+      {optionPickProduct &&
+        createPortal(
+          <div className="fixed inset-0 z-[10000] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-reveal">
+            <div className="bg-white rounded-3xl p-5 max-w-[420px] w-full shadow-2xl space-y-3 max-h-[80vh] flex flex-col">
+              <div>
+                <h3 className="font-display font-black text-[16px] text-slate-900 leading-tight break-words">
+                  {optionPickProduct.name}
+                </h3>
+                <p className="text-[12px] text-slate-500 mt-0.5">Which option is the customer buying?</p>
+              </div>
+              <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
+                {onSaleVariants(optionPickProduct).map((v) => {
+                  const key = retailLineKey(optionPickProduct._id, v._id);
+                  const qty = retailItems.find((i) => i.lineKey === key)?.quantity || 0;
+                  const soldOut = !(Number(v.stock) > 0);
+                  return (
+                    <div key={v._id} className="py-2.5 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="font-bold text-[13px] text-slate-900 break-words">{v.label}</p>
+                        <p className="text-[11.5px] text-slate-500 font-mono">
+                          ₹{v.price} • {soldOut ? 'Out of stock' : `Stock: ${v.stock}`}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {qty > 0 && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => updateRetailQty(key, -1)}
+                              className="w-8 h-8 rounded-lg bg-slate-100 text-slate-700 font-bold cursor-pointer active:scale-90"
+                              aria-label={`One less ${v.label}`}
+                            >
+                              -
+                            </button>
+                            <span className="w-6 text-center font-mono font-bold text-[13px]">{qty}</span>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          disabled={soldOut}
+                          onClick={() => addRetailItem(optionPickProduct, v)}
+                          className="w-8 h-8 rounded-lg bg-purple-700 text-white font-bold cursor-pointer active:scale-90 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed"
+                          aria-label={`Add ${v.label}`}
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                onClick={() => setOptionPickProduct(null)}
+                className="w-full py-3 rounded-2xl bg-purple-700 hover:bg-purple-800 text-white font-bold text-[13px] cursor-pointer"
+              >
+                Done
+              </button>
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* ══════════════════════════════════════════════════════════════ */}
       {/* ─── MODAL: ADD CUSTOM ITEM (NON-CATALOG PRODUCT) ────────── */}
@@ -2720,19 +2859,34 @@ export default function B2BBillingPage() {
                     </div>
 
                     {/* QR Code display */}
-                    {retailUpiQr ? (
+                    {posQrError ? (
+                      <div className="bg-white border border-amber-200 rounded-2xl p-4 flex flex-col items-center gap-2.5">
+                        <span className="material-symbols-outlined text-[26px] text-amber-500">
+                          {posQrError.needsUpi ? 'account_balance' : 'error'}
+                        </span>
+                        <p className="text-[12px] font-medium text-slate-700">{posQrError.message}</p>
+                        <button
+                          type="button"
+                          onClick={() => (posQrError.needsUpi ? navigate('/vendor/profile?tab=bank') : generatePosBillIntent())}
+                          className="px-3 py-1.5 bg-slate-900 text-white text-[11.5px] font-semibold rounded-lg cursor-pointer"
+                        >
+                          {posQrError.needsUpi ? 'Go to Bank Details' : 'Retry'}
+                        </button>
+                      </div>
+                    ) : retailUpiQr ? (
                       <div className="w-48 h-48 mx-auto p-2 bg-white border-2 border-purple-200 rounded-2xl shadow-sm flex items-center justify-center">
                         <img src={retailUpiQr} alt="UPI Payment QR" className="w-full h-full object-contain" />
                       </div>
                     ) : (
                       <div className="w-48 h-48 mx-auto bg-white border border-slate-200 rounded-2xl flex flex-col items-center justify-center text-slate-400 gap-2">
                         <div className="w-7 h-7 border-2 border-purple-500/30 border-t-purple-600 rounded-full animate-spin" />
-                        <span className="text-[11px] text-purple-700 font-medium">Generating Live Counter Barcode...</span>
+                        <span className="text-[11px] text-purple-700 font-medium">Generating QR...</span>
                       </div>
                     )}
 
                     {/* Live Radar Listening Indicator */}
-                    <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3 flex items-center justify-between text-left animate-pulse">
+                    {retailUpiQr && (
+                    <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3 flex items-center justify-between text-left">
                       <div className="flex items-center gap-2.5 min-w-0">
                         <div className="w-8 h-8 rounded-full bg-emerald-600 text-white flex items-center justify-center animate-spin shrink-0">
                           <span className="material-symbols-outlined text-[17px]">sync</span>
@@ -2742,7 +2896,7 @@ export default function B2BBillingPage() {
                             Awaiting Customer Payment...
                           </p>
                           <p className="text-[10.5px] text-emerald-700 font-medium mt-0.5 leading-snug">
-                            Auto-detecting payment via Zeebac App &amp; UPI. Bill generates automatically.
+                            ZeeBac wallet payments are confirmed automatically. For GPay, PhonePe or Paytm, confirm below.
                           </p>
                         </div>
                       </div>
@@ -2750,43 +2904,40 @@ export default function B2BBillingPage() {
                         LIVE
                       </span>
                     </div>
+                    )}
 
-                    {/* Manual UTR Override for External UPI Apps without webhook */}
-                    <div className="pt-0.5 text-center">
-                      {!showManualUtrInput ? (
+                    {/* The store confirms the money: a UTR cannot be checked with the bank */}
+                    {retailUpiQr && (
+                      <div className="space-y-2 p-3 bg-white rounded-2xl border border-purple-200 text-left">
+                        {submittedUtrLast4 ? (
+                          <p className="text-[12px] font-bold text-amber-900 bg-amber-50 border border-amber-200 rounded-xl p-2.5">
+                            Customer says they paid. UTR ends in {submittedUtrLast4}.
+                          </p>
+                        ) : (
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={12}
+                            value={manualUtrInput}
+                            onChange={(e) => setManualUtrInput(e.target.value.replace(/\D/g, ''))}
+                            placeholder="12-digit UTR from the payment"
+                            aria-label="12-digit UTR from the payment"
+                            className="w-full h-10 px-3 bg-white border border-purple-300 rounded-xl text-xs font-mono font-bold text-gray-900 outline-none"
+                          />
+                        )}
+                        <p className="text-[11px] text-slate-600 leading-snug">
+                          Check your UPI app or bank that ₹{finalPayableSubtotal} has arrived before confirming.
+                        </p>
                         <button
                           type="button"
-                          onClick={() => setShowManualUtrInput(true)}
-                          className="text-[11px] text-purple-700 hover:text-purple-900 font-bold underline cursor-pointer"
+                          onClick={handleVerifyManualUtr}
+                          disabled={isVerifyingUtr || (!submittedUtrLast4 && manualUtrInput.length !== 12)}
+                          className="w-full h-10 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs cursor-pointer disabled:opacity-50"
                         >
-                          Customer paid externally? Enter 12-digit UTR
+                          {isVerifyingUtr ? 'Confirming...' : `I received ₹${finalPayableSubtotal}`}
                         </button>
-                      ) : (
-                        <div className="space-y-1.5 p-3 bg-purple-50/90 rounded-2xl border border-purple-200 text-left animate-reveal">
-                          <label className="text-[10px] font-bold text-purple-900 block uppercase tracking-wider">
-                            Enter 12-digit UPI UTR from customer payment:
-                          </label>
-                          <div className="flex gap-2">
-                            <input
-                              type="text"
-                              maxLength={12}
-                              value={manualUtrInput}
-                              onChange={(e) => setManualUtrInput(e.target.value.replace(/\D/g, ''))}
-                              placeholder="e.g. 523412349876"
-                              className="flex-1 h-9 px-3 bg-white border border-purple-300 rounded-xl text-xs font-mono font-bold text-gray-900 outline-none"
-                            />
-                            <button
-                              type="button"
-                              onClick={handleVerifyManualUtr}
-                              disabled={isVerifyingUtr || manualUtrInput.length !== 12}
-                              className="px-3 h-9 bg-purple-700 hover:bg-purple-800 text-white rounded-xl font-bold text-xs cursor-pointer disabled:opacity-50 shrink-0"
-                            >
-                              {isVerifyingUtr ? '...' : 'Verify'}
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                    </div>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -2834,7 +2985,7 @@ export default function B2BBillingPage() {
                 {retailPaymentMethod === 'UPI' ? (
                   <div className="flex-1 py-3.5 rounded-2xl bg-slate-50 text-emerald-800 font-bold text-[13px] flex items-center justify-center gap-2 border border-emerald-200 shadow-xs select-none">
                     <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping" />
-                    <span>Auto-Generating Bill on Payment...</span>
+                    <span>Bill is created once payment is confirmed</span>
                   </div>
                 ) : retailPaymentMethod === 'Cash' ? (
                   <button

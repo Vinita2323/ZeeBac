@@ -32,6 +32,10 @@ export const getVendorPayoutUpi = (vendor) => {
   return { status: 'VERIFIED', upiId, code: null, message: null };
 };
 
+/** UPI link for one counter bill, with its amount filled in. */
+export const buildPosBillUri = ({ upiId, storeName, billCode, amount }) =>
+  `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(storeName || 'Zeebac Store')}&am=${Number(amount).toFixed(2)}&cu=INR&tr=${encodeURIComponent(billCode)}&tn=${encodeURIComponent(`Zeebac POS Bill ${billCode}`)}`;
+
 /** Static Counter QR payload: no amount (customer enters it), store ID as reference. */
 export const buildCounterQrUri = ({ upiId, storeName, zeebacId }) =>
   `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(storeName || 'ZeeBac Store')}&tr=${encodeURIComponent(zeebacId)}&tn=Zeebac%20Cashback&cu=INR`;

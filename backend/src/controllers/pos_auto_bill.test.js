@@ -11,6 +11,7 @@ import {
   getPosBillStatus,
   payPosBillIntent,
   autoConfirmPosBillUtr,
+  claimPosBill,
 } from './pos.controller.js';
 import { logPurchase } from './vendor.controller.js';
 
@@ -42,7 +43,7 @@ describe('POS Auto Billing & Customer Instant Payment Flows', () => {
       email: 'quickmart@test.com',
       password: 'hash',
       cashbackRate: 10,
-      upiId: 'quickmart@upi',
+      bankDetails: { upiId: 'quickmart@okaxis', upiVerifiedValue: 'quickmart@okaxis' },
       subscription: { status: 'ACTIVE', expiresAt: new Date(Date.now() + 86400000) },
     });
 
@@ -70,7 +71,7 @@ describe('POS Auto Billing & Customer Instant Payment Flows', () => {
     expect(res.body.data.amount).toBe(250);
     expect(res.body.data.cashbackAmount).toBe(25); // 10% of 250
     expect(res.body.data.upiUri).toContain('tr=BILL-100201');
-    expect(res.body.data.upiUri).toContain('quickmart%40upi');
+    expect(res.body.data.upiUri).toContain('quickmart%40okaxis');
 
     const saved = await PosBill.findOne({ billCode: 'BILL-100201' });
     expect(saved).toBeDefined();
@@ -222,12 +223,24 @@ describe('POS Auto Billing & Customer Instant Payment Flows', () => {
       items: [{ name: 'Cotton T-Shirt', quantity: 1, price: 400, total: 400 }],
     });
 
-    const req = {
-      body: {
-        billCode: 'BILL-UTR01',
-        utr: '425512345678',
-      },
+    const pay = async (handler, user, body) => {
+      const r = mockRes();
+      await handler({ user, body: { billCode: 'BILL-UTR01', ...body } }, r);
+      return r;
     };
+
+    // A customer can only report a payment; the bill stays unpaid.
+    const reported = await pay(payPosBillIntent, { id: customer._id }, { paymentMethod: 'UPI', utr: '425512345678' });
+    expect(reported.body.pendingConfirmation).toBe(true);
+    expect((await PosBill.findOne({ billCode: 'BILL-UTR01' })).status).toBe('UNCLAIMED');
+    expect(await Transaction.countDocuments()).toBe(0);
+
+    // Nor can they confirm it, or dodge payment with another method.
+    expect((await pay(autoConfirmPosBillUtr, { id: customer._id }, { utr: '425512345678' })).statusCode).toBe(403);
+    expect((await pay(payPosBillIntent, { id: customer._id }, { paymentMethod: 'Cash' })).statusCode).toBe(400);
+
+    // The store confirms using the UTR the customer already sent.
+    const req = { user: { id: vendor._id }, body: { billCode: 'BILL-UTR01' } };
     const res = mockRes();
 
     await autoConfirmPosBillUtr(req, res);
@@ -242,6 +255,46 @@ describe('POS Auto Billing & Customer Instant Payment Flows', () => {
     const updatedWallet = await Wallet.findOne({ ownerId: customer._id, ownerType: 'User' });
     expect(updatedWallet.balance).toBe(50);
     expect(updatedBill.cashbackAmount).toBe(0);
+
+    // The same UTR cannot settle a second bill.
+    await PosBill.create({ billCode: 'BILL-UTR02', vendor: vendor._id, vendorZeebacId: vendor.zeebacId, amount: 400, cashbackRate: 5 });
+    const reused = mockRes();
+    await autoConfirmPosBillUtr({ user: { id: vendor._id }, body: { billCode: 'BILL-UTR02', utr: '425512345678' } }, reused);
+    expect(reused.statusCode).toBe(409);
+  });
+
+  it('4b. shows no UPI QR without a verified UPI ID, and never exposes bank details', async () => {
+    const vendor = await Vendor.create({
+      zeebacId: 'ZBV-AUTO05', ownerName: 'Vendor 5', storeName: 'No UPI', phone: '9800000015', cashbackRate: 5,
+      bankDetails: { upiId: 'typo@okaxis', accountNumber: '123456789012' },
+    });
+    const create = async (billNumber) => {
+      const r = mockRes();
+      await createPosBillIntent({ user: { id: vendor._id }, body: { amount: 100, billNumber } }, r);
+      return r;
+    };
+    const status = async (billCode) => {
+      const r = mockRes();
+      await getPosBillStatus({ params: { billCode } }, r);
+      return r;
+    };
+
+    const refused = await create('BILL-NOUPI');
+    expect(refused.statusCode).toBe(409);
+    expect(refused.body.code).toBe('UPI_UNVERIFIED');
+    expect(await PosBill.countDocuments()).toBe(0);
+
+    await Vendor.updateOne({ _id: vendor._id }, { $set: { 'bankDetails.upiVerifiedValue': 'typo@okaxis' } });
+    expect((await create('BILL-OKUPI')).statusCode).toBe(200);
+    const seen = await status('BILL-OKUPI');
+    expect(seen.body.data.upiUri).toContain('am=100.00');
+    expect(JSON.stringify(seen.body)).not.toContain('123456789012');
+
+    // An unpaid checkout bill cannot be claimed for cashback like a receipt.
+    const customer = await User.create({ zeebacId: 'ZBC-CUST05', name: 'C', phone: '9876500005' });
+    const claim = mockRes();
+    await claimPosBill({ user: { id: customer._id }, body: { billCode: 'BILL-OKUPI' } }, claim);
+    expect(claim.statusCode).toBe(400);
   });
 
   it('5. logPurchase successfully redeems customer points on offline bill & calculates cashback only on net paid', async () => {
