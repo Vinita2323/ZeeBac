@@ -29,7 +29,11 @@ messaging.onBackgroundMessage((payload) => {
   // and it is the case where the app is most often closed. Make it sticky, give
   // it a longer alarm pattern and a direct way into the accept/reject card,
   // and key it to the order so repeated pushes replace rather than stack.
-  const isNewOrder = data.kind === 'NEW_ORDER';
+  // Same treatment for a store's new order and a rider's delivery offer: both
+  // are time-critical, both are usually missed because the app is closed, and
+  // both are acted on by opening the app.
+  const isNewOrder = data.kind === 'NEW_ORDER' || data.kind === 'NEW_DELIVERY_ORDER';
+  const isDeliveryOffer = data.kind === 'NEW_DELIVERY_ORDER';
 
   const notificationOptions = {
     body,
@@ -47,7 +51,7 @@ messaging.onBackgroundMessage((payload) => {
     silent: false,
     actions: isNewOrder
       ? [
-          { action: 'open-order', title: 'Accept / Reject' },
+          { action: 'open-order', title: isDeliveryOffer ? 'View & Accept' : 'Accept / Reject' },
           { action: 'dismiss', title: 'Later' },
         ]
       : undefined,

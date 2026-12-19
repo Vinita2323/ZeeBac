@@ -36,6 +36,85 @@ const isPushMuted = async (recipientType, recipientId, preloadedPreferences) => 
 };
 
 /**
+ * Push one alert to many devices at once, with no per-recipient Notification row.
+ *
+ * For broadcasts where only the first taker matters -- a delivery offer going
+ * out to every free rider -- writing a stored notification per recipient would
+ * fill each rider's list with orders somebody else took, and fire one FCM call
+ * per rider. This sends a single multicast and stores nothing.
+ *
+ * Expired tokens are pulled from whichever accounts hold them, so a broadcast
+ * cleans up after itself the way sendNotification does.
+ *
+ * @returns {Promise<number>} devices the push reached
+ */
+export const sendPushToTokens = async ({
+  tokens = [], title, message, data = {}, ownerModel = null,
+}) => {
+  const unique = [...new Set((tokens || []).filter(Boolean))];
+  if (!firebaseInitialized || unique.length === 0) return 0;
+
+  // FCM caps a multicast at 500 tokens.
+  const BATCH = 500;
+  let delivered = 0;
+  const invalidTokens = [];
+
+  for (let i = 0; i < unique.length; i += BATCH) {
+    const batch = unique.slice(i, i + BATCH);
+    try {
+      const response = await getMessaging().sendEachForMulticast({
+        tokens: batch,
+        notification: { title, body: message },
+        data: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, String(v ?? '')])),
+        android: {
+          priority: 'high',
+          notification: { icon: 'ic_notification', color: '#1e5d90', sound: 'default' },
+        },
+        webpush: {
+          headers: { Urgency: 'high' },
+          notification: {
+            title,
+            body: message,
+            icon: '/Logo (6).png',
+            badge: '/Logo (6).png',
+            requireInteraction: true,
+            vibrate: [400, 150, 400, 150, 400],
+            data: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, String(v ?? '')])),
+          },
+        },
+      });
+      delivered += response.successCount;
+      response.responses.forEach((resp, idx) => {
+        const code = resp.error?.code;
+        if (
+          code === 'messaging/registration-token-not-registered' ||
+          code === 'messaging/invalid-registration-token'
+        ) {
+          invalidTokens.push(batch[idx]);
+        }
+      });
+    } catch (err) {
+      logger.warn(`sendPushToTokens: batch failed (${err.message})`);
+    }
+  }
+
+  if (invalidTokens.length && ownerModel) {
+    try {
+      await ownerModel.updateMany(
+        { fcmTokens: { $in: invalidTokens } },
+        { $pull: { fcmTokens: { $in: invalidTokens } } }
+      );
+      logger.info(`FCM: cleaned up ${invalidTokens.length} expired broadcast token(s)`);
+    } catch (cleanErr) {
+      logger.warn(`FCM broadcast token cleanup error: ${cleanErr.message}`);
+    }
+  }
+
+  logger.info(`FCM broadcast: sent to ${delivered}/${unique.length} devices`);
+  return delivered;
+};
+
+/**
  * Send notification to a user/vendor
  * - Saves to MongoDB (In-App notification history)
  * - Sends FCM push notification (phone popup)
