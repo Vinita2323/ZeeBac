@@ -390,13 +390,20 @@ export default function StepBusiness({ data, update, errors, minRates = {} }) {
 
       {(isFoodSector(data.category, data.subCategory) || isManufacturer || isWholesaler) && (
         <FloatingInput
-          label={`FSSAI License Number${isFoodSector(data.category, data.subCategory) ? ' (Food Sector - Required)' : ' (Food Sector - Optional)'}`}
+          label={`FSSAI License Number${isFoodSector(data.category, data.subCategory) ? '' : ' (Optional)'}`}
           icon="verified"
           required={isFoodSector(data.category, data.subCategory) && (isManufacturer || isWholesaler)}
           value={data.fssaiNumber || ''}
           onChange={(e) => update('fssaiNumber', e.target.value.replace(/[^0-9]/g, '').slice(0, 14))}
           error={errors.fssaiNumber}
         />
+      )}
+      {(isFoodSector(data.category, data.subCategory) || isManufacturer || isWholesaler) && (
+        <p className="text-[11px] text-slate-500 -mt-1.5 ml-1 leading-snug">
+          {isFoodSector(data.category, data.subCategory)
+            ? 'Required for food sector businesses • 14 digits'
+            : 'Only needed if you handle food products • 14 digits'}
+        </p>
       )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

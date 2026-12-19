@@ -26,6 +26,10 @@ export default function ProductsPage() {
     : ['Bestsellers', 'Featured', 'New Arrivals', 'Daily Essentials', 'Others'];
 
   const [storeCategories, setStoreCategories] = useState([]);
+  // Grouped catalogue for the product-category picker, and this store's own
+  // business category's sub-list, which is offered first as "Suggested".
+  const [categoryGroups, setCategoryGroups] = useState([]);
+  const [ownCategories, setOwnCategories] = useState([]);
   const [showAddCategoryModal, setShowAddCategoryModal] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
   const [isAddingCategory, setIsAddingCategory] = useState(false);
@@ -67,6 +71,9 @@ export default function ProductsPage() {
     discountPrice: '',
     stock: '',
     unit: 'Pcs',
+    // Size / weight / colour options, each with its own price, MRP and stock.
+    // Empty means the product is sold as a single SKU.
+    variants: [],
     gst: 5,
     // ── Taxation (mirrors Product.taxation on the backend) ──
     gstApplicable: true,
@@ -167,6 +174,13 @@ export default function ProductsPage() {
       const res = await VendorAPI.getCategories();
       if (res.success && res.data?.categories) {
         setStoreCategories(res.data.categories.filter(c => c !== 'All'));
+        // The whole catalogue, grouped by parent category. Filing is not
+        // limited to the one category this seller registered under — a
+        // manufacturer produces across several and a general store stocks from
+        // most of them — so the picker offers every one, grouped so a long
+        // list stays navigable.
+        setCategoryGroups(res.data.categoryGroups || []);
+        setOwnCategories(res.data.ownCategories || []);
       }
     } catch (_) {
       setStoreCategories(fallbackDefaults);
@@ -186,6 +200,13 @@ export default function ProductsPage() {
   // two different guesses at what an electronics shop sells, which is where
   // the duplicate and irrelevant options came from. It is only used if the
   // request fails outright.
+  // Names the grouped catalogue does not already carry: this seller's own
+  // additions and anything already filed on their products.
+  const groupedNames = new Set(categoryGroups.flatMap((g) => g.items));
+  const extraCategories = Array.from(
+    new Set([...storeCategories, ...products.map((p) => p.category).filter(Boolean)])
+  ).filter((c) => c && c !== 'All' && c !== 'Others' && !groupedNames.has(c));
+
   const allCategories = Array.from(new Set([
     'All',
     ...storeCategories,
@@ -258,6 +279,15 @@ export default function ProductsPage() {
       discountPrice: p.discountPrice || '',
       stock: p.stock ?? '',
       unit: p.unit || 'Pcs',
+      variants: (p.variants || []).map((v) => ({
+        _id: v._id,
+        label: v.label || '',
+        sku: v.sku || '',
+        price: v.price ?? '',
+        mrp: v.mrp ?? '',
+        stock: v.stock ?? '',
+        isActive: v.isActive !== false,
+      })),
       gst: p.gst ?? 5,
       gstApplicable: p.taxation?.gstApplicable !== false,
       hsnCode: p.taxation?.hsnCode || '',
@@ -412,11 +442,77 @@ export default function ProductsPage() {
     }
   };
 
+  // Live flag for the inline MRP error beside the field.
+  const mrpBelowPrice = (() => {
+    const price = Number(productForm.price);
+    const mrp = Number(productForm.mrp);
+    if (!Number.isFinite(price) || price <= 0) return false;
+    if (productForm.mrp === '' || !Number.isFinite(mrp) || mrp <= 0) return false;
+    return mrp < price;
+  })();
+
+  // Rows the seller actually filled in. A blank row they added and left alone
+  // is not an error — it is simply not a variant.
+  const filledVariants = (productForm.variants || []).filter(
+    (v) => String(v.label || '').trim() || v.price !== '' || v.stock !== ''
+  );
+
+  /**
+   * Everything that must be true before a product can be saved.
+   * Returns an error string, or null when the pricing is sound.
+   *
+   * MRP is the printed maximum retail price — selling above it is not allowed,
+   * so the form refuses it here rather than letting the server reject the save
+   * after the seller has filled in three steps.
+   */
+  const validatePricing = () => {
+    const price = Number(productForm.price);
+    if (!productForm.price || !Number.isFinite(price) || price <= 0) {
+      return 'Enter a valid selling price';
+    }
+    const mrp = productForm.mrp === '' ? null : Number(productForm.mrp);
+    if (mrp !== null && Number.isFinite(mrp) && mrp > 0 && mrp < price) {
+      return `MRP ₹${mrp} cannot be less than the selling price ₹${price}`;
+    }
+
+    const seen = new Set();
+    for (const [i, v] of filledVariants.entries()) {
+      const label = String(v.label || '').trim();
+      if (!label) return `Variant ${i + 1} needs a name (for example "500 g" or "Red / XL")`;
+      const key = label.toLowerCase();
+      if (seen.has(key)) return `Two variants are both named "${label}". Give each a different name.`;
+      seen.add(key);
+
+      const vp = Number(v.price);
+      if (!v.price || !Number.isFinite(vp) || vp <= 0) {
+        return `Variant "${label}" needs a selling price greater than ₹0`;
+      }
+      const vm = v.mrp === '' ? null : Number(v.mrp);
+      if (vm !== null && Number.isFinite(vm) && vm > 0 && vm < vp) {
+        return `Variant "${label}": MRP ₹${vm} cannot be less than the selling price ₹${vp}`;
+      }
+    }
+    return null;
+  };
+
   // Submit Product (Create / Update)
   const handleSubmitProduct = async (e) => {
     if (e) e.preventDefault();
     if (!productForm.name.trim()) return toast.error('Product name is required');
-    if (!productForm.price || Number(productForm.price) <= 0) return toast.error('Enter valid selling price');
+    const pricingError = validatePricing();
+    if (pricingError) return toast.error(pricingError);
+
+    // Normalised once, so the multipart and JSON branches cannot disagree about
+    // what the seller entered.
+    const variantsPayload = filledVariants.map((v) => ({
+      ...(v._id ? { _id: v._id } : {}),
+      label: String(v.label).trim(),
+      sku: String(v.sku || '').trim(),
+      price: Number(v.price),
+      mrp: v.mrp === '' ? Number(v.price) : Number(v.mrp),
+      stock: v.stock === '' ? 0 : Number(v.stock),
+      isActive: v.isActive !== false,
+    }));
 
     setIsSubmitting(true);
     try {
@@ -440,6 +536,9 @@ export default function ProductsPage() {
         formData.append('gstMode', productForm.gstMode || 'PERCENTAGE');
         formData.append('flatTaxAmount', Number(productForm.flatTaxAmount) || 0);
         formData.append('priceIncludesGst', productForm.priceIncludesGst ? 'true' : 'false');
+        // Always sent, even when empty: [] is how the seller removes every
+        // variant, and leaving the field out would mean "keep them".
+        formData.append('variants', JSON.stringify(variantsPayload));
         formData.append('taxType', productForm.taxType || 'CGST_SGST');
         formData.append('cessPercentage', Number(productForm.cessPercentage) || 0);
         formData.append('isReturnable', productForm.isReturnable ? 'true' : 'false');
@@ -467,6 +566,7 @@ export default function ProductsPage() {
           price: Number(productForm.price),
           mrp: productForm.mrp ? Number(productForm.mrp) : Number(productForm.price),
           stock: productForm.stock !== '' ? Number(productForm.stock) : 50,
+          variants: variantsPayload,
           cashbackPercentage: Number(productForm.cashbackPercentage || 5),
         };
 
@@ -600,7 +700,16 @@ export default function ProductsPage() {
         ) : (
           <div className="space-y-2.5 md:space-y-0 md:grid md:grid-cols-2 2xl:grid-cols-3 md:gap-3 md:items-start">
             {filteredProducts.map((product) => {
-              const isOutOfStock = product.stock <= 0;
+              // On a product sold in options the parent `stock` is only a
+              // display fallback — the real inventory is on the variant rows,
+              // so the card must total those or it shows 0 for a full shelf.
+              const liveVariants = (product.variants || []).filter((v) => v.isActive !== false);
+              const hasVariants = liveVariants.length > 0;
+              const stockCount = hasVariants
+                ? liveVariants.reduce((sum, v) => sum + (Number(v.stock) || 0), 0)
+                : Number(product.stock) || 0;
+              const isOutOfStock = stockCount <= 0;
+              const variantPrices = liveVariants.map((v) => Number(v.price) || 0);
               const cashbackPercent = product.cashbackPercentage || currentVendor?.cashbackRate || 5;
 
               return (
@@ -632,7 +741,12 @@ export default function ProductsPage() {
                     {/* Price • Cashback % */}
                     <div className="flex items-center gap-2 mt-1">
                       <span className="font-black text-[14px] text-slate-900 font-mono">
-                        ₹{product.price}
+                        {hasVariants
+                          ? variantPrices.length > 1 &&
+                            Math.min(...variantPrices) !== Math.max(...variantPrices)
+                            ? `₹${Math.min(...variantPrices)} – ₹${Math.max(...variantPrices)}`
+                            : `₹${variantPrices[0]}`
+                          : `₹${product.price}`}
                       </span>
                       <span className="text-[12px] text-slate-400">•</span>
                       <span className="text-[12px] font-bold text-emerald-600">
@@ -651,8 +765,18 @@ export default function ProductsPage() {
                             : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                         }`}
                       >
-                        {isOutOfStock ? 'Out of Stock' : `${product.stock} ${product.unit || 'Pcs'} In Stock`}
+                        {isOutOfStock
+                          ? 'Out of Stock'
+                          : `${stockCount} ${hasVariants ? 'total' : (product.unit || 'Pcs')} In Stock`}
                       </span>
+                      {hasVariants && (
+                        <span
+                          className="text-[10px] font-bold text-purple-800 bg-purple-50 px-1.5 py-0.5 rounded border border-purple-200"
+                          title={liveVariants.map((v) => `${v.label}: ₹${v.price} • ${v.stock} left`).join('\n')}
+                        >
+                          {liveVariants.length} option{liveVariants.length > 1 ? 's' : ''}
+                        </span>
+                      )}
                       {product.batchNumber && (
                         <span className="text-[10px] font-mono font-bold text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">
                           Batch: {product.batchNumber}
@@ -877,9 +1001,35 @@ export default function ProductsPage() {
                           }}
                           className="w-full h-11 px-3 bg-white border border-slate-200 rounded-xl text-[13px] font-bold text-slate-900 focus:outline-none focus:border-purple-600 cursor-pointer"
                         >
-                          {allCategories.filter((c) => c !== 'All').map((c) => (
-                            <option key={c} value={c}>{c}</option>
-                          ))}
+                          {categoryGroups.length > 0 ? (
+                            <>
+                              {ownCategories.length > 0 && (
+                                <optgroup label="Suggested for your store">
+                                  {ownCategories.map((c) => (
+                                    <option key={`own-${c}`} value={c}>{c}</option>
+                                  ))}
+                                </optgroup>
+                              )}
+                              {categoryGroups.map((g) => (
+                                <optgroup key={g.slug || g.category} label={g.category}>
+                                  {g.items.map((c) => (
+                                    <option key={`${g.slug}-${c}`} value={c}>{c}</option>
+                                  ))}
+                                </optgroup>
+                              ))}
+                              {extraCategories.length > 0 && (
+                                <optgroup label="Your own categories">
+                                  {extraCategories.map((c) => (
+                                    <option key={`extra-${c}`} value={c}>{c}</option>
+                                  ))}
+                                </optgroup>
+                              )}
+                            </>
+                          ) : (
+                            allCategories.filter((c) => c !== 'All').map((c) => (
+                              <option key={c} value={c}>{c}</option>
+                            ))
+                          )}
                           <option value="__custom__">+ Add New Category...</option>
                         </select>
 
@@ -1007,10 +1157,32 @@ export default function ProductsPage() {
                         value={productForm.mrp}
                         onChange={(e) => updateProductForm('mrp', e.target.value)}
                         placeholder="25"
-                        className="w-full h-11 px-3.5 bg-white border border-slate-200 rounded-xl text-[14px] font-mono font-bold text-slate-900 focus:outline-none focus:border-purple-600"
+                        className={`w-full h-11 px-3.5 bg-white border rounded-xl text-[14px] font-mono font-bold text-slate-900 focus:outline-none ${
+                          mrpBelowPrice
+                            ? 'border-rose-400 focus:border-rose-500'
+                            : 'border-slate-200 focus:border-purple-600'
+                        }`}
                       />
                     </div>
                   </div>
+
+                  {/* MRP is the printed maximum retail price; selling above it
+                      is not allowed, so say so the moment it is entered rather
+                      than at save time. */}
+                  {mrpBelowPrice && (
+                    <p className="flex items-start gap-1.5 text-[11.5px] font-bold text-rose-600 -mt-2">
+                      <span className="material-symbols-outlined text-[14px] mt-px">error</span>
+                      <span>
+                        MRP cannot be less than the selling price. You cannot sell above the printed MRP.
+                      </span>
+                    </p>
+                  )}
+
+                  {/* ── Variants: sizes, weights, colours, pack sizes ── */}
+                  <VariantEditor
+                    variants={productForm.variants}
+                    onChange={(next) => updateProductForm('variants', next)}
+                  />
 
                   <div className="grid grid-cols-2 gap-3">
                     <div>
@@ -1423,9 +1595,8 @@ export default function ProductsPage() {
                     <button
                       type="button"
                       onClick={() => {
-                        if (!productForm.price || Number(productForm.price) <= 0) {
-                          return toast.error('Enter valid selling price');
-                        }
+                        const err = validatePricing();
+                        if (err) return toast.error(err);
                         setAddProductStep(3);
                       }}
                       className="w-2/3 py-3.5 rounded-2xl bg-purple-700 hover:bg-purple-800 text-white font-bold text-[14px] shadow-sm active:scale-95 transition-all cursor-pointer"
@@ -1717,6 +1888,181 @@ export default function ProductsPage() {
           toast.success(`Barcode scanned: ${decodedText}`);
         }}
       />
+    </div>
+  );
+}
+
+
+/**
+ * Variant editor: sizes, weights, colours, pack sizes — whatever this seller
+ * sells as separate options of one product.
+ *
+ * Each row carries its OWN price, MRP and stock, because that is the point:
+ * 500 g and 1 kg are not the same price and do not share a shelf count. A
+ * product with at least one active row cannot be bought without choosing one,
+ * and checkout charges the chosen row's price — so what the customer picked
+ * and what they pay can never drift apart.
+ *
+ * Available to every kind of seller: a manufacturer selling pack sizes and a
+ * clothing shop selling sizes need exactly the same thing.
+ */
+function VariantEditor({ variants = [], onChange }) {
+  const rows = variants || [];
+
+  const setRow = (idx, patch) =>
+    onChange(rows.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
+
+  const addRow = () =>
+    onChange([...rows, { label: '', sku: '', price: '', mrp: '', stock: '', isActive: true }]);
+
+  const removeRow = (idx) => onChange(rows.filter((_, i) => i !== idx));
+
+  // Same rule the form and the server enforce, shown per row.
+  const rowError = (r) => {
+    const label = String(r.label || '').trim();
+    const price = Number(r.price);
+    const mrp = r.mrp === '' ? null : Number(r.mrp);
+    if (!label && r.price === '' && r.stock === '') return null; // untouched row
+    if (!label) return 'Name this option';
+    if (!r.price || !Number.isFinite(price) || price <= 0) return 'Price must be more than ₹0';
+    if (mrp !== null && Number.isFinite(mrp) && mrp > 0 && mrp < price) {
+      return 'MRP cannot be below the price';
+    }
+    const twin = rows.find(
+      (o) => o !== r && String(o.label || '').trim().toLowerCase() === label.toLowerCase()
+    );
+    if (twin) return 'Another option has this name';
+    return null;
+  };
+
+  return (
+    <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-3.5 space-y-3">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="text-[11px] font-bold text-slate-700 uppercase tracking-wider">
+            Variants / Options
+          </p>
+          <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">
+            Sizes, weights, colours or pack sizes — each with its own price and stock.
+            {rows.length > 0
+              ? ' Customers must pick one before they can add this to their basket.'
+              : ' Leave empty if this product is sold as a single item.'}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={addRow}
+          className="shrink-0 px-2.5 py-1.5 rounded-xl bg-purple-700 hover:bg-purple-800 text-white font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer active:scale-95 transition-all"
+        >
+          <span className="material-symbols-outlined text-[14px]">add</span>
+          <span>Add option</span>
+        </button>
+      </div>
+
+      {rows.length === 0 ? (
+        <p className="text-[11.5px] text-slate-400 font-medium py-1">No options added.</p>
+      ) : (
+        <div className="space-y-2.5">
+          {rows.map((r, idx) => {
+            const err = rowError(r);
+            return (
+              <div
+                key={r._id || idx}
+                className={`rounded-xl border bg-white p-2.5 space-y-2 ${
+                  err ? 'border-rose-300' : 'border-slate-200'
+                } ${r.isActive === false ? 'opacity-60' : ''}`}
+              >
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={r.label}
+                    onChange={(e) => setRow(idx, { label: e.target.value })}
+                    placeholder="Option name, e.g. 500 g or Red / XL"
+                    className="flex-1 min-w-0 h-10 px-3 bg-white border border-slate-200 rounded-lg text-[13px] font-bold text-slate-900 focus:outline-none focus:border-purple-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => removeRow(idx)}
+                    title="Remove this option"
+                    className="shrink-0 w-9 h-9 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 flex items-center justify-center cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-[17px]">delete</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <label className="text-[9.5px] font-bold text-slate-500 uppercase tracking-wider block mb-0.5">
+                      Price (₹) *
+                    </label>
+                    <input
+                      type="number"
+                      value={r.price}
+                      onChange={(e) => setRow(idx, { price: e.target.value })}
+                      placeholder="120"
+                      className="w-full h-9 px-2.5 bg-white border border-slate-200 rounded-lg text-[13px] font-mono font-bold text-slate-900 focus:outline-none focus:border-purple-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[9.5px] font-bold text-slate-500 uppercase tracking-wider block mb-0.5">
+                      MRP (₹)
+                    </label>
+                    <input
+                      type="number"
+                      value={r.mrp}
+                      onChange={(e) => setRow(idx, { mrp: e.target.value })}
+                      placeholder="150"
+                      className="w-full h-9 px-2.5 bg-white border border-slate-200 rounded-lg text-[13px] font-mono font-bold text-slate-900 focus:outline-none focus:border-purple-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[9.5px] font-bold text-slate-500 uppercase tracking-wider block mb-0.5">
+                      Stock
+                    </label>
+                    <input
+                      type="number"
+                      value={r.stock}
+                      onChange={(e) => setRow(idx, { stock: e.target.value })}
+                      placeholder="0"
+                      className="w-full h-9 px-2.5 bg-white border border-slate-200 rounded-lg text-[13px] font-mono font-bold text-slate-900 focus:outline-none focus:border-purple-600"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <input
+                    type="text"
+                    value={r.sku}
+                    onChange={(e) => setRow(idx, { sku: e.target.value })}
+                    placeholder="SKU (optional)"
+                    className="flex-1 min-w-0 h-8 px-2.5 bg-white border border-slate-200 rounded-lg text-[11.5px] font-mono text-slate-700 focus:outline-none focus:border-purple-600"
+                  />
+                  {/* Retiring beats deleting: an option that past orders point
+                      at stays resolvable, it just stops being offered. */}
+                  <button
+                    type="button"
+                    onClick={() => setRow(idx, { isActive: r.isActive === false })}
+                    className={`shrink-0 px-2.5 h-8 rounded-lg font-bold text-[10.5px] uppercase tracking-wide cursor-pointer ${
+                      r.isActive === false
+                        ? 'bg-slate-200 text-slate-600 hover:bg-slate-300'
+                        : 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
+                    }`}
+                  >
+                    {r.isActive === false ? 'Hidden' : 'On sale'}
+                  </button>
+                </div>
+
+                {err && (
+                  <p className="flex items-center gap-1 text-[11px] font-bold text-rose-600">
+                    <span className="material-symbols-outlined text-[13px]">error</span>
+                    <span>{err}</span>
+                  </p>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

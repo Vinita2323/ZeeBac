@@ -327,6 +327,24 @@ export default function OnlineOrdersSubView({ onBack, t = (k, d) => d || k }) {
 
     order.items.forEach((item) => {
       const prodId = (typeof item.productId === 'object' ? item.productId?._id : item.productId) || item._id;
+      // Carry the option the customer bought last time through to the basket,
+      // so checkout re-prices against that exact variant. The price below is
+      // what it cost on the old order and is only a placeholder — the server
+      // always recomputes the line from the live catalogue, so a price change
+      // since then is picked up rather than silently re-charged at the old one.
+      const pastVariant = item.variantId
+        ? {
+            _id: String(item.variantId),
+            label: item.variant || '',
+            price: item.price,
+            mrp: item.price,
+            // Stock is unknown from an old order; the server checks the real
+            // figure at checkout and refuses the line if it cannot be filled.
+            stock: Number.MAX_SAFE_INTEGER,
+            sku: item.sku || '',
+          }
+        : null;
+
       addItem(
         {
           _id: prodId,
@@ -336,9 +354,11 @@ export default function OnlineOrdersSubView({ onBack, t = (k, d) => d || k }) {
           image: item.image,
           sku: item.sku || '',
           variant: item.variant || '',
+          variants: pastVariant ? [pastVariant] : [],
           cashbackPercentage: item.cashbackPercentage,
         },
-        reorderVendor
+        reorderVendor,
+        pastVariant
       );
     });
     navigate('/cart');

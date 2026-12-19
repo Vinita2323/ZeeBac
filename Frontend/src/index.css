@@ -368,7 +368,7 @@ html:not(.fonts-ready) .material-symbols-outlined {
 }
 
 .animate-reveal {
-  animation: slide-up-fade 1.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: slide-up-fade 1.2s cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .mesh-bg {

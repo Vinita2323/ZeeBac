@@ -21,7 +21,8 @@ import Order from '../models/Order.js';
 import Review from '../models/Review.js';
 import Notification from '../models/Notification.js';
 import GstFiling from '../models/GstFiling.js';
-import { listSubcategoriesFor } from '../utils/category.util.js';
+import { listSubcategoriesFor, listAllCategoriesWithSubcategories } from '../utils/category.util.js';
+import { parseVariantsInput, assertProductMrp, VariantError } from '../utils/productVariant.util.js';
 import { toCategorySlug } from '../models/Category.js';
 import bcrypt from 'bcryptjs';
 import {
@@ -1410,20 +1411,51 @@ export const getVendorCategories = async (req, res) => {
     // "Fashion & Apparel" to anything without "fash" in it silently replaced
     // the seller's entire product list with a generic fallback, and no admin
     // could edit any of it. Two shops in one category now see one list.
-    const { subcategories } = await listSubcategoriesFor(vendor?.category);
-    const adminCats = subcategories.map((s) => s.name);
+    // The seller's OWN business category first — that is what they file under
+    // most of the time and it should be at the top of the picker.
+    const { subcategories: ownSubs } = await listSubcategoriesFor(vendor?.category);
+    const ownCats = ownSubs.map((s) => s.name);
+
+    // ...then the whole catalogue. Product filing is deliberately NOT limited
+    // to the category the seller registered under: a manufacturer may produce
+    // across several categories and a general store stocks from most of them,
+    // and restricting the list left them with nowhere correct to file a
+    // product. Everything active is offered; the seller picks what fits.
+    const catalogue = await listAllCategoriesWithSubcategories();
+
+    const covered = new Set();
+    const push = (name, into) => {
+      const slug = toCategorySlug(name);
+      if (!slug || covered.has(slug)) return;
+      covered.add(slug);
+      into.push(name);
+    };
+
+    const adminCats = [];
+    ownCats.forEach((c) => push(c, adminCats));
+
+    // Grouped form, so the picker can show headings instead of one flat list
+    // of several hundred entries.
+    const groups = [];
+    for (const cat of catalogue) {
+      const names = [];
+      // The category name itself is a valid filing target, not only its subs —
+      // a category with no sub-categories defined was otherwise unreachable.
+      push(cat.name, names);
+      cat.subcategories.forEach((sub) => push(sub.name, names));
+      if (names.length) {
+        groups.push({ category: cat.name, slug: cat.slug, icon: cat.icon, items: names });
+        adminCats.push(...names);
+      }
+    }
 
     // A seller's own additions and anything already on their products still
-    // show, so nothing they have filed disappears -- but only where the admin
-    // list does not already cover it, which is what stopped the same thing
+    // show, so nothing they have filed disappears -- but only where the list
+    // above does not already cover it, which is what stopped the same thing
     // appearing three times under slightly different spellings.
-    const covered = new Set(adminCats.map((c) => toCategorySlug(c)));
     const extras = [];
     for (const name of [...(vendor?.customCategories || []), ...productCategories.filter(Boolean)]) {
-      const slug = toCategorySlug(name);
-      if (!slug || covered.has(slug)) continue;
-      covered.add(slug);
-      extras.push(name);
+      push(name, extras);
     }
 
     res.status(200).json({
@@ -1431,6 +1463,10 @@ export const getVendorCategories = async (req, res) => {
       data: {
         vendorCategory: vendor?.category || 'Retail',
         customCategories: vendor?.customCategories || [],
+        // The seller's own category's sub-list, for a "suggested" section.
+        ownCategories: ownCats,
+        // Grouped by parent category, in the order the admin arranged them.
+        categoryGroups: groups,
         // Named so the seller's app can show where each came from.
         adminCategories: adminCats,
         categories: ['All', ...adminCats, ...extras, 'Others'],
@@ -1829,6 +1865,14 @@ export const createProduct = async (req, res) => {
       ? String(productId).trim().toUpperCase()
       : ('ZBP-' + Math.floor(100000 + Math.random() * 900000));
 
+    // Selling above the printed MRP is not allowed. Checked here so the seller
+    // gets a sentence they can act on; the model enforces it regardless.
+    const resolvedMrp = mrp ? Number(mrp) : (discountPrice ? Number(discountPrice) : Number(price));
+    assertProductMrp(price, resolvedMrp);
+
+    // Size / weight / colour variants, each with its own price, MRP and stock.
+    const variants = parseVariantsInput(req.body.variants) || [];
+
     const newProduct = new Product({
       vendorId,
       productId: finalProductId,
@@ -1838,7 +1882,8 @@ export const createProduct = async (req, res) => {
       category: category || 'Bestsellers',
       sku,
       barcode: barcode ? String(barcode).trim() : undefined,
-      mrp: mrp ? Number(mrp) : (discountPrice ? Number(discountPrice) : Number(price)),
+      mrp: resolvedMrp,
+      variants,
       wholesalePrice: wholesalePrice ? Number(wholesalePrice) : Number(price),
       unit: unit || 'Pcs',
       ...(() => {
@@ -1880,6 +1925,15 @@ export const createProduct = async (req, res) => {
     logger.info(`[vendor.controller] Product created: ${newProduct._id} by Vendor: ${vendorId}`);
     res.status(201).json({ success: true, message: 'Product created successfully', data: newProduct });
   } catch (error) {
+    // A pricing or variant mistake is the seller's to fix, not a server fault:
+    // answer with the sentence that says what is wrong.
+    if (error instanceof VariantError) {
+      return res.status(400).json({ success: false, message: error.message });
+    }
+    if (error?.name === 'ValidationError') {
+      const first = Object.values(error.errors || {})[0];
+      return res.status(400).json({ success: false, message: first?.message || error.message });
+    }
     logger.error(`Error in vendor createProduct: ${error.message}`);
     res.status(500).json({ success: false, message: 'Server Error', error: error.message });
   }
@@ -1906,6 +1960,20 @@ export const updateProduct = async (req, res) => {
     if (updates.price !== undefined) product.price = Number(updates.price);
     if (updates.discountPrice !== undefined) product.discountPrice = Number(updates.discountPrice);
     if (updates.mrp !== undefined) product.mrp = Number(updates.mrp);
+    // Re-check against whichever of the two actually changed: raising the price
+    // above an unchanged MRP is just as wrong as lowering the MRP below it.
+    if (updates.price !== undefined || updates.mrp !== undefined) {
+      assertProductMrp(product.price, product.mrp);
+    }
+    // Variants: absent means "leave them alone", [] means "remove them all".
+    // Existing rows are passed through so an edit keeps each variant's _id and
+    // orders already placed against it still resolve.
+    {
+      const parsedVariants = parseVariantsInput(updates.variants, {
+        existing: product.variants?.toObject?.() || product.variants || [],
+      });
+      if (parsedVariants !== null) product.variants = parsedVariants;
+    }
     if (updates.wholesalePrice !== undefined) product.wholesalePrice = Number(updates.wholesalePrice);
     // Return policy: returnable yes/no, window in days, customer-facing note
     if (
@@ -2040,6 +2108,13 @@ export const updateProduct = async (req, res) => {
     logger.info(`[vendor.controller] Product updated: ${product._id} by Vendor: ${vendorId}`);
     res.status(200).json({ success: true, message: 'Product updated successfully', data: product });
   } catch (error) {
+    if (error instanceof VariantError) {
+      return res.status(400).json({ success: false, message: error.message });
+    }
+    if (error?.name === 'ValidationError') {
+      const first = Object.values(error.errors || {})[0];
+      return res.status(400).json({ success: false, message: first?.message || error.message });
+    }
     logger.error(`Error in vendor updateProduct: ${error.message}`);
     res.status(500).json({ success: false, message: 'Server Error', error: error.message });
   }

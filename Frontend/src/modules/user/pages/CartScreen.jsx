@@ -827,6 +827,10 @@ export default function CartScreen() {
           gstPercentage: item.gstPercentage,
           image: item.image,
           sku: item.sku || '',
+          // The option the customer chose. The server re-prices the line from
+          // this, so the price above is only a hint for off-catalogue items —
+          // it can never override what the chosen variant actually costs.
+          variantId: item.variantId || null,
           variant: item.variant || '',
           category: item.category,
         })),
@@ -1115,7 +1119,10 @@ export default function CartScreen() {
               const itemCashback = Math.round(item.price * item.quantity * (item.cashbackPercentage / 100) * 100) / 100;
 
               return (
-                <div key={item._id || item.id} className="py-3 flex items-center justify-between gap-3">
+                <div
+                  key={`${item._id || item.id}::${item.variantId || ''}`}
+                  className="py-3 flex items-center justify-between gap-3"
+                >
                   {/* Thumbnail & Product Details */}
                   <div className="flex items-center gap-2.5 min-w-0 flex-1">
                     <div className="w-12 h-12 rounded-xl bg-slate-50 border border-slate-100 shrink-0 overflow-hidden flex items-center justify-center p-1">
@@ -1127,6 +1134,13 @@ export default function CartScreen() {
                     </div>
                     <div className="min-w-0 flex-1">
                       <p className="font-bold text-[13px] text-slate-900 truncate leading-tight">{item.name}</p>
+                      {/* The option chosen, so the basket shows exactly what is
+                          being bought — and at that option's price. */}
+                      {item.variant && (
+                        <span className="inline-block text-[10px] font-black text-primary bg-purple-50 border border-purple-100 px-1.5 py-0.5 rounded mt-0.5">
+                          {item.variant}
+                        </span>
+                      )}
                       <div className="flex items-center gap-2 mt-0.5">
                         <span className="font-black text-[13px] text-slate-900">₹{item.price}</span>
                         {item.originalPrice && item.originalPrice > item.price && (
@@ -1143,7 +1157,7 @@ export default function CartScreen() {
                   {/* Quantity Stepper */}
                   <div className="h-8 rounded-xl btn-primary-gradient text-white flex items-center justify-between px-1.5 shadow-2xs font-black text-[12px] shrink-0 w-22">
                     <button
-                      onClick={() => updateQuantity(item._id || item.id, -1)}
+                      onClick={() => updateQuantity(item._id || item.id, -1, item.variantId || null)}
                       className="w-6 h-6 flex items-center justify-center rounded-lg hover:bg-white/20 active:scale-90 transition-transform cursor-pointer"
                       title="Decrease"
                     >
@@ -1151,7 +1165,7 @@ export default function CartScreen() {
                     </button>
                     <span className="font-mono font-bold text-[12px] px-1">{item.quantity}</span>
                     <button
-                      onClick={() => updateQuantity(item._id || item.id, 1)}
+                      onClick={() => updateQuantity(item._id || item.id, 1, item.variantId || null)}
                       className="w-6 h-6 flex items-center justify-center rounded-lg hover:bg-white/20 active:scale-90 transition-transform cursor-pointer"
                       title="Increase"
                     >

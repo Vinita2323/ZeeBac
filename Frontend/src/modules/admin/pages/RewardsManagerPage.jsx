@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { AdminAPI } from '../../../services/api';
 
 export default function RewardsManagerPage() {
@@ -596,8 +597,8 @@ export default function RewardsManagerPage() {
           )}
 
           {/* Add Offer Modal */}
-          {showAddOffer && (
-            <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+          {showAddOffer && createPortal(
+            <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-[1000] flex items-center justify-center p-4 overscroll-contain">
               <div className="max-h-[90dvh] overflow-y-auto overscroll-contain bg-white rounded-2xl max-w-md w-full p-6 shadow-xl animate-reveal">
                 <div className="flex items-center justify-between mb-4">
                   <h3 className="font-bold text-lg text-on-surface">Add Partner Offer</h3>
@@ -693,7 +694,8 @@ export default function RewardsManagerPage() {
                   </div>
                 </form>
               </div>
-            </div>
+            </div>,
+            document.body
           )}
         </div>
       )}

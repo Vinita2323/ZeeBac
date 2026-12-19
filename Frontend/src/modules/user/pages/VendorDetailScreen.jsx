@@ -6,7 +6,7 @@ import { toast } from 'react-hot-toast';
 import { UserAPI, API_BASE_URL } from '../../../services/api';
 import { calculateDistance } from '../../../utils/distance';
 import { getStoreTimingStatus } from '../../../utils/storeTiming';
-import useCartStore from '../../../store/useCartStore';
+import useCartStore, { requiresVariant } from '../../../store/useCartStore';
 import useLanguageStore from '../../../store/useLanguageStore';
 import { getStoreTypeConfig, getCategoryFallbackImage } from '../data/storeCategoryConfigs';
 import ReviewsTab from '../components/vendor-detail/ReviewsTab';
@@ -288,6 +288,23 @@ export default function VendorDetailScreen() {
 
   // Full product page. The product we already have is passed along so the page
   // paints immediately and then refreshes itself from the server.
+  /**
+   * Add from a list tile.
+   *
+   * A product sold in options cannot be added from here: there is nowhere on a
+   * tile to show what each option costs, and adding one blind is how a
+   * customer ends up with the wrong size at a price they never saw. Those go
+   * to the product page, where the picker is.
+   */
+  const addFromTile = (product) => {
+    if (requiresVariant(product)) {
+      openProductDetail(product);
+      return;
+    }
+    const result = addItem(product, vendor);
+    if (result && result.ok === false) toast.error(result.error);
+  };
+
   const openProductDetail = (product) => {
     const id = product?._id || product?.id || product?.productId;
     if (!id) return;
@@ -1036,11 +1053,13 @@ export default function VendorDetailScreen() {
                     <div className="pt-2.5">
                       {qty === 0 ? (
                         <button
-                          onClick={() => addItem(product, vendor)}
+                          onClick={() => addFromTile(product)}
                           className="w-full py-2 rounded-xl btn-primary-gradient text-white font-black text-[12px] flex items-center justify-center gap-1.5 shadow-sm shadow-primary/20 active:scale-95 transition-all cursor-pointer"
                         >
-                          <span className="material-symbols-outlined text-[16px]">shopping_cart</span>
-                          <span>{t('Add')}</span>
+                          <span className="material-symbols-outlined text-[16px]">
+                            {requiresVariant(product) ? 'tune' : 'shopping_cart'}
+                          </span>
+                          <span>{requiresVariant(product) ? t('Options') : t('Add')}</span>
                         </button>
                       ) : (
                         <div className="w-full h-8 rounded-xl btn-primary-gradient text-white flex items-center justify-between px-2 shadow-sm shadow-primary/25 font-black text-[13px]">
@@ -1238,11 +1257,13 @@ export default function VendorDetailScreen() {
                   const qty = getItemQuantity(lightboxProduct._id || lightboxProduct.id);
                   return qty === 0 ? (
                     <button
-                      onClick={() => addItem(lightboxProduct, vendor)}
+                      onClick={() => addFromTile(lightboxProduct)}
                       className="w-full py-2.5 rounded-xl btn-primary-gradient text-white font-black text-[12px] flex items-center justify-center gap-1 shadow-md shadow-primary/30 active:scale-95 transition-all cursor-pointer"
                     >
-                      <span className="material-symbols-outlined text-[16px]">shopping_cart</span>
-                      <span>{t('Add')}</span>
+                      <span className="material-symbols-outlined text-[16px]">
+                        {requiresVariant(lightboxProduct) ? 'tune' : 'shopping_cart'}
+                      </span>
+                      <span>{requiresVariant(lightboxProduct) ? t('Options') : t('Add')}</span>
                     </button>
                   ) : (
                     <div className="w-full h-10 rounded-xl btn-primary-gradient text-white flex items-center justify-between px-2.5 shadow-md shadow-primary/30 font-black text-[13px]">

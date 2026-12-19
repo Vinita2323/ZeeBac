@@ -57,7 +57,17 @@ export default function FloatingInput({
             transition: 'all 0.18s ease',
             lineHeight: 1.2,
             whiteSpace: 'nowrap',
+            // The label is absolutely positioned, so without a width bound a
+            // long one ("FSSAI License Number (Food Sector - Required)") ran
+            // straight out of the field and past the edge of the form. Clamp it
+            // to the space actually left beside the icon and ellipsize; the
+            // full text stays available on hover and to screen readers.
+            maxWidth: `calc(100% - ${icon ? '44px' : '14px'} - 14px)`,
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            display: 'block',
           }}
+          title={typeof label === 'string' ? label : undefined}
         >
           {label}
           {required && <span style={{ color: '#ef4444', marginLeft: '2px' }}>*</span>}

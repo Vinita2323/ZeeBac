@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { UserAPI, API_BASE_URL } from '../../../services/api';
-import useCartStore from '../../../store/useCartStore';
+import { toast } from 'react-hot-toast';
+import useCartStore, { activeVariantsOf, requiresVariant } from '../../../store/useCartStore';
 import useLanguageStore from '../../../store/useLanguageStore';
 
 const fmt = (val) => {
@@ -58,6 +59,10 @@ export default function ProductDetailScreen() {
   const [isLoading, setIsLoading] = useState(!location.state?.product);
   const [loadError, setLoadError] = useState('');
   const [activeImage, setActiveImage] = useState(0);
+  // Which option the customer has picked. Nothing is pre-selected on a product
+  // that has options: picking is a decision they must make, and defaulting to
+  // the first one is how a customer ends up buying the wrong size.
+  const [selectedVariantId, setSelectedVariantId] = useState(null);
 
   useEffect(() => {
     let alive = true;
@@ -96,7 +101,23 @@ export default function ProductDetailScreen() {
   }, [product]);
 
   // cartItems is subscribed above, so this recomputes whenever the cart changes.
-  const qty = product ? getItemQuantity(product._id || product.id) : 0;
+  const variantOptions = activeVariantsOf(product);
+  const needsVariant = requiresVariant(product);
+  const selectedVariant =
+    variantOptions.find((v) => String(v._id) === String(selectedVariantId)) || null;
+  // Quantity of the chosen option, or of the product when it has no options.
+  const qty = product
+    ? getItemQuantity(product._id || product.id, selectedVariant ? String(selectedVariant._id) : null)
+    : 0;
+
+  // A product whose options changed while the page was open: drop a selection
+  // that no longer exists rather than letting it be added at a stale price.
+  useEffect(() => {
+    if (!selectedVariantId) return;
+    if (!variantOptions.some((v) => String(v._id) === String(selectedVariantId))) {
+      setSelectedVariantId(null);
+    }
+  }, [variantOptions, selectedVariantId]);
 
   if (isLoading) {
     return (
@@ -121,12 +142,32 @@ export default function ProductDetailScreen() {
     );
   }
 
-  const price = Number(product.price) || 0;
-  const mrp = Number(product.mrp) || 0;
+  // Price and stock follow the chosen option. Before anything is chosen on a
+  // variant product we show the cheapest option's price as a "from" figure —
+  // never the parent product's price, which is not something anyone can buy.
+  const cheapestVariant = needsVariant
+    ? variantOptions.reduce((lo, v) => (lo === null || Number(v.price) < Number(lo.price) ? v : lo), null)
+    : null;
+  const priceSource = selectedVariant || cheapestVariant || product;
+
+  const price = Number(priceSource.price) || 0;
+  const mrp = Number(priceSource.mrp) || 0;
   const showMrp = mrp > price;
   const saving = showMrp ? Math.round((mrp - price) * 100) / 100 : 0;
-  const stock = Number(product.stock) || 0;
+  // On a variant product, stock is the chosen option's; with nothing chosen
+  // yet, whether ANY option is available at all.
+  const stock = needsVariant
+    ? (selectedVariant
+        ? Number(selectedVariant.stock) || 0
+        : variantOptions.reduce((sum, v) => sum + (Number(v.stock) || 0), 0))
+    : Number(product.stock) || 0;
   const inStock = stock > 0;
+
+  // Add to cart, refusing when no option has been chosen and saying why.
+  const handleAdd = () => {
+    const result = addItem(product, vendor, selectedVariant);
+    if (result && result.ok === false) toast.error(result.error);
+  };
   const cashbackRate = Math.max(
     0,
     Math.min(100, Number(product.cashbackPercentage ?? product.branding?.cashbackPercentage ?? vendor?.cashbackRate ?? 0))
@@ -154,9 +195,22 @@ export default function ProductDetailScreen() {
         >
           Out of Stock
         </button>
+      ) : needsVariant && !selectedVariant ? (
+        // A product sold in options cannot go in the basket until one is
+        // chosen: without a choice there is no price the customer agreed to.
+        <button
+          onClick={() => {
+            document.getElementById('variant-picker')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            toast.error('Please choose an option first');
+          }}
+          className="flex-1 max-w-[220px] lg:max-w-none py-3.5 rounded-2xl bg-slate-200 hover:bg-slate-300 text-slate-600 font-bold text-[13.5px] lg:text-[15px] flex items-center justify-center gap-2 cursor-pointer active:scale-95 transition-all"
+        >
+          <span className="material-symbols-outlined text-[18px]">tune</span>
+          <span>Select an option</span>
+        </button>
       ) : qty === 0 ? (
         <button
-          onClick={() => addItem(product, vendor)}
+          onClick={handleAdd}
           className="flex-1 max-w-[220px] lg:max-w-none py-3.5 rounded-2xl btn-primary-gradient text-white font-bold text-[13.5px] lg:text-[15px] flex items-center justify-center gap-2 shadow-md shadow-primary/25 cursor-pointer active:scale-95 transition-all"
         >
           <span className="material-symbols-outlined text-[18px]">shopping_cart</span>
@@ -165,7 +219,13 @@ export default function ProductDetailScreen() {
       ) : (
         <div className="flex-1 max-w-[220px] lg:max-w-none h-12 lg:h-14 rounded-2xl btn-primary-gradient text-white flex items-center justify-between px-3 lg:px-5 shadow-md shadow-primary/25 font-black">
           <button
-            onClick={() => updateQuantity(product._id || product.id, -1)}
+            onClick={() =>
+              updateQuantity(
+                product._id || product.id,
+                -1,
+                selectedVariant ? String(selectedVariant._id) : null
+              )
+            }
             className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-white/20 active:scale-90 transition-transform cursor-pointer"
             aria-label="Decrease quantity"
           >
@@ -173,7 +233,7 @@ export default function ProductDetailScreen() {
           </button>
           <span className="font-mono text-[15px] lg:text-[17px]">{qty}</span>
           <button
-            onClick={() => addItem(product, vendor)}
+            onClick={handleAdd}
             disabled={qty >= stock}
             className={`w-8 h-8 flex items-center justify-center rounded-lg transition-transform ${
               qty >= stock ? 'opacity-40 cursor-not-allowed' : 'hover:bg-white/20 active:scale-90 cursor-pointer'
@@ -255,6 +315,11 @@ export default function ProductDetailScreen() {
           <h2 className="font-display font-black text-[19px] lg:text-[26px] text-slate-900 leading-snug">{product.name}</h2>
 
           <div className="flex items-baseline gap-2 flex-wrap">
+            {/* Before an option is chosen the headline is a "from" price, so a
+                customer is never shown a figure they cannot actually buy at. */}
+            {needsVariant && !selectedVariant && (
+              <span className="text-[13px] font-bold text-slate-500">from</span>
+            )}
             <span className="font-black text-[24px] lg:text-[32px] text-slate-900 font-mono">₹{fmt(price)}</span>
             {showMrp && <span className="text-[13px] text-slate-400 line-through font-mono">₹{fmt(mrp)}</span>}
             {saving > 0 && (
@@ -262,8 +327,79 @@ export default function ProductDetailScreen() {
                 Save ₹{fmt(saving)}
               </span>
             )}
-            {product.unit && <span className="text-[12px] text-slate-500">/ {product.unit}</span>}
+            {product.unit && !needsVariant && (
+              <span className="text-[12px] text-slate-500">/ {product.unit}</span>
+            )}
+            {selectedVariant && (
+              <span className="text-[12px] font-bold text-primary">/ {selectedVariant.label}</span>
+            )}
           </div>
+
+          {/* ── Option picker ──
+              Every option carries its own price and stock, so the customer
+              sees exactly what each one costs before choosing, and the price
+              shown here is the price charged at checkout. */}
+          {needsVariant && (
+            <div id="variant-picker" className="pt-1 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] font-black uppercase tracking-wider text-slate-500">
+                  Choose an option
+                </p>
+                {!selectedVariant && (
+                  <span className="text-[10.5px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
+                    Required
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {variantOptions.map((v) => {
+                  const isSelected = String(v._id) === String(selectedVariantId);
+                  const soldOut = Number(v.stock) <= 0;
+                  return (
+                    <button
+                      key={v._id}
+                      type="button"
+                      disabled={soldOut}
+                      onClick={() => setSelectedVariantId(String(v._id))}
+                      className={`text-left px-3 py-2 rounded-xl border transition-all ${
+                        soldOut
+                          ? 'bg-slate-50 border-slate-200 text-slate-400 cursor-not-allowed'
+                          : isSelected
+                          ? 'bg-primary/10 border-primary text-slate-900 cursor-pointer ring-2 ring-primary/20'
+                          : 'bg-white border-slate-200 text-slate-700 hover:border-primary/60 cursor-pointer'
+                      }`}
+                    >
+                      <span className="block font-black text-[12.5px] leading-tight">{v.label}</span>
+                      <span className="block font-mono font-bold text-[12px] mt-0.5">
+                        ₹{fmt(v.price)}
+                        {Number(v.mrp) > Number(v.price) && (
+                          <span className="ml-1 text-[10.5px] text-slate-400 line-through">
+                            ₹{fmt(v.mrp)}
+                          </span>
+                        )}
+                      </span>
+                      <span
+                        className={`block text-[10px] font-bold mt-0.5 ${
+                          soldOut
+                            ? 'text-slate-400'
+                            : Number(v.stock) <= 5
+                            ? 'text-rose-600'
+                            : 'text-emerald-700'
+                        }`}
+                      >
+                        {soldOut
+                          ? 'Sold out'
+                          : Number(v.stock) <= 5
+                          ? `Only ${v.stock} left`
+                          : 'In stock'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           <p className="text-[11.5px] text-slate-500">
             {gstRate > 0 ? (

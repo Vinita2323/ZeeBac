@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { OrderAPI, getMediaUrl } from '../../../services/api';
-import { getSocket } from '../../../services/socket';
+import { connectSocket, getSocket } from '../../../services/socket';
+import useAuthStore from '../../../store/useAuthStore';
 import {
   formatOrderTime,
   playNotificationChime,
@@ -30,7 +31,10 @@ export default function VendorOrderDetailPage() {
   const [copied, setCopied] = useState(false);
 
   // Action modals
-  const [trackingOrder, setTrackingOrder] = useState(null);
+  // Only a flag: the modal is handed the live `order` below, never a snapshot
+  // taken when the button was pressed — that snapshot stopped updating the
+  // moment it was captured, so the map and status inside froze.
+  const [isTracking, setIsTracking] = useState(false);
   const [pickingModalOrder, setPickingModalOrder] = useState(null);
   const [billingOrder, setBillingOrder] = useState(null);
   const [pickupHandover, setPickupHandover] = useState(null);
@@ -57,12 +61,52 @@ export default function VendorOrderDetailPage() {
   const [riderSelectedTags, setRiderSelectedTags] = useState([]);
   const [isSubmittingRating, setIsSubmittingRating] = useState(false);
 
+  // True while this page is mounted; stops a late response writing into a
+  // component that has gone away.
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  // Authoritative refetch of the whole order from the server.
+  //
+  // The socket handlers below patch individual fields, which is what makes the
+  // page feel instant, but a patch can only carry what that one event knew.
+  // Re-reading the order is what guarantees the page matches the database —
+  // after any status change, after a reconnect, and on a slow heartbeat — so
+  // the store never has to refresh or reopen the page to see the truth.
+  const refreshOrder = useCallback(
+    async ({ silent = true } = {}) => {
+      if (!orderId) return;
+      if (!silent) setIsLoading(true);
+      try {
+        const res = await OrderAPI.getOrderById(orderId);
+        if (!mountedRef.current) return;
+        if (res.success && res.data) {
+          setOrder(res.data);
+          setLoadError('');
+        } else if (!silent) {
+          setLoadError(res.message || 'Order not found.');
+        }
+      } catch (err) {
+        if (!mountedRef.current) return;
+        if (!silent) setLoadError(err.response?.data?.message || 'Unable to load order details.');
+      } finally {
+        if (mountedRef.current && !silent) setIsLoading(false);
+      }
+    },
+    [orderId]
+  );
+
   // Fetch order by orderId so direct URL navigation and page refresh always work
   useEffect(() => {
     if (!orderId) {
       setIsLoading(false);
       setLoadError('Order ID is missing.');
-      return;
+      return undefined;
     }
 
     let isMounted = true;
@@ -90,6 +134,33 @@ export default function VendorOrderDetailPage() {
     };
   }, [orderId]);
 
+  // ── Keep this page current without the store touching anything ──
+  // A heartbeat covers a dropped socket or an event the server never sent;
+  // the visibility hook catches the store up the instant they return to the
+  // tab after it was backgrounded (where timers are throttled or frozen).
+  useEffect(() => {
+    if (!orderId) return undefined;
+    // A finished order cannot change again — stop polling it.
+    const isFinal = order?.orderStatus === 'DELIVERED' || order?.orderStatus === 'CANCELLED';
+    if (isFinal) return undefined;
+
+    const tick = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      refreshOrder();
+    };
+    const interval = setInterval(tick, 20000);
+
+    const onVisible = () => {
+      if (!document.hidden) refreshOrder();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [orderId, order?.orderStatus, refreshOrder]);
+
   // Real-time Socket.IO updates for this order
   useEffect(() => {
     const activeId = order?.orderId || orderId;
@@ -97,6 +168,10 @@ export default function VendorOrderDetailPage() {
 
     let socket;
     try {
+      // getSocket() is null on a cold mount, which left this page with no live
+      // updates at all until something else happened to connect first.
+      const token = useAuthStore.getState().accessToken;
+      if (token) connectSocket(token);
       socket = getSocket();
     } catch (_) {}
 
@@ -199,6 +274,41 @@ export default function VendorOrderDetailPage() {
     const handleOutForDelivery = (data) => handleLiveStatus({ ...data, orderStatus: 'OUT_FOR_DELIVERY' });
     const handleOrderDelivered = (data) => handleLiveStatus({ ...data, orderStatus: 'DELIVERED' });
 
+    // The patches above apply instantly off the event payload; this pulls the
+    // authoritative record a moment later so any field the event did not carry
+    // (prep time, OTPs, rider record, settlement, returns) is correct too.
+    const reconcile = (data) => {
+      if (data && data.orderId && !matchesOrder(data.orderId)) return;
+      setTimeout(() => refreshOrder(), 400);
+    };
+
+    // Live rider telemetry, so the rider card and the tracking modal opened
+    // from this page both move with the rider.
+    const handleRiderLocation = (data) => {
+      if (!matchesOrder(data?.orderId)) return;
+      if (!data?.latitude || !data?.longitude) return;
+      setOrder((prev) =>
+        prev
+          ? {
+              ...prev,
+              riderDetails: {
+                ...(prev.riderDetails || {}),
+                currentLocation: {
+                  latitude: Number(data.latitude),
+                  longitude: Number(data.longitude),
+                  heading: Number(data.heading) || 0,
+                  speed: Number(data.speed) || 0,
+                  updatedAt: data.updatedAt || new Date().toISOString(),
+                },
+              },
+            }
+          : prev
+      );
+    };
+
+    // A reconnect means we were deaf for a while: re-read rather than assume.
+    const handleReconnect = () => refreshOrder();
+
     socket.on('order:paid', handleOrderPaid);
     socket.on('order:rider_assigned', handleRiderAssigned);
     socket.on('order:status_update', handleLiveStatus);
@@ -207,6 +317,20 @@ export default function VendorOrderDetailPage() {
     socket.on('order:delivered', handleOrderDelivered);
     socket.on('delivery:rider_declined', handleRiderDeclined);
     socket.on('order:cancelled', handleOrderCancelled);
+    socket.on('delivery:location_update', handleRiderLocation);
+
+    const reconciledEvents = [
+      'order:paid',
+      'order:rider_assigned',
+      'order:status_update',
+      'delivery:rider_arrived_store',
+      'order:out_for_delivery',
+      'order:delivered',
+      'order:cancelled',
+    ];
+    reconciledEvents.forEach((evt) => socket.on(evt, reconcile));
+    socket.io?.on?.('reconnect', handleReconnect);
+    socket.on('connect', handleReconnect);
 
     return () => {
       socket.off('order:paid', handleOrderPaid);
@@ -217,8 +341,12 @@ export default function VendorOrderDetailPage() {
       socket.off('order:delivered', handleOrderDelivered);
       socket.off('delivery:rider_declined', handleRiderDeclined);
       socket.off('order:cancelled', handleOrderCancelled);
+      socket.off('delivery:location_update', handleRiderLocation);
+      reconciledEvents.forEach((evt) => socket.off(evt, reconcile));
+      socket.io?.off?.('reconnect', handleReconnect);
+      socket.off('connect', handleReconnect);
     };
-  }, [order?.orderId, order?._id, orderId]);
+  }, [order?.orderId, order?._id, orderId, refreshOrder]);
 
   const handleOrderStatusUpdate = async (newStatus, prepMinutes = null, { extra = {}, silent = false } = {}) => {
     if (!order?.orderId) return { ok: false, message: 'Missing order ID' };
@@ -797,7 +925,7 @@ export default function VendorOrderDetailPage() {
       ) && (
         <button
           type="button"
-          onClick={() => setTrackingOrder(order)}
+          onClick={() => setIsTracking(true)}
           className="w-full py-3 px-4 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center justify-between shadow-xs cursor-pointer"
         >
           <span className="flex items-center gap-1.5">
@@ -1435,7 +1563,13 @@ export default function VendorOrderDetailPage() {
       )}
 
       {/* Live GPS Map Modal */}
-      {trackingOrder && <LiveOrderTrackingModal order={trackingOrder} onClose={() => setTrackingOrder(null)} />}
+      {isTracking && order && (
+        <LiveOrderTrackingModal
+          order={order}
+          onClose={() => setIsTracking(false)}
+          variant="vendor"
+        />
+      )}
 
       {/* Dark Store Picker Modal */}
       {pickingModalOrder && (

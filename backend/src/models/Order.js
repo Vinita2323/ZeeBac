@@ -78,6 +78,17 @@ const orderItemSchema = new mongoose.Schema(
       default: '',
       trim: true,
     },
+    // Which variant the customer chose, frozen onto the line.
+    //
+    // `variant` is the label the customer saw ("500 g"); `variantId` points at
+    // the exact row on the product so the store, the picker and admin all see
+    // the same one even after the seller renames or re-prices it. `price`
+    // above is the VARIANT's price — the two can never disagree because
+    // checkout reads both from the same resolved variant.
+    variantId: {
+      type: mongoose.Schema.Types.ObjectId,
+      default: null,
+    },
     variant: {
       type: String,
       default: '',
@@ -508,7 +519,11 @@ const orderSchema = new mongoose.Schema(
         {
           _id: false,
           productId: { type: mongoose.Schema.Types.ObjectId, ref: 'Product' },
+          // Which variant row the units came off, so a restore puts them back
+          // on the same shelf rather than on the parent product.
+          variantId: { type: mongoose.Schema.Types.ObjectId, default: null },
           name: String,
+          variantLabel: { type: String, default: '' },
           ordered: Number, // quantity on the order
           quantity: Number, // quantity actually taken from stock
         },

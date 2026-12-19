@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { VendorAPI, OrderAPI } from '../../../services/api';
 import ReturnManagementBoard from '../../../components/common/ReturnManagementBoard';
@@ -1130,9 +1131,9 @@ export default function RequestsPage() {
       {/* ───────────────────────────────────────────────────────────── */}
       {/* KITCHEN PREPARATION TIME MODAL */}
       {/* ───────────────────────────────────────────────────────────── */}
-      {prepModalOrder && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 animate-reveal">
-          <div className="bg-white rounded-3xl max-w-sm w-full p-5 space-y-4 shadow-2xl border border-slate-100 text-left max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain">
+      {prepModalOrder && createPortal(
+        <div className="fixed inset-0 z-[1000] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 overscroll-contain">
+          <div className="bg-white rounded-3xl max-w-sm w-full p-5 space-y-4 shadow-2xl border border-slate-100 text-left max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain animate-reveal">
             <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
               <div className="flex items-center gap-2">
                 <span className="material-symbols-outlined text-purple-700 text-[22px]">timer</span>
@@ -1222,7 +1223,8 @@ export default function RequestsPage() {
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
     </div>

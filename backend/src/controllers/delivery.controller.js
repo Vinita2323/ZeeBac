@@ -20,6 +20,7 @@ import {
   normalizeIfsc, normalizeAccountNumber, normalizeUpi, validateDateOfBirth,
 } from '../utils/documentValidators.js';
 import { sendNotification } from '../services/notification.service.js';
+import { notifyOrderStatusChange } from '../utils/orderStatusNotify.util.js';
 import { notifyRider } from '../utils/riderNotify.util.js';
 import { creditSellerForDeliveredOrder, writeAudit } from '../utils/sellerSettlement.util.js';
 import { recordCompletedOrderUsage } from '../utils/orderUsage.util.js';
@@ -1227,6 +1228,10 @@ export const acceptDeliveryOrder = async (req, res) => {
     safeSocketEmit(`user_${order.customerId}`, 'order:status_update', riderAssignedPayload);
     safeSocketEmit(`user:${order.customerId}`, 'order:status_update', riderAssignedPayload);
 
+    // Tell the store and the customer a rider is coming. Sockets alone only
+    // reach an app that is open on the right screen.
+    notifyOrderStatusChange({ order, status: 'RIDER_ASSIGNED', extra: { riderName: rider.name } });
+
     logger.info(`[Delivery] Order ${order.orderId} accepted by rider ${rider.name} (${rider.phone})`);
 
     const populatedOrder = await Order.findById(order._id)
@@ -1498,6 +1503,8 @@ export const updateDeliveryOrderStatus = async (req, res) => {
       safeSocketEmit(`user:${order.customerId}`, 'order:status_update', arrivedPayload);
       safeSocketEmit(`user_${order.customerId}`, 'order:status_update', arrivedPayload);
 
+      notifyOrderStatusChange({ order, status: 'ARRIVED_AT_PICKUP', extra: { riderName: rider.name } });
+
       return res.status(200).json({
         success: true,
         message: 'Marked arrived at store. Collect the order package.',
@@ -1588,6 +1595,8 @@ export const updateDeliveryOrderStatus = async (req, res) => {
       safeSocketEmit(`user_${order.customerId}`, 'order:status_update', outPayload);
       safeSocketEmit(`user:${order.customerId}`, 'order:status_update', outPayload);
 
+      notifyOrderStatusChange({ order, status: 'OUT_FOR_DELIVERY', extra: { riderName: rider.name } });
+
       return res.status(200).json({
         success: true,
         message: 'Pickup OTP verified successfully! Order is out for delivery to customer.',
@@ -1616,6 +1625,8 @@ export const updateDeliveryOrderStatus = async (req, res) => {
       safeSocketEmit(`vendor_${order.vendorId}`, 'order:status_update', arrivedCustomerPayload);
       safeSocketEmit(`user_${order.customerId}`, 'order:status_update', arrivedCustomerPayload);
       safeSocketEmit(`user:${order.customerId}`, 'order:status_update', arrivedCustomerPayload);
+
+      notifyOrderStatusChange({ order, status: 'ARRIVED_AT_CUSTOMER', extra: { riderName: rider.name } });
 
       return res.status(200).json({
         success: true,
@@ -1757,6 +1768,11 @@ export const updateDeliveryOrderStatus = async (req, res) => {
       safeSocketEmit(`user:${order.customerId}`, 'order:delivered', deliveredPayload);
       safeSocketEmit(`user_${order.customerId}`, 'order:status_update', deliveredPayload);
       safeSocketEmit(`user:${order.customerId}`, 'order:status_update', deliveredPayload);
+
+      // The rider closes the job here, so this path — not the admin/vendor one
+      // in order.controller — is how most orders reach DELIVERED. It emitted
+      // sockets only, so neither side got a push when an order completed.
+      notifyOrderStatusChange({ order, status: 'DELIVERED', extra: { riderName: rider.name } });
 
       logger.info(`[Delivery] Order ${order.orderId} DELIVERED successfully by ${rider.name}. Payout ₹${deliveryPayout} added.`);
 

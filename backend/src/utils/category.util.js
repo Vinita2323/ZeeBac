@@ -89,6 +89,32 @@ export const listActiveCategories = async () => {
 export const listActiveCategoryNames = async () => (await listActiveCategories()).map((c) => c.name);
 
 /**
+ * Every active category with its active sub-categories, admin order preserved.
+ *
+ * Product filing is not limited to the one category a seller registered under:
+ * a manufacturer may produce across several, and a general store stocks goods
+ * from most of them. Restricting the picker to the registered category's own
+ * sub-list meant those sellers simply could not file a product where it
+ * belonged.
+ */
+export const listAllCategoriesWithSubcategories = async () => {
+  const cats = await Category.find({ isActive: true })
+    .sort({ displayOrder: 1, name: 1 })
+    .select('name slug icon displayOrder subcategories')
+    .lean();
+
+  return cats.map((c) => ({
+    name: c.name,
+    slug: c.slug,
+    icon: c.icon || 'category',
+    subcategories: (c.subcategories || [])
+      .filter((sub) => sub.isActive !== false)
+      .sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0) || a.name.localeCompare(b.name))
+      .map((sub) => ({ name: sub.name, slug: sub.slug })),
+  }));
+};
+
+/**
  * Resolves whatever the client sent -- a slug, or a display name in any
  * casing -- to the stored category. Clients send the slug so that renaming a
  * category in the admin panel does not break links a customer already has
@@ -131,6 +157,7 @@ export default {
   seedCategories,
   listActiveCategories,
   listActiveCategoryNames,
+  listAllCategoriesWithSubcategories,
   resolveCategory,
   listSubcategoriesFor,
 };

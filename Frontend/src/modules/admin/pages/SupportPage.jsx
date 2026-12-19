@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { AdminAPI } from '../../../services/api';
 
 export default function SupportPage() {
@@ -1292,8 +1293,8 @@ export default function SupportPage() {
       {/* ─────────────────────────────────────────────────────────────
           MODAL: ADD / EDIT FAQ
       ───────────────────────────────────────────────────────────── */}
-      {isFaqModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+      {isFaqModalOpen && createPortal(
+        <div className="fixed inset-0 z-[1000] bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 overscroll-contain">
           <div className="max-h-[90dvh] overflow-y-auto overscroll-contain bg-white w-full max-w-lg rounded-2xl shadow-2xl border border-outline-variant/30 animate-reveal">
             
             {/* Modal Header */}
@@ -1435,12 +1436,13 @@ export default function SupportPage() {
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* New Ticket Modal (admin-logged, e.g. a phone-in complaint) */}
-      {isNewTicketModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+      {isNewTicketModalOpen && createPortal(
+        <div className="fixed inset-0 z-[1000] bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 overscroll-contain">
           <div className="max-h-[90dvh] overflow-y-auto overscroll-contain bg-white w-full max-w-lg rounded-2xl shadow-2xl border border-outline-variant/30 animate-reveal">
 
             {/* Modal Header */}
@@ -1589,7 +1591,8 @@ export default function SupportPage() {
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
     </div>

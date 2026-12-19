@@ -26,6 +26,8 @@ import {
 } from '../utils/cashbackSettlement.util.js';
 import { isManufacturerOrWholesaler } from '../utils/vendorApplication.util.js';
 import { sendNotification } from '../services/notification.service.js';
+import { notifyOrderStatusChange } from '../utils/orderStatusNotify.util.js';
+import { effectivePricing, productRequiresVariant, activeVariantsOf } from '../models/Product.js';
 import { getIO } from '../socket/socket.js';
 import logger from '../utils/logger.js';
 import { computeOrderCharges, resolveStateCode, isGstRegistered } from '../utils/orderPricing.util.js';
@@ -200,9 +202,53 @@ export const createOrder = async (req, res) => {
     for (const item of items) {
       const rawId = (item.productId || item._id || item.id || '').toString().trim();
       const dbProd = mongoose.Types.ObjectId.isValid(rawId) ? productMap.get(rawId) : null;
-
-      const price = Number(dbProd ? dbProd.price : item.price) || 0;
       const quantity = Math.max(1, Number(item.quantity) || 1);
+
+      // ── Variant resolution ──
+      //
+      // When a product is sold in variants, the variant — not the product —
+      // decides the price and the stock. The client sends which one the
+      // customer picked; we resolve it against the catalogue and price from
+      // THAT, never from what the client said the price was. This is what
+      // guarantees the customer is charged exactly the price shown for the
+      // variant they selected.
+      const variantRef = item.variantId || item.variantLabel || item.variant || '';
+      let pricing = { variantId: null, variantLabel: '', price: 0, stock: 0, sku: '', barcode: '' };
+
+      if (dbProd) {
+        if (productRequiresVariant(dbProd)) {
+          pricing = effectivePricing(dbProd, variantRef);
+          if (!pricing.variantId) {
+            // Nothing resolved: either nothing was chosen, or the option was
+            // withdrawn or renamed while it sat in the basket.
+            const options = activeVariantsOf(dbProd).map((v) => v.label);
+            return res.status(400).json({
+              success: false,
+              code: 'VARIANT_REQUIRED',
+              message: variantRef
+                ? `"${dbProd.name}" is no longer available in the option you chose. Please pick from: ${options.join(', ')}.`
+                : `Please choose an option for "${dbProd.name}" (${options.join(', ')}) before placing the order.`,
+              data: { productId: String(dbProd._id), productName: dbProd.name, options: activeVariantsOf(dbProd).map((v) => ({ variantId: String(v._id), label: v.label, price: v.price, stock: v.stock })) },
+            });
+          }
+          if (pricing.stock < quantity) {
+            return res.status(400).json({
+              success: false,
+              code: 'VARIANT_OUT_OF_STOCK',
+              message: pricing.stock <= 0
+                ? `"${dbProd.name} — ${pricing.variantLabel}" is out of stock.`
+                : `Only ${pricing.stock} left of "${dbProd.name} — ${pricing.variantLabel}". Please reduce the quantity.`,
+              data: { productId: String(dbProd._id), variantId: pricing.variantId, available: pricing.stock },
+            });
+          }
+        } else {
+          pricing = effectivePricing(dbProd, null);
+        }
+      }
+
+      // Off-catalogue line (manual entry): nothing to price against but what
+      // the client sent. Catalogue items never fall through to this.
+      const price = dbProd ? pricing.price : (Number(item.price) || 0);
       
       // Decided cashback percentage for THIS product (per-product / company model)
       const cashbackRate = Number(
@@ -259,8 +305,16 @@ export const createOrder = async (req, res) => {
         taxation: lineTaxation,
         hsnCode: lineTaxation.hsnCode,
         image: dbProd?.image || dbProd?.images?.[0] || item.image || null,
-        sku: dbProd?.sku || item.sku || '',
-        variant: item.variant || dbProd?.variant || (dbProd?.unit && dbProd.unit !== 'Pcs' ? dbProd.unit : '') || '',
+        sku: (dbProd ? pricing.sku : '') || dbProd?.sku || item.sku || '',
+        // The exact row the customer picked, so the store, the picker and admin
+        // all see the same option — and it cannot drift from `price` above,
+        // which came from this same resolved variant.
+        variantId: pricing.variantId ? new mongoose.Types.ObjectId(pricing.variantId) : null,
+        variant:
+          pricing.variantLabel ||
+          item.variant ||
+          (dbProd?.unit && dbProd.unit !== 'Pcs' ? dbProd.unit : '') ||
+          '',
         category: dbProd?.category || item.category || 'General',
         brandName: dbProd?.branding?.brandName || item.brandName || null,
         binCode,
@@ -270,7 +324,7 @@ export const createOrder = async (req, res) => {
           bin,
           binCode,
         },
-        barcode: dbProd?.barcode || item.barcode || '',
+        barcode: (dbProd ? pricing.barcode : '') || dbProd?.barcode || item.barcode || '',
         batchNumber: dbProd?.batchNumber || item.batchNumber || '',
         expiryDate: dbProd?.expiryDate || item.expiryDate || '',
         picked: false,
@@ -1255,6 +1309,14 @@ export const updateOrderStatus = async (req, res) => {
         }
       } catch (_) {}
       broadcastOrderStatus(order, { updatedBy: req.user.role, cancellationReason: order.cancellationReason });
+      notifyOrderStatusChange({
+        order,
+        status: 'CANCELLED',
+        extra: {
+          reason: order.cancellationReason,
+          cancelledBy: order.cancelledBy === 'VENDOR' ? 'the store' : 'admin',
+        },
+      });
 
       return res.status(200).json({
         success: true,
@@ -1304,6 +1366,13 @@ export const updateOrderStatus = async (req, res) => {
         getIO().to(`rider:${statusRiderId}`).emit('order:status_update', riderPayload);
       }
       getIO().to('admins').emit('order:status_update', { orderId: order.orderId, orderStatus: status, updatedBy: req.user.role });
+      // Push + in-app alert to the customer and the store. The actor is left
+      // out: whoever just changed the status is looking at the result already.
+      notifyOrderStatusChange({
+        order,
+        status,
+        skipRole: req.user.role === 'vendor' ? 'vendor' : undefined,
+      });
       if (['CONFIRMED', 'PREPARING', 'READY_FOR_PICKUP'].includes(status) && order.fulfillmentType === 'delivery') {
         const vendorDoc = await Vendor.findById(order.vendorId)
           .select('storeName phone address location storeLogo city')
@@ -2436,6 +2505,13 @@ export const cancelOrderByCustomer = async (req, res) => {
       safeSocketEmit(`rider:${riderId}`, 'order:cancelled', payload);
     }
     broadcastOrderStatus(order, { updatedBy: 'customer', cancellationReason: order.cancellationReason });
+    // The store must be told its order is off, even with the app backgrounded.
+    notifyOrderStatusChange({
+      order,
+      status: 'CANCELLED',
+      extra: { reason: order.cancellationReason, cancelledBy: 'the customer' },
+      audience: ['vendor'],
+    });
 
     res.status(200).json({
       success: true,
