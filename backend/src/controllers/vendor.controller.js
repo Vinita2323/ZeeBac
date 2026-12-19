@@ -4112,28 +4112,16 @@ export const sendVendorBankOtp = async (req, res) => {
   }
 };
 
-// 3a. Verify UPI ID with OTP (uses the OTP from POST /bank-account/send-otp).
-// Body: { otp, upiId? } — upiId defaults to the UPI ID already on file.
+// 3a. Save & verify UPI ID (no OTP required — validates format and unlocks Counter QR).
+// Body: { upiId? } — upiId defaults to the UPI ID already on file.
 export const verifyVendorUpiId = async (req, res) => {
   try {
-    const { otp } = req.body || {};
     const vendor = await Vendor.findById(req.user.id);
     if (!vendor) return res.status(404).json({ success: false, message: 'Vendor not found' });
 
     const cleanUpi = canonicalUpi(req.body?.upiId || vendor.bankDetails?.upiId);
     const upiErr = validateUpi(cleanUpi, { required: true });
     if (upiErr) return res.status(400).json({ success: false, code: cleanUpi ? 'UPI_INVALID' : 'UPI_MISSING', message: upiErr });
-    if (!otp?.toString().trim()) {
-      return res.status(400).json({ success: false, message: 'Verification OTP is required' });
-    }
-
-    const phone = vendor.businessContactNumber || vendor.phone;
-    if (!phone) return res.status(400).json({ success: false, message: 'No registered mobile number found' });
-    try {
-      await verifyOtpOnly(phone, otp.toString().trim(), 'bank_update', 'vendor');
-    } catch (otpErr) {
-      return res.status(400).json({ success: false, message: otpErr.message || 'Invalid or expired OTP' });
-    }
 
     const now = new Date();
     if (!vendor.bankDetails) vendor.bankDetails = {};
@@ -4143,15 +4131,15 @@ export const verifyVendorUpiId = async (req, res) => {
     vendor.upiId = cleanUpi;
     await vendor.save();
 
-    logger.info(`[verifyVendorUpiId] Vendor ${vendor._id} verified payout UPI ID`);
+    logger.info(`[verifyVendorUpiId] Vendor ${vendor._id} saved payout UPI ID (no OTP)`);
     return res.status(200).json({
       success: true,
-      message: 'UPI ID verified. Your Counter QR is ready.',
+      message: 'UPI ID saved. Your Counter QR is ready.',
       data: { upiId: cleanUpi, upiVerifiedAt: now },
     });
   } catch (error) {
     logger.error(`Error in verifyVendorUpiId: ${error.message}`);
-    return res.status(500).json({ success: false, message: 'Failed to verify UPI ID' });
+    return res.status(500).json({ success: false, message: 'Failed to save UPI ID' });
   }
 };
 

@@ -129,25 +129,22 @@ describe('Counter QR requires a verified UPI ID', () => {
 
 // ─── Verification flows ─────────────────────────────────────
 describe('UPI verification', () => {
-  it('verify-upi with OTP verifies the UPI ID and unlocks the QR', async () => {
+  it('verify-upi saves the UPI ID without OTP and unlocks the QR', async () => {
     const v = await makeVendor({ upiId: 'shop@okaxis' });
     const r = res();
-    await verifyVendorUpiId({ user: { id: v._id.toString() }, body: { otp: '1234' } }, r);
+    await verifyVendorUpiId({ user: { id: v._id.toString() }, body: {} }, r);
     expect(r.code).toBe(200);
     expect((await qr(v)).code).toBe(200);
   });
 
-  it('verify-upi rejects a wrong OTP, a missing UPI ID and an invalid UPI ID', async () => {
+  it('verify-upi rejects a missing UPI ID and an invalid UPI ID', async () => {
     const v = await makeVendor({});
     let r = res();
-    await verifyVendorUpiId({ user: { id: v._id.toString() }, body: { otp: '1234' } }, r);
+    await verifyVendorUpiId({ user: { id: v._id.toString() }, body: {} }, r);
     expect(r.body.code).toBe('UPI_MISSING');
     r = res();
-    await verifyVendorUpiId({ user: { id: v._id.toString() }, body: { otp: '1234', upiId: 'bad upi' } }, r);
+    await verifyVendorUpiId({ user: { id: v._id.toString() }, body: { upiId: 'bad upi' } }, r);
     expect(r.body.code).toBe('UPI_INVALID');
-    r = res();
-    await verifyVendorUpiId({ user: { id: v._id.toString() }, body: { otp: '9999', upiId: 'shop@okaxis' } }, r);
-    expect(r.code).toBe(400);
     expect(getVendorPayoutUpi(await Vendor.findById(v._id)).status).not.toBe('VERIFIED');
   });
 
