@@ -1837,12 +1837,14 @@ export default function CartScreen() {
           </div>
 
           {/* Total Cashback Earned Badge */}
-          <div className="pt-1.5 flex justify-between items-center text-[12px] font-extrabold text-primary bg-purple-50 p-2.5 rounded-xl border border-purple-100">
-            <span className="flex items-center gap-1">
-              <span className="material-symbols-outlined text-[16px]">redeem</span>
-              <span>Total Zeebac Points Earned upon Delivery:</span>
+          <div className="flex justify-between items-center gap-2 text-[12px] font-bold text-purple-800 bg-purple-50 px-3 py-2.5 rounded-xl border border-purple-100">
+            <span className="flex items-center gap-1.5 min-w-0">
+              <span className="material-symbols-outlined text-[16px] text-primary shrink-0">redeem</span>
+              <span className="truncate">You&apos;ll earn on delivery</span>
             </span>
-            <span className="font-mono text-[13px]">+{formatCurrency(totalCashback)} Points</span>
+            <span className="font-mono font-extrabold text-[13px] text-primary whitespace-nowrap shrink-0">
+              +{formatCurrency(totalCashback)} pts
+            </span>
           </div>
         </div>
 
