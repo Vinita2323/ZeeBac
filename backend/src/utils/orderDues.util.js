@@ -3,7 +3,7 @@ import Vendor from '../models/Vendor.js';
 import OrderUsage from '../models/OrderUsage.js';
 import RewardConfig from '../models/RewardConfig.js';
 import logger from './logger.js';
-import { runInTransaction } from './sellerSettlement.util.js';
+import { runInTransaction, chargeUsageFromSales, getSellerBalance } from './sellerSettlement.util.js';
 import { chargePendingUsage } from './orderUsage.util.js';
 import { r2 } from './orderPricing.util.js';
 import { onVendorMoneyCredited } from './wallet.util.js';
@@ -92,7 +92,7 @@ const inFlight = new Map(); // vendorId → Promise (one collection per vendor a
  * Tries to collect every unpaid extra-order charge for a vendor, oldest first.
  * Stops at the first charge the wallet can't cover. Safe to call any number of times.
  */
-export const collectVendorDues = async (vendorId, { trigger = 'manual' } = {}) => {
+export const collectVendorDues = async (vendorId, { trigger = 'manual', useSalesBalance = false } = {}) => {
   const key = String(vendorId);
   if (inFlight.has(key)) return inFlight.get(key);
 
@@ -100,6 +100,7 @@ export const collectVendorDues = async (vendorId, { trigger = 'manual' } = {}) =
     const pending = await OrderUsage.find({ vendorId, chargeStatus: 'PENDING', status: 'COUNTED' }).sort({ completedAt: 1 });
     let charged = 0;
     let amount = 0;
+    let fromSales = 0;
     for (const usage of pending) {
       let ok = false;
       try {
@@ -107,7 +108,16 @@ export const collectVendorDues = async (vendorId, { trigger = 'manual' } = {}) =
       } catch (err) {
         logger.error(`[orderDues] charge for ${usage.orderCode} failed: ${err.message}`);
       }
-      if (!ok) break; // wallet can't cover this one; later charges won't fit either
+      if (!ok && useSalesBalance) {
+        // Wallet is short: take it from the seller's sales money instead.
+        try {
+          ok = await runInTransaction((s) => chargeUsageFromSales(usage, s));
+          if (ok) fromSales = r2(fromSales + usage.chargeAmount);
+        } catch (err) {
+          logger.error(`[orderDues] sales-balance charge for ${usage.orderCode} failed: ${err.message}`);
+        }
+      }
+      if (!ok) break; // nothing can cover this one; later charges won't fit either
       charged += 1;
       amount = r2(amount + usage.chargeAmount);
     }
@@ -119,7 +129,7 @@ export const collectVendorDues = async (vendorId, { trigger = 'manual' } = {}) =
     if (charged > 0 && state && state.pendingCount === 0) {
       notifyVendor(vendorId, '💳 Pending charges paid', `₹${amount} in unpaid extra-order charges was collected from your wallet.`);
     }
-    return { charged, amount, remaining: state?.pendingAmount ?? 0, ordersPaused: Boolean(state?.ordersPaused) };
+    return { charged, amount, fromSales, remaining: state?.pendingAmount ?? 0, ordersPaused: Boolean(state?.ordersPaused) };
   })();
 
   inFlight.set(key, run);
@@ -183,4 +193,13 @@ export const startDuesScheduler = ({ intervalMs = 24 * 60 * 60 * 1000, firstRunD
 };
 
 /** Used by order placement: is this vendor currently blocked from taking NEW online orders? */
+/** Sales money (settlement balance) the seller could pay charges from. */
+export const getSalesBalanceForDues = async (vendorId) => {
+  try {
+    return (await getSellerBalance(vendorId)).withdrawable;
+  } catch {
+    return 0;
+  }
+};
+
 export const isVendorOrdersPaused = (vendor) => Boolean(vendor?.orderDues?.ordersPaused);

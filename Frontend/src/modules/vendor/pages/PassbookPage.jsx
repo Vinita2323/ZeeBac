@@ -346,13 +346,13 @@ export default function PassbookPage() {
                 <p className="text-[10px] uppercase tracking-wider text-purple-200 font-bold">Settlement Status</p>
                 <p className="text-[12.5px] font-black text-white mt-0.5">
                   {smartSettlement.settlementStatus === 'MERCHANT_OWES_ZEEBAC'
-                    ? `Merchant owes ₹${smartSettlement.netSettlementBalance}`
+                    ? `Merchant owes ₹${formatCoins(smartSettlement.netSettlementBalance)}`
                     : smartSettlement.settlementStatus === 'ZEEBAC_OWES_MERCHANT'
-                    ? `Zeebac owes ₹${Math.abs(smartSettlement.netSettlementBalance)}`
+                    ? `Zeebac owes ₹${formatCoins(Math.abs(smartSettlement.netSettlementBalance))}`
                     : 'Settled · No Dues'}
                 </p>
                 <p className="text-[9.5px] text-purple-200/80 mt-0.5">
-                  Remaining Capacity: {(smartSettlement.remainingCapacity || 0).toLocaleString()} Pts
+                  Remaining Capacity: {formatCoins(smartSettlement.remainingCapacity)} Pts
                 </p>
               </div>
             )}
@@ -571,7 +571,7 @@ export default function PassbookPage() {
               <div className="bg-white/80 rounded-xl p-2.5 border border-purple-100 shadow-xs">
                 <p className="text-[10px] uppercase tracking-wider font-extrabold text-purple-700">Cashback Issued</p>
                 <p className="text-[17px] font-black font-mono text-purple-950 mt-0.5">
-                  +{(rangeStats.rangeIssued || 0).toLocaleString()} Pts
+                  +{formatCoins(rangeStats.rangeIssued)} Pts
                 </p>
                 <p className="text-[9.5px] text-purple-600 mt-0.5">Given on shopping</p>
               </div>
@@ -579,7 +579,7 @@ export default function PassbookPage() {
               <div className="bg-white/80 rounded-xl p-2.5 border border-purple-100 shadow-xs">
                 <p className="text-[10px] uppercase tracking-wider font-extrabold text-indigo-700">Cashback Redeemed</p>
                 <p className="text-[17px] font-black font-mono text-indigo-950 mt-0.5">
-                  -{(rangeStats.rangeRedeemed || 0).toLocaleString()} Pts
+                  -{formatCoins(rangeStats.rangeRedeemed)} Pts
                 </p>
                 <p className="text-[9.5px] text-indigo-600 mt-0.5">Used by customers</p>
               </div>
@@ -595,7 +595,7 @@ export default function PassbookPage() {
                       : 'text-slate-800'
                   }`}
                 >
-                  {(rangeStats.rangeNet || 0).toLocaleString()} Pts
+                  {formatCoins(rangeStats.rangeNet)} Pts
                 </p>
                 <p className="text-[9.5px] text-slate-500 mt-0.5">Issued – Redeemed</p>
               </div>
@@ -725,11 +725,11 @@ export default function PassbookPage() {
                             isIssued ? 'text-purple-700' : 'text-indigo-700'
                           }`}
                         >
-                          {isIssued ? '+' : '-'}{Number(item.amount).toLocaleString()} Pts
+                          {isIssued ? '+' : '-'}{formatCoins(item.amount)} Pts
                         </p>
                         {item.remainingCapacityAfter !== undefined && (
                           <p className="text-[10px] text-gray-400 mt-0.5 font-mono">
-                            Cap Left: {Number(item.remainingCapacityAfter).toLocaleString()} Pts
+                            Cap Left: {formatCoins(item.remainingCapacityAfter)} Pts
                           </p>
                         )}
                       </div>

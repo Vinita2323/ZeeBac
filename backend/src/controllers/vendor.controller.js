@@ -5139,11 +5139,16 @@ export const getVendorOrderDues = async (req, res) => {
         .lean(),
       Wallet.findOne({ ownerId: vendorId, ownerType: { $in: ['vendor', 'Vendor'] } }),
     ]);
-    const payableBalance = wallet ? getVendorCoinSummary(wallet).withdrawable : 0;
+    const walletBalance = wallet ? getVendorCoinSummary(wallet).withdrawable : 0;
+    const { getSalesBalanceForDues } = await import('../utils/orderDues.util.js');
+    const salesBalance = await getSalesBalanceForDues(vendorId);
+    const payableBalance = Math.round((walletBalance + salesBalance) * 100) / 100;
     res.json({
       success: true,
       data: {
         ...state,
+        walletBalance,
+        salesBalance,
         payableBalance,
         shortfall: Math.max(0, Math.round((state.pendingAmount - payableBalance) * 100) / 100),
         pending,
@@ -5159,14 +5164,16 @@ export const getVendorOrderDues = async (req, res) => {
 // POST /vendor/subscription/dues/pay — collect unpaid charges from the wallet now
 export const payVendorOrderDues = async (req, res) => {
   try {
-    const result = await collectVendorDues(req.user.id, { trigger: 'paid by vendor' });
+    // The vendor pressed Pay: wallet first, then their sales money.
+    const result = await collectVendorDues(req.user.id, { trigger: 'paid by vendor', useSalesBalance: true });
+    const salesNote = result.fromSales > 0 ? ` (₹${result.fromSales} taken from your sales balance)` : '';
     const message =
       result.charged === 0 && result.remaining > 0
-        ? `Not enough eligible balance to pay ₹${result.remaining}. Add money to your wallet (cash earnings or purchased coins) and try again.`
+        ? `Not enough balance to pay ₹${result.remaining}. Tap "Add money" to pay it by UPI.`
         : result.remaining > 0
-        ? `Paid ₹${result.amount}. ₹${result.remaining} is still unpaid — add money to your wallet to clear it.`
+        ? `Paid ₹${result.amount}${salesNote}. ₹${result.remaining} is still unpaid — tap "Add money" to pay the rest by UPI.`
         : result.charged > 0
-        ? `Paid ₹${result.amount}. All pending charges are cleared.`
+        ? `Paid ₹${result.amount}${salesNote}. All pending charges are cleared.`
         : 'You have no pending charges.';
     res.json({ success: true, message, data: result });
   } catch (error) {

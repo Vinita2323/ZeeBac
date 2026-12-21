@@ -235,7 +235,7 @@ describe('unpaid extra-order charges', () => {
 
     const r2 = makeRes();
     await payVendorOrderDues(req, r2);
-    expect(r2.json.mock.calls[0][0].message).toMatch(/Not enough eligible balance/);
+    expect(r2.json.mock.calls[0][0].message).toMatch(/Not enough balance/);
 
     await Wallet.updateOne({ ownerId: vendor._id }, { $set: { cashEarnings: 20, balance: 20 } });
     const r3 = makeRes();
@@ -316,5 +316,29 @@ describe('dynamic plan benefits', () => {
     const plan = await makePlan();
     plan.freeOrdersPerMonth = null;
     expect(toPlanView(plan).displayFeatures[0]).toBe('Unlimited completed online orders every billing cycle');
+  });
+});
+
+describe('Paying charges from sales money', () => {
+  it('Pay now takes the charge from the sales balance when the wallet is empty', async () => {
+    const { default: SellerLedger } = await import('../models/SellerLedger.js');
+    const { getSellerBalance } = await import('../utils/sellerSettlement.util.js');
+    const vendor = await makeVendor({ freeOrders: 0, rate: 10 });
+    await deliverMany(vendor, 1);
+    expect((await OrderUsage.findOne({ vendorId: vendor._id })).chargeStatus).toBe('PENDING');
+    await SellerLedger.create({ vendorId: vendor._id, type: 'ORDER_CREDIT', amount: 620, status: 'AVAILABLE', idempotencyKey: `T:${vendor._id}` });
+
+    const res = makeRes();
+    await payVendorOrderDues({ user: { id: String(vendor._id), role: 'vendor' }, body: {} }, res);
+    const body = res.json.mock.calls[0][0];
+    expect(body.data.remaining).toBe(0);
+    expect(body.data.fromSales).toBe(10);
+    expect(body.message).toContain('sales balance');
+    expect((await OrderUsage.findOne({ vendorId: vendor._id })).chargeStatus).toBe('DEDUCTED');
+    expect((await getSellerBalance(vendor._id)).withdrawable).toBe(610);
+
+    // Paying again never takes it twice
+    await payVendorOrderDues({ user: { id: String(vendor._id), role: 'vendor' }, body: {} }, makeRes());
+    expect((await getSellerBalance(vendor._id)).withdrawable).toBe(610);
   });
 });

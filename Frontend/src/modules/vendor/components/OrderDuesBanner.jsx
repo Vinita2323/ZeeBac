@@ -87,16 +87,28 @@ export default function OrderDuesBanner({ className = '' }) {
               </div>
             )}
             <p className="text-[11.5px] text-slate-600 mt-1.5">
-              Wallet balance usable for fees: <strong>{inr(dues.payableBalance)}</strong>
-              {dues.shortfall > 0 && <> · add at least <strong>{inr(dues.shortfall)}</strong></>}
-              . Charges are collected automatically whenever money reaches your wallet.
+              {dues.shortfall > 0 ? (
+                <>
+                  You can&apos;t cover this yet (wallet {inr(dues.walletBalance ?? dues.payableBalance)}
+                  {dues.salesBalance > 0 && <> + sales money {inr(dues.salesBalance)}</>}). Tap <strong>Add money</strong> to pay{' '}
+                  <strong>{inr(dues.shortfall)}</strong> by UPI.
+                </>
+              ) : dues.salesBalance > 0 && (dues.walletBalance || 0) < dues.pendingAmount ? (
+                <>
+                  Tap <strong>Pay now</strong> to pay it from your sales money ({inr(dues.salesBalance)} available). It is deducted from what you can withdraw.
+                </>
+              ) : (
+                <>
+                  Tap <strong>Pay now</strong> to pay it from your wallet ({inr(dues.walletBalance ?? dues.payableBalance)}).
+                </>
+              )}
             </p>
           </div>
         </div>
         <div className="flex flex-wrap gap-2 shrink-0">
           {dues.shortfall > 0 ? (
             <button
-              onClick={() => navigate('/vendor/wallet')}
+              onClick={() => navigate(`/vendor/wallet?add=${dues.shortfall}`)}
               className={`px-4 py-2.5 rounded-xl text-white text-[12.5px] font-bold cursor-pointer ${paused ? 'bg-red-600 hover:bg-red-700' : 'bg-amber-600 hover:bg-amber-700'}`}
             >
               Add money

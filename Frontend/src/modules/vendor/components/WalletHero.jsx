@@ -1,3 +1,5 @@
+import { formatCoins, formatRupees } from '../../../utils/formatCoins';
+
 /**
  * The top of the wallet, built around the only two questions a seller actually
  * has: "can I still give cashback?" and "how much money can I take out?"
@@ -7,8 +9,10 @@
  * promotional coins as money they could withdraw.
  */
 
-const rupee = (n) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`;
-const coin = (n) => Math.round(Number(n) || 0).toLocaleString('en-IN');
+// Same formatter as the balance cards and the passbook, so every screen shows
+// the same exact figure (938.51 everywhere, never 939 in one place).
+const rupee = formatRupees;
+const coin = formatCoins;
 
 const WalletHero = ({ summary, loading, storeName, onBuyCoins, onWithdraw }) => {
   const fund = Number(summary?.cashbackFund?.amount || 0);

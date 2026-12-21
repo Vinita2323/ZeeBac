@@ -326,6 +326,44 @@ export const recordSellerPayout = async ({ vendorId, amount, method, utr, reques
   });
 };
 
+/**
+ * Pays one unpaid extra-order charge out of the seller's sales money (the
+ * settlement balance admin owes them) instead of the wallet. Flips the charge
+ * PENDING → DEDUCTED and books a matching negative ledger entry in the same
+ * transaction, so it can never be taken twice. Returns false if the
+ * withdrawable sales balance can't cover it.
+ */
+export const chargeUsageFromSales = async (usage, session) => {
+  const OrderUsage = mongoose.model('OrderUsage');
+  await lockVendor(usage.vendorId, session);
+  const balance = await getSellerBalance(usage.vendorId, session);
+  const amount = r2(usage.chargeAmount);
+  if (!(amount > 0) || balance.withdrawable < amount) return false;
+  const flipped = await OrderUsage.findOneAndUpdate(
+    { _id: usage._id, chargeStatus: 'PENDING', status: 'COUNTED' },
+    { $set: { chargeStatus: 'DEDUCTED', chargedAt: new Date() } },
+    { session, new: true }
+  );
+  if (!flipped) return false;
+  await SellerLedger.create(
+    [
+      {
+        vendorId: usage.vendorId,
+        type: 'ADJUSTMENT',
+        amount: -amount,
+        status: 'AVAILABLE',
+        orderId: usage.orderId,
+        orderCode: usage.orderCode,
+        note: `Extra order charge for Order ${usage.orderCode} paid from sales balance`,
+        idempotencyKey: `EXTRA_ORDER_FEE:${usage._id}`,
+      },
+    ],
+    { session }
+  );
+  usage.chargeStatus = 'DEDUCTED';
+  return true;
+};
+
 export const writeAudit = async (req, { action, entityType, entityId, vendorId, amount, before, after, meta }) => {
   try {
     await AdminAuditLog.create({

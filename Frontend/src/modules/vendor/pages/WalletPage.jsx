@@ -11,6 +11,19 @@ import { formatCoins } from '../../../utils/formatCoins';
 
 export default function WalletPage() {
   const navigate = useNavigate();
+
+  // Opened from "Add money" on the unpaid-charges banner: go straight to the
+  // UPI payment form with the amount already filled in.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const amt = Number(params.get('add'));
+    if (!(amt > 0)) return;
+    window.history.replaceState(null, '', window.location.pathname);
+    setPurchaseAmount(String(Math.ceil(amt)));
+    setUpiPurchaseData(null);
+    setShowPurchaseModal(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const { t } = useLanguageStore();
   const globalBalance = useAuthStore((state) => state.walletBalance);
   const updateBalance = useAuthStore((state) => state.updateBalance);
