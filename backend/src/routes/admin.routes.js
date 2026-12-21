@@ -137,7 +137,8 @@ import {
 } from '../controllers/settlement.controller.js';
 
 import { getAdminProfile, updateAdminProfile, changeAdminPassword } from '../controllers/adminProfile.controller.js';
-import { adminListRiderUpdates, adminCreateRiderUpdate, adminUpdateRiderUpdate, adminDeleteRiderUpdate, adminListDeliveryZones, adminPushRiderUpdate } from '../controllers/riderUpdates.controller.js';
+import { adminListRiderUpdates, adminCreateRiderUpdate, adminUpdateRiderUpdate, adminDeleteRiderUpdate, adminPushRiderUpdate } from '../controllers/riderUpdates.controller.js';
+import { adminListZones, adminCreateZone, adminUpdateZone, adminDeleteZone } from '../controllers/deliveryZone.controller.js';
 import { getBnplInterestList } from '../controllers/bnpl.controller.js';
 import { lookupRecipient, getBroadcastFilterOptions, previewBroadcast, createBroadcast, listBroadcasts, cancelBroadcast } from '../controllers/adminBroadcast.controller.js';
 import {
@@ -323,7 +324,10 @@ router.post('/delivery/operations/cancel-assignment', adminCancelDeliveryAssignm
 
 // Rider Updates page content (announcements / stories / training videos)
 router.get('/delivery/updates', adminListRiderUpdates);
-router.get('/delivery/zones', adminListDeliveryZones);
+router.get('/delivery/zones', adminListZones);
+router.post('/delivery/zones', adminCreateZone);
+router.patch('/delivery/zones/:id', adminUpdateZone);
+router.delete('/delivery/zones/:id', adminDeleteZone);
 router.post('/delivery/updates', upload.single('storyMedia'), adminCreateRiderUpdate);
 router.put('/delivery/updates/:id', upload.single('storyMedia'), adminUpdateRiderUpdate);
 router.delete('/delivery/updates/:id', adminDeleteRiderUpdate);

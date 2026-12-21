@@ -63,6 +63,7 @@ export default function AdminSidebar({ isCollapsed, onToggleCollapse, onMobileCl
         { label: 'Rider Cash Ledger', icon: 'payments', path: '/admin/rider-cash-ledger' },
         { label: 'Rider Earnings', icon: 'savings', path: '/admin/rider-earnings' },
         { label: 'Rider Updates', icon: 'campaign', path: '/admin/rider-updates' },
+        { label: 'Delivery Zones', icon: 'map', path: '/admin/delivery-zones' },
       ],
     },
     { label: 'Orders', icon: 'shopping_bag', path: '/admin/orders' },

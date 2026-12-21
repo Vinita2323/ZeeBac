@@ -84,7 +84,7 @@ const deliveryPartnerSchema = new mongoose.Schema(
     },
     address: {
       currentAddress: { type: String, trim: true },
-      city: { type: String, trim: true, default: 'Lucknow' },
+      city: { type: String, trim: true },
       state: { type: String, trim: true, default: 'Uttar Pradesh' },
       pincode: { type: String, trim: true },
       permanentAddress: { type: String, trim: true },

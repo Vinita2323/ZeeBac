@@ -26,7 +26,7 @@ const setup = async ({ orderStatus = 'DELIVERED', placedAt = REFERRAL_ORDERS_FRO
   const friend = await User.create({ zeebacId: 'ZBC-2', name: 'Asha', phone: '8600000002', status: 'Active', referredBy: referrer._id });
   await Referral.create({ referrerId: referrer._id, referrerCode: 'RAHU1', referredUserId: friend._id, referredPhone: friend.phone, rewardAmount: 150 });
   const vendorId = new mongoose.Types.ObjectId();
-  const product = await Product.create({ vendorId, name: 'Rice', price: 100, returnPolicy: { isReturnable: returnable, returnWindowDays: 7 } });
+  const product = await Product.create({ stock: 100, vendorId, name: 'Rice', price: 100, returnPolicy: { isReturnable: returnable, returnWindowDays: 7 } });
   const orderId = new mongoose.Types.ObjectId();
   await Order.collection.insertOne({
     _id: orderId, orderId: 'ZBC-T1', customerId: friend._id, vendorId, orderStatus, paymentStatus: 'PAID',

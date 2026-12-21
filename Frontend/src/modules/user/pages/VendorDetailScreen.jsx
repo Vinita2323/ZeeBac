@@ -5,6 +5,7 @@ import { safeNavigateBack } from '../../../utils/navigationUtils';
 import { toast } from 'react-hot-toast';
 import { UserAPI, API_BASE_URL } from '../../../services/api';
 import { calculateDistance } from '../../../utils/distance';
+import { getVendorDistanceText, getVendorCity, getVendorAddressLine } from '../../../utils/vendorLocation';
 import { getStoreTimingStatus } from '../../../utils/storeTiming';
 import useCartStore, { requiresVariant } from '../../../store/useCartStore';
 import useLanguageStore from '../../../store/useLanguageStore';
@@ -410,26 +411,9 @@ export default function VendorDetailScreen() {
   };
 
   // Helper distance calculator
-  const displayDistance = useMemo(() => {
-    if (vendor.distanceDisplay) return vendor.distanceDisplay;
-    if (userCoords?.lat && userCoords?.lng && vendor.location?.coordinates?.length === 2) {
-      const d = calculateDistance(
-        userCoords.lat,
-        userCoords.lng,
-        vendor.location.coordinates[1],
-        vendor.location.coordinates[0]
-      );
-      return `${d} km`;
-    }
-    return '0.6 km';
-  }, [vendor, userCoords]);
+  const displayDistance = useMemo(() => getVendorDistanceText(vendor, userCoords), [vendor, userCoords]);
 
-  const displayCity = useMemo(() => {
-    if (vendor.city) return vendor.city;
-    if (vendor.address?.city) return vendor.address.city;
-    if (typeof vendor.address === 'string' && vendor.address.includes('Lucknow')) return 'Lucknow';
-    return 'Lucknow';
-  }, [vendor]);
+  const displayCity = useMemo(() => getVendorCity(vendor), [vendor]);
 
   // Category Matching Helper to support both exact categories and broad merchant categories
   const matchesCategory = (productCategory, targetCategory) => {
@@ -618,7 +602,7 @@ export default function VendorDetailScreen() {
   };
 
   const handleGetDirections = () => {
-    const query = encodeURIComponent(`${vendor.storeName}, ${displayCity}`);
+    const query = encodeURIComponent([vendor.storeName, getVendorAddressLine(vendor) || displayCity].filter(Boolean).join(', '));
     window.open(`https://www.google.com/maps/search/?api=1&query=${query}`, '_blank');
   };
 
@@ -650,7 +634,7 @@ export default function VendorDetailScreen() {
               {vendor.storeName || 'Sharma General Store'}
             </h1>
             <p className="text-[11px] text-slate-500 font-medium truncate">
-              {vendor.category || 'Grocery'} • {displayDistance} • {displayCity}
+              {[vendor.category || 'Grocery', displayDistance, displayCity].filter(Boolean).join(' • ')}
             </p>
           </div>
         </div>
@@ -695,7 +679,7 @@ export default function VendorDetailScreen() {
 
             <p className="text-[11.5px] text-slate-500 font-medium flex items-center gap-1 truncate">
               <span className="material-symbols-outlined text-[13px] text-slate-400">location_on</span>
-              <span className="truncate">{displayDistance} • {displayCity}</span>
+              <span className="truncate">{[displayDistance, displayCity].filter(Boolean).join(' • ') || t('Location not added')}</span>
             </p>
 
             <div className="flex items-center gap-2 pt-0.5">
@@ -1361,9 +1345,7 @@ export default function VendorDetailScreen() {
                 <div>
                   <p className="font-bold text-slate-900">{t('Address')}</p>
                   <p className="text-slate-600 mt-0.5">
-                    {typeof vendor.address === 'object'
-                      ? [vendor.address.fullAddress, vendor.address.landmark, vendor.address.city, vendor.address.state, vendor.address.pincode].filter(Boolean).join(', ') || 'Hazratganj, Lucknow'
-                      : (vendor.address || 'Hazratganj, Lucknow')}
+                    {getVendorAddressLine(vendor) || t('Address not added')}
                   </p>
                 </div>
               </div>

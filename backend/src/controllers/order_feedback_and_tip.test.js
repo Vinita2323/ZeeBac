@@ -69,6 +69,7 @@ describe('Order Tip and Feedback System', () => {
 
     // 3. Create Product
     const product = await Product.create({
+    stock: 100,
       vendorId: vendor._id,
       name: 'Gulab Jamun (2 pcs)',
       price: 60,

@@ -38,8 +38,8 @@ const setup = async ({ points = 0, vendorCoins = 1000 } = {}) => {
   });
   const customer = await User.create({ zeebacId: 'ZBC-9001', name: 'Asha', phone: '8612345678', status: 'Active' });
   await Wallet.create({ ownerId: customer._id, ownerType: 'User', ownerZeebacId: customer.zeebacId, balance: points });
-  const a = await Product.create({ vendorId: vendor._id, name: 'Rice', price: 300, gst: 5, cashbackPercentage: 10 });
-  const b = await Product.create({ vendorId: vendor._id, name: 'Soap', price: 100, gst: 5, cashbackPercentage: 10 });
+  const a = await Product.create({ stock: 100, vendorId: vendor._id, name: 'Rice', price: 300, gst: 5, cashbackPercentage: 10 });
+  const b = await Product.create({ stock: 100, vendorId: vendor._id, name: 'Soap', price: 100, gst: 5, cashbackPercentage: 10 });
   return { vendor, customer, a, b };
 };
 

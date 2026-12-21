@@ -7,6 +7,7 @@ import useLanguageStore from '../../../store/useLanguageStore';
 import WalletBalanceBreakdown from '../components/WalletBalanceBreakdown';
 import WalletHero from '../components/WalletHero';
 import WalletHowItWorks from '../components/WalletHowItWorks';
+import { formatCoins } from '../../../utils/formatCoins';
 
 export default function WalletPage() {
   const navigate = useNavigate();
@@ -72,7 +73,7 @@ export default function WalletPage() {
           id: act._id,
           title: act.description || act.category,
           type: act.type,
-          amount: `${act.type === 'credit' ? '+' : '-'}${Number(act.amount || 0).toLocaleString()} Pts`,
+          amount: `${act.type === 'credit' ? '+' : '-'}${formatCoins(act.amount)} Pts`,
           status: 'Completed',
           date: new Date(act.timestamp || act.createdAt).toLocaleDateString(),
           utr: act.adminTransactionId || null,
@@ -362,10 +363,10 @@ export default function WalletPage() {
                     <div className="pt-2 border-t border-gray-200/60 text-[11px] text-gray-500 space-y-0.5">
                       <p className="text-emerald-700 font-semibold flex items-center gap-1">
                         <span className="material-symbols-outlined text-[13px]">verified</span>
-                        {isBucketed ? 'Withdrawable (purchased coins + cash earnings)' : 'Claimable Purchased Points'}: {Math.floor(purchasedPoints).toLocaleString('en-IN')} {isBucketed ? '' : 'Pts'}
+                        {isBucketed ? 'Withdrawable (purchased coins + cash earnings)' : 'Claimable Purchased Points'}: {formatCoins(purchasedPoints)} {isBucketed ? '' : 'Pts'}
                       </p>
                       <p className="text-amber-700 font-medium">
-                        • {isBucketed ? 'Earned coins' : 'Customer redeemed points'} ({Math.floor(redeemedPoints).toLocaleString('en-IN')}) can only be used for cashback, not withdrawn.
+                        • {isBucketed ? 'Earned coins' : 'Customer redeemed points'} ({formatCoins(redeemedPoints)}) can only be used for cashback, not withdrawn.
                       </p>
                     </div>
                   </div>
@@ -844,11 +845,11 @@ export default function WalletPage() {
               <div className="p-3 bg-emerald-50/90 border border-emerald-200 rounded-2xl space-y-2">
                 <div className="flex justify-between items-center text-[11px]">
                   <span className="font-bold text-emerald-900">{isBucketed ? 'Withdrawable:' : 'Claimable Purchased Points:'}</span>
-                  <span className="font-mono font-black text-emerald-700 text-sm">{Math.floor(purchasedPoints)} Points</span>
+                  <span className="font-mono font-black text-emerald-700 text-sm">{formatCoins(purchasedPoints)} Points</span>
                 </div>
                 <div className="flex justify-between items-center text-[11px]">
                   <span className="font-medium text-slate-500">Customer Redeemed Points:</span>
-                  <span className="font-mono font-bold text-slate-600">{Math.floor(redeemedPoints)} Points</span>
+                  <span className="font-mono font-bold text-slate-600">{formatCoins(redeemedPoints)} Points</span>
                 </div>
                 <p className="text-[10px] text-emerald-800 font-medium pt-1 border-t border-emerald-200/60 leading-snug">
                   ⚠️ Note: Only points purchased by you (and cash earnings) can be claimed to UPI. Points redeemed by customers can only be reused for cashback, not withdrawn.

@@ -211,6 +211,7 @@ export default function DeliveryDashboardScreen() {
   const [showZoneModal, setShowZoneModal] = useState(false);
   const [zonesList, setZonesList] = useState([]);
   const [selectedCity, setSelectedCity] = useState('');
+  const [zoneCities, setZoneCities] = useState([]);
   const [isUpdatingZone, setIsUpdatingZone] = useState(false);
   // The zone the rider is standing in right now, checked each time the app opens:
   // 'locating' → 'zone' | 'outside' (in no zone) | 'unknown' (no GPS) | 'chosen' (picked by hand).
@@ -221,6 +222,7 @@ export default function DeliveryDashboardScreen() {
       const res = await DeliveryAPI.getZones({ city: city || selectedCity });
       if (res.success && res.data) {
         setZonesList(res.data.zones || []);
+        if (Array.isArray(res.data.cities)) setZoneCities(res.data.cities);
         if (res.data.currentCity) setSelectedCity(res.data.currentCity);
       }
     } catch (err) {
@@ -2558,7 +2560,7 @@ export default function DeliveryDashboardScreen() {
 
             {/* City Selector Tabs */}
             <div className="flex gap-2 pt-3 shrink-0">
-              {['Lucknow', 'Indore'].map((cityName) => (
+              {zoneCities.map((cityName) => (
                 <button
                   key={cityName}
                   onClick={() => {

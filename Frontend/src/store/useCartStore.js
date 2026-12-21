@@ -96,6 +96,12 @@ export const useCartStore = create((set, get) => ({
     if (chosen && Number(chosen.stock) <= 0) {
       return { ok: false, error: `"${product.name} — ${chosen.label}" is out of stock.` };
     }
+    // A product without options: its own stock decides. Only when the caller
+    // knows it, so a line with no stock figure is left for checkout to check.
+    const hasStockFigure = product.stock !== undefined && product.stock !== null && product.stock !== '';
+    if (!chosen && options.length === 0 && (product.isActive === false || (hasStockFigure && Number(product.stock) <= 0))) {
+      return { ok: false, error: `"${product.name}" is out of stock.` };
+    }
 
     // If switching to a new vendor and cart has items from another vendor, reset items
     if (currentVendor && vendor && String(currentVendor._id || currentVendor.zeebacId) !== String(vendor._id || vendor.zeebacId) && items.length > 0) {

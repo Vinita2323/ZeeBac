@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import DeliveryPartner from '../models/DeliveryPartner.js';
-import DeliveryZone from '../models/DeliveryZone.js';
+import DeliveryZone, { DEFAULT_SLOTS } from '../models/DeliveryZone.js';
 import DeliveryPayoutConfig from '../models/DeliveryPayoutConfig.js';
 import {
   getDeliveryZones,
@@ -40,6 +40,13 @@ describe('Rider Working Area Selection & Gig Booking Lifecycle Suite', () => {
   beforeEach(async () => {
     await DeliveryPartner.deleteMany({});
     await DeliveryZone.deleteMany({});
+    // Zones are no longer built in; these stand in for zones an admin created.
+    await DeliveryZone.insertMany([
+      { zoneId: 'T-GOMTI', name: 'Gomti Nagar', city: 'Lucknow', state: 'Uttar Pradesh', centerCoordinates: { latitude: 26.8532, longitude: 80.9992 }, radiusKm: 6, demandLevel: 'SURGE', surgeBonus: 20, availableSlots: DEFAULT_SLOTS },
+      { zoneId: 'T-HAZRAT', name: 'Hazratganj & Central', city: 'Lucknow', state: 'Uttar Pradesh', centerCoordinates: { latitude: 26.85, longitude: 80.949 }, radiusKm: 5, demandLevel: 'HIGH_DEMAND', surgeBonus: 15, availableSlots: DEFAULT_SLOTS },
+      { zoneId: 'T-VIJAY', name: 'Vijay Nagar & Scheme 54', city: 'Indore', state: 'Madhya Pradesh', centerCoordinates: { latitude: 22.7533, longitude: 75.8937 }, radiusKm: 6, availableSlots: DEFAULT_SLOTS },
+      { zoneId: 'T-REGAL', name: 'Regal Square & Central', city: 'Indore', state: 'Madhya Pradesh', centerCoordinates: { latitude: 22.7196, longitude: 75.8577 }, radiusKm: 5, availableSlots: DEFAULT_SLOTS },
+    ]);
 
     rider = await DeliveryPartner.create({
       riderId: 'RDR-TEST-001',
@@ -68,7 +75,7 @@ describe('Rider Working Area Selection & Gig Booking Lifecycle Suite', () => {
     return res;
   };
 
-  it('1. seeds default zones and fetches zones for rider city', async () => {
+  it('1. fetches zones for rider city', async () => {
     const req = {
       user: { id: rider._id.toString() },
       query: { city: 'Lucknow' },

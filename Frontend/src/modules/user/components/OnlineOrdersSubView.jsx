@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
-import { OrderAPI } from '../../../services/api';
+import { OrderAPI, UserAPI } from '../../../services/api';
 import useCartStore from '../../../store/useCartStore';
 import CancelOrderDialog, { mayShowCancel } from './CancelOrderDialog';
 import {
@@ -42,7 +42,6 @@ const FEEDBACK_TAG_ICONS = {
 
 export default function OnlineOrdersSubView({ onBack, t = (k, d) => d || k }) {
   const navigate = useNavigate();
-  const addItem = useCartStore((state) => state.addItem);
 
   const [orders, setOrders] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -307,62 +306,90 @@ export default function OnlineOrdersSubView({ onBack, t = (k, d) => d || k }) {
   };
 
   // Reorder Items
-  const handleReorder = (order) => {
-    if (!order.items || order.items.length === 0) return;
+  // Each old line is matched to the store's live catalogue before it goes in
+  // the basket: price, option and stock come from today's product, never from
+  // the old order. Out-of-stock, hidden and removed items are left out and the
+  // customer is told which.
+  const [reorderNotice, setReorderNotice] = useState(null); // { added, skipped: [{ name, reason }] }
+  const [reorderingId, setReorderingId] = useState(null);
 
-    // The store must be the SECOND argument. This used to nest a `vendor` key
-    // inside the product object, which addItem ignores — so every reorder built
-    // a cart with no vendor, and checkout then fell back to a hardcoded store
-    // id and filed the order against the wrong seller.
+  const handleReorder = async (order) => {
+    if (!order.items || order.items.length === 0 || reorderingId) return;
+
     const reorderVendor = {
       _id: typeof order.vendorId === 'object' ? order.vendorId?._id : order.vendorId,
       zeebacId: order.vendorZeebacId,
       storeName: order.storeName,
       cashbackRate: order.cashbackRate,
     };
-
     if (!reorderVendor._id && !reorderVendor.zeebacId) {
-      alert('We could not identify the store for this order, so it cannot be reordered.');
+      setReorderNotice({ added: 0, skipped: [], error: 'We could not identify the store for this order, so it cannot be reordered.' });
       return;
     }
 
-    order.items.forEach((item) => {
-      const prodId = (typeof item.productId === 'object' ? item.productId?._id : item.productId) || item._id;
-      // Carry the option the customer bought last time through to the basket,
-      // so checkout re-prices against that exact variant. The price below is
-      // what it cost on the old order and is only a placeholder — the server
-      // always recomputes the line from the live catalogue, so a price change
-      // since then is picked up rather than silently re-charged at the old one.
-      const pastVariant = item.variantId
-        ? {
-            _id: String(item.variantId),
-            label: item.variant || '',
-            price: item.price,
-            mrp: item.price,
-            // Stock is unknown from an old order; the server checks the real
-            // figure at checkout and refuses the line if it cannot be filled.
-            stock: Number.MAX_SAFE_INTEGER,
-            sku: item.sku || '',
-          }
-        : null;
+    setReorderingId(order._id || order.orderId);
+    let live = [];
+    try {
+      const res = await UserAPI.getVendorProducts(reorderVendor._id || reorderVendor.zeebacId);
+      live = Array.isArray(res?.data) ? res.data : [];
+    } catch {
+      setReorderingId(null);
+      setReorderNotice({ added: 0, skipped: [], error: 'Could not check what the store has in stock. Please try again.' });
+      return;
+    }
+    const byId = new Map(live.map((p) => [String(p._id), p]));
 
-      addItem(
-        {
-          _id: prodId,
-          id: prodId,
-          name: item.name,
-          price: item.price,
-          image: item.image,
-          sku: item.sku || '',
-          variant: item.variant || '',
-          variants: pastVariant ? [pastVariant] : [],
-          cashbackPercentage: item.cashbackPercentage,
-        },
-        reorderVendor,
-        pastVariant
-      );
-    });
-    navigate('/cart');
+    const { addItem } = useCartStore.getState();
+    const skipped = [];
+    let added = 0;
+
+    for (const item of order.items) {
+      const prodId = String((typeof item.productId === 'object' ? item.productId?._id : item.productId) || item._id || '');
+      const label = item.variant ? `${item.name} — ${item.variant}` : item.name;
+      const product = byId.get(prodId);
+      if (!product || product.isActive === false) {
+        skipped.push({ name: label, reason: 'no longer sold by this store' });
+        continue;
+      }
+
+      const options = (product.variants || []).filter((v) => v && v.isActive !== false);
+      let option = null;
+      if (options.length) {
+        option =
+          options.find((v) => item.variantId && String(v._id) === String(item.variantId)) ||
+          options.find((v) => item.variant && String(v.label).toLowerCase() === String(item.variant).toLowerCase()) ||
+          null;
+        if (!option) {
+          skipped.push({ name: label, reason: 'this option is no longer available' });
+          continue;
+        }
+      }
+
+      const stock = Number(option ? option.stock : product.stock) || 0;
+      if (stock <= 0) {
+        skipped.push({ name: label, reason: 'out of stock' });
+        continue;
+      }
+
+      const wanted = Math.max(1, Number(item.quantity) || 1);
+      const qty = Math.min(wanted, stock);
+      let lineAdded = 0;
+      for (let i = 0; i < qty; i += 1) {
+        const r = addItem(product, reorderVendor, option);
+        if (r && r.ok === false) break;
+        lineAdded += 1;
+      }
+      if (lineAdded > 0) added += 1;
+      if (lineAdded === 0) skipped.push({ name: label, reason: 'out of stock' });
+      else if (lineAdded < wanted) skipped.push({ name: label, reason: `only ${lineAdded} of ${wanted} available, added ${lineAdded}` });
+    }
+
+    setReorderingId(null);
+    if (added > 0 && skipped.length === 0) {
+      navigate('/cart');
+      return;
+    }
+    setReorderNotice({ added, skipped });
   };
 
   // Filtered Orders
@@ -792,10 +819,13 @@ export default function OnlineOrdersSubView({ onBack, t = (k, d) => d || k }) {
                         <button
                           type="button"
                           onClick={() => handleReorder(order)}
-                          className="px-2.5 py-1 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-[10.5px] font-bold flex items-center gap-1 cursor-pointer transition-all active:scale-95"
+                          disabled={Boolean(reorderingId)}
+                          className="px-2.5 py-1 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-[10.5px] font-bold flex items-center gap-1 cursor-pointer transition-all active:scale-95 disabled:opacity-60"
                         >
-                          <span className="material-symbols-outlined text-[13px]">replay</span>
-                          <span>Reorder</span>
+                          <span className={`material-symbols-outlined text-[13px] ${reorderingId === (order._id || order.orderId) ? 'animate-spin' : ''}`}>
+                            {reorderingId === (order._id || order.orderId) ? 'progress_activity' : 'replay'}
+                          </span>
+                          <span>{reorderingId === (order._id || order.orderId) ? 'Checking…' : 'Reorder'}</span>
                         </button>
                       )}
                     </div>
@@ -993,6 +1023,71 @@ export default function OnlineOrdersSubView({ onBack, t = (k, d) => d || k }) {
           onClose={() => setCancelOrderTarget(null)}
           onCancelled={fetchOrders}
         />
+      )}
+
+      {/* ─── REORDER RESULT ─── */}
+      {reorderNotice && createPortal(
+        <div className="fixed inset-0 z-[100] bg-black/50 flex items-end sm:items-center justify-center" onClick={() => setReorderNotice(null)}>
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="bg-white w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <span className={`material-symbols-outlined text-[28px] ${reorderNotice.added > 0 ? 'text-amber-500' : 'text-rose-500'}`}>
+                {reorderNotice.added > 0 ? 'info' : 'remove_shopping_cart'}
+              </span>
+              <div>
+                <h3 className="font-extrabold text-[15px] text-gray-900">
+                  {reorderNotice.error
+                    ? 'Could not reorder'
+                    : reorderNotice.added > 0
+                      ? 'Some items could not be added'
+                      : 'Nothing could be added'}
+                </h3>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  {reorderNotice.error ||
+                    (reorderNotice.added > 0
+                      ? `${reorderNotice.added} item${reorderNotice.added === 1 ? '' : 's'} added to your basket.`
+                      : 'None of the items in this order are available right now.')}
+                </p>
+              </div>
+            </div>
+            {reorderNotice.skipped?.length > 0 && (
+              <ul className="space-y-1.5 max-h-56 overflow-y-auto">
+                {reorderNotice.skipped.map((x, i) => (
+                  <li key={i} className="flex items-start justify-between gap-3 text-xs bg-gray-50 rounded-xl px-3 py-2">
+                    <span className="font-semibold text-gray-800 min-w-0 break-words">{x.name}</span>
+                    <span className="text-rose-600 font-bold shrink-0 text-right">{x.reason}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setReorderNotice(null)}
+                className="flex-1 py-3 rounded-xl bg-gray-100 text-gray-700 font-bold text-sm"
+              >
+                Close
+              </button>
+              {reorderNotice.added > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReorderNotice(null);
+                    navigate('/cart');
+                  }}
+                  className="flex-1 py-3 rounded-xl bg-primary text-white font-bold text-sm"
+                >
+                  Go to basket
+                </button>
+              )}
+            </div>
+          </div>
+        </div>,
+        document.body
       )}
 
       {/* ─── LIVE GPS ORDER & RIDER TRACKING MODAL (MATCHING SCREENSHOT) ─── */}

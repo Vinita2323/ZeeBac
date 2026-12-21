@@ -31,6 +31,7 @@ import AdminSupplyChainPage from './pages/AdminSupplyChainPage';
 import SellerSettlementsPage from './pages/SellerSettlementsPage';
 import CoinsPage from './pages/CoinsPage';
 import RiderUpdatesPage from './pages/RiderUpdatesPage';
+import DeliveryZonesPage from './pages/DeliveryZonesPage';
 import SendNotificationsPage from './pages/SendNotificationsPage';
 import AdminProfilePage from './pages/AdminProfilePage';
 
@@ -43,6 +44,7 @@ export default function AdminRoutes() {
         <Route path="/seller-settlements" element={<SellerSettlementsPage />} />
         <Route path="/coins" element={<CoinsPage />} />
         <Route path="/rider-updates" element={<RiderUpdatesPage />} />
+        <Route path="/delivery-zones" element={<DeliveryZonesPage />} />
         <Route path="/send-notifications" element={<SendNotificationsPage />} />
         <Route path="/profile" element={<AdminProfilePage />} />
         <Route path="/users" element={<UsersPage />} />

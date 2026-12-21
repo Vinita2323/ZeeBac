@@ -19,12 +19,11 @@ const deliveryZoneSchema = new mongoose.Schema(
       type: String,
       required: true,
       trim: true,
-      default: 'Lucknow',
       index: true,
     },
     state: {
       type: String,
-      default: 'Uttar Pradesh',
+      default: '',
       trim: true,
     },
     localities: [
@@ -34,8 +33,8 @@ const deliveryZoneSchema = new mongoose.Schema(
       },
     ],
     centerCoordinates: {
-      latitude: { type: Number, default: 26.8467 },
-      longitude: { type: Number, default: 80.9462 },
+      latitude: { type: Number, required: true },
+      longitude: { type: Number, required: true },
     },
     radiusKm: {
       type: Number,
@@ -87,7 +86,7 @@ const deliveryZoneSchema = new mongoose.Schema(
   }
 );
 
-const DEFAULT_SLOTS = [
+export const DEFAULT_SLOTS = [
   {
     slotId: 'slot_1',
     timeRange: '06:00 AM - 11:00 AM',
@@ -126,93 +125,9 @@ const DEFAULT_SLOTS = [
   },
 ];
 
-const DEFAULT_ZONES = [
-  {
-    zoneId: 'ZONE-LKO-GOMTI',
-    name: 'Gomti Nagar',
-    city: 'Lucknow',
-    state: 'Uttar Pradesh',
-    localities: ['Patrakarpuram', 'Vipin Khand', 'Vikas Khand', 'Manoj Pandey Chauraha', 'Gomti Nagar Extension'],
-    centerCoordinates: { latitude: 26.8532, longitude: 80.9992 },
-    radiusKm: 6,
-    demandLevel: 'SURGE',
-    demandBadge: 'Mega Peak +₹20 🔥',
-    surgeBonus: 20,
-    availableSlots: DEFAULT_SLOTS,
-  },
-  {
-    zoneId: 'ZONE-LKO-HAZRATGANJ',
-    name: 'Hazratganj & Central',
-    city: 'Lucknow',
-    state: 'Uttar Pradesh',
-    localities: ['Hazratganj Market', 'Ashok Marg', 'Vidhan Sabha Marg', 'Kapoorthala', 'Lalbagh'],
-    centerCoordinates: { latitude: 26.8500, longitude: 80.9490 },
-    radiusKm: 5,
-    demandLevel: 'HIGH_DEMAND',
-    demandBadge: 'High Demand 🔥',
-    surgeBonus: 15,
-    availableSlots: DEFAULT_SLOTS,
-  },
-  {
-    zoneId: 'ZONE-LKO-ALAMBAGH',
-    name: 'Alambagh & South',
-    city: 'Lucknow',
-    state: 'Uttar Pradesh',
-    localities: ['Alambagh Chauraha', 'Singar Nagar', 'Krishna Nagar', 'Transport Nagar', 'Ashiyana'],
-    centerCoordinates: { latitude: 26.8124, longitude: 80.9023 },
-    radiusKm: 6,
-    demandLevel: 'HIGH_DEMAND',
-    demandBadge: 'Busy Area ⚡',
-    surgeBonus: 10,
-    availableSlots: DEFAULT_SLOTS,
-  },
-  {
-    zoneId: 'ZONE-LKO-INDIRA',
-    name: 'Indira Nagar & Munshipulia',
-    city: 'Lucknow',
-    state: 'Uttar Pradesh',
-    localities: ['Munshipulia', 'Bhootnath Market', 'Sector 14', 'Polytechnic Chauraha', 'Kalyanpur'],
-    centerCoordinates: { latitude: 26.8833, longitude: 80.9833 },
-    radiusKm: 6,
-    demandLevel: 'NORMAL',
-    demandBadge: 'Steady Demand',
-    surgeBonus: 0,
-    availableSlots: DEFAULT_SLOTS,
-  },
-  {
-    zoneId: 'ZONE-IND-REGAL',
-    name: 'Regal Square & Central',
-    city: 'Indore',
-    state: 'Madhya Pradesh',
-    localities: ['RNT Marg', 'MG Road', 'Regal Square', 'Chhoti Gwaltoli', 'Palasia'],
-    centerCoordinates: { latitude: 22.7196, longitude: 75.8577 },
-    radiusKm: 5,
-    demandLevel: 'HIGH_DEMAND',
-    demandBadge: 'High Demand 🔥',
-    surgeBonus: 15,
-    availableSlots: DEFAULT_SLOTS,
-  },
-  {
-    zoneId: 'ZONE-IND-VIJAY',
-    name: 'Vijay Nagar & Scheme 54',
-    city: 'Indore',
-    state: 'Madhya Pradesh',
-    localities: ['Vijay Nagar Square', 'Scheme 54', 'Bapat Square', 'MR 10', 'Sayaji Area'],
-    centerCoordinates: { latitude: 22.7533, longitude: 75.8937 },
-    radiusKm: 6,
-    demandLevel: 'SURGE',
-    demandBadge: 'Peak Rush +₹25 🔥',
-    surgeBonus: 25,
-    availableSlots: DEFAULT_SLOTS,
-  },
-];
-
-deliveryZoneSchema.statics.seedDefaultZonesIfEmpty = async function () {
-  const count = await this.countDocuments();
-  if (count === 0) {
-    await this.insertMany(DEFAULT_ZONES);
-  }
-};
+// No zones are built in: an admin creates every zone (Admin → Delivery Zones).
+// Kept so existing callers that still call it do nothing.
+deliveryZoneSchema.statics.seedDefaultZonesIfEmpty = async function () {};
 
 const DeliveryZone = mongoose.model('DeliveryZone', deliveryZoneSchema);
 export default DeliveryZone;

@@ -3,71 +3,13 @@ import { useNavigate } from 'react-router-dom';
 import { UserAPI, OrderAPI, API_BASE_URL } from '../../../services/api';
 import useAuthStore from '../../../store/useAuthStore';
 import BottomNavBar from '../components/common/BottomNavBar';
-import { calculateDistance } from '../../../utils/distance';
+import { getVendorLocationLabel, getVendorAddressLine } from '../../../utils/vendorLocation';
 import NotificationPanel from '../components/common/NotificationPanel';
 import useNotifications from '../../../hooks/useNotifications';
 import PermissionPrimerModal, { LocationPreview } from '../../../components/common/PermissionPrimerModal';
 import { hasSeenPrimer, markPrimerSeen, usePrimerGate, usePrimerSlot, PRIMER_PRIORITY } from '../../../utils/permissionPrimer.util';
 import useLanguageStore from '../../../store/useLanguageStore';
 import { getSocket } from '../../../services/socket';
-
-const demoShops = [
-  {
-    _id: 'demo-1',
-    zeebacId: 'ZBV-1001',
-    storeName: 'Sharma General Store',
-    cashbackRate: 3,
-    distanceDisplay: '0.6 km',
-    cityDisplay: 'Lucknow',
-    address: 'Kirana • FMCG • Household, Hazratganj, Lucknow',
-    storeLogo: 'https://images.unsplash.com/photo-1578916171728-46686eac8d58?w=300&auto=format&fit=crop&q=80',
-    category: 'Grocery'
-  },
-  {
-    _id: 'demo-2',
-    zeebacId: 'ZBV-1002',
-    storeName: 'Gupta Kirana Store',
-    cashbackRate: 3,
-    distanceDisplay: '1.2 km',
-    cityDisplay: 'Lucknow',
-    address: 'Grocery • Spices • Dairy, Aliganj, Lucknow',
-    storeLogo: 'https://images.unsplash.com/photo-1542838132-92c53300491e?w=300&auto=format&fit=crop&q=80',
-    category: 'Grocery'
-  },
-  {
-    _id: 'demo-3',
-    zeebacId: 'ZBV-1003',
-    storeName: 'Ravi Super Mart',
-    cashbackRate: 3,
-    distanceDisplay: '2.4 km',
-    cityDisplay: 'Lucknow',
-    address: 'Supermarket • FMCG, Gomti Nagar, Lucknow',
-    storeLogo: 'https://images.unsplash.com/photo-1604719312566-8912e9227c6a?w=300&auto=format&fit=crop&q=80',
-    category: 'FMCG'
-  },
-  {
-    _id: 'demo-4',
-    zeebacId: 'ZBV-1004',
-    storeName: 'Modern Grocery',
-    cashbackRate: 3,
-    distanceDisplay: '3.1 km',
-    cityDisplay: 'Lucknow',
-    address: 'Organic & Daily Needs, Indira Nagar, Lucknow',
-    storeLogo: 'https://images.unsplash.com/photo-1583258292688-d0213dc5a3a8?w=300&auto=format&fit=crop&q=80',
-    category: 'Grocery'
-  },
-  {
-    _id: 'demo-5',
-    zeebacId: 'ZBV-1005',
-    storeName: 'Zebac Store',
-    cashbackRate: 3,
-    distanceDisplay: '3.8 km',
-    cityDisplay: 'Lucknow',
-    address: 'Express Mart & FMCG, Hazratganj, Lucknow',
-    storeLogo: 'https://images.unsplash.com/photo-1534723452862-4c874018d66d?w=300&auto=format&fit=crop&q=80',
-    category: 'FMCG'
-  }
-];
 
 const UNPAID_METHODS = ['ONLINE', 'RAZORPAY', 'UPI', 'UPI_INTENT'];
 const TERMINAL_STATUSES = ['DELIVERED', 'CANCELLED', 'FAILED_DELIVERY'];
@@ -269,7 +211,7 @@ export default function HomeScreen() {
           if (allRes?.success && Array.isArray(allRes.data) && allRes.data.length > 0) {
             setVendors(allRes.data);
           } else {
-            setVendors(demoShops);
+            setVendors([]);
           }
         }
 
@@ -307,7 +249,7 @@ export default function HomeScreen() {
               if (allRes?.success && Array.isArray(allRes.data) && allRes.data.length > 0) {
                 setVendors(allRes.data);
               } else {
-                setVendors(demoShops);
+                setVendors([]);
               }
             });
           }
@@ -713,7 +655,13 @@ export default function HomeScreen() {
                 <div className="animate-spin rounded-full h-7 w-7 border-2 border-primary/20 border-t-primary"></div>
               </div>
             ) : (
-              (vendors.length > 0 ? vendors : demoShops).map((vendor) => (
+              vendors.length === 0 ? (
+                <div className="md:col-span-2 bg-white rounded-2xl p-6 border border-slate-100 text-center">
+                  <span className="material-symbols-outlined text-[32px] text-slate-300">storefront</span>
+                  <p className="text-sm font-bold text-slate-700 mt-1">{t('No partner stores near you yet')}</p>
+                  <p className="text-xs text-slate-500 mt-0.5">{t('We are adding new stores every day. Check back soon!')}</p>
+                </div>
+              ) : vendors.map((vendor) => (
                 <div
                   key={vendor._id || vendor.zeebacId}
                   onClick={() => handleVendorClick(vendor)}
@@ -740,11 +688,9 @@ export default function HomeScreen() {
                       </h4>
                       <p className="flex items-center gap-1 text-slate-500 text-[11.5px] font-medium truncate">
                         <span className="material-symbols-outlined text-[13px] text-slate-400">location_on</span>
-                        <span>
-                          {vendor.distanceDisplay || (location && vendor.location?.coordinates ? `${calculateDistance(location.lat, location.lng, vendor.location.coordinates[1], vendor.location.coordinates[0])} km` : '0.6 km')}
+                        <span className="truncate">
+                          {getVendorLocationLabel(vendor, location) || getVendorAddressLine(vendor) || t('Location not added')}
                         </span>
-                        <span>•</span>
-                        <span>{vendor.cityDisplay || vendor.city || 'Lucknow'}</span>
                       </p>
                       <div className="flex items-center gap-1.5 pt-0.5 flex-wrap">
                         <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-amber-50 border border-amber-200 text-amber-900 font-extrabold text-[10.5px]">

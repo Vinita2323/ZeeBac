@@ -3,6 +3,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { UserAPI, API_BASE_URL } from '../../../services/api';
 import BottomNavBar from '../components/common/BottomNavBar';
 import { calculateDistance } from '../../../utils/distance';
+import { getVendorDistanceText, getVendorCity as getVendorCityReal, getVendorLocationLabel } from '../../../utils/vendorLocation';
 import { toCategorySlug as toSlug } from '../../../utils/categorySlug';
 import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet';
 import L from 'leaflet';
@@ -21,54 +22,6 @@ L.Icon.Default.mergeOptions({
   iconUrl: markerIcon,
   shadowUrl: markerShadow,
 });
-
-const demoShops = [
-  {
-    _id: 'demo-1',
-    storeName: 'Sharma General Store',
-    cashbackRate: 3,
-    distanceDisplay: '0.6 km',
-    cityDisplay: 'Lucknow',
-    storeLogo: 'https://images.unsplash.com/photo-1578916171728-46686eac8d58?w=300&auto=format&fit=crop&q=80',
-    category: 'Grocery'
-  },
-  {
-    _id: 'demo-2',
-    storeName: 'Gupta Kirana Store',
-    cashbackRate: 3,
-    distanceDisplay: '1.2 km',
-    cityDisplay: 'Lucknow',
-    storeLogo: 'https://images.unsplash.com/photo-1542838132-92c53300491e?w=300&auto=format&fit=crop&q=80',
-    category: 'Grocery'
-  },
-  {
-    _id: 'demo-3',
-    storeName: 'Ravi Super Mart',
-    cashbackRate: 3,
-    distanceDisplay: '2.4 km',
-    cityDisplay: 'Lucknow',
-    storeLogo: 'https://images.unsplash.com/photo-1604719312566-8912e9227c6a?w=300&auto=format&fit=crop&q=80',
-    category: 'FMCG'
-  },
-  {
-    _id: 'demo-4',
-    storeName: 'Modern Grocery',
-    cashbackRate: 3,
-    distanceDisplay: '3.1 km',
-    cityDisplay: 'Lucknow',
-    storeLogo: 'https://images.unsplash.com/photo-1583258292688-d0213dc5a3a8?w=300&auto=format&fit=crop&q=80',
-    category: 'Grocery'
-  },
-  {
-    _id: 'demo-5',
-    storeName: 'Zebac Store',
-    cashbackRate: 3,
-    distanceDisplay: '3.8 km',
-    cityDisplay: 'Lucknow',
-    storeLogo: 'https://images.unsplash.com/photo-1534723452862-4c874018d66d?w=300&auto=format&fit=crop&q=80',
-    category: 'FMCG'
-  }
-];
 
 export default function ExploreScreen() {
   const navigate = useNavigate();
@@ -282,36 +235,11 @@ export default function ExploreScreen() {
     return `${API_BASE_URL}${img}`;
   };
 
-  const getVendorDistance = (vendor) => {
-    if (vendor.distanceDisplay) return vendor.distanceDisplay;
-    if (location && vendor.location?.coordinates && vendor.location.coordinates.length === 2) {
-      const d = calculateDistance(
-        location.lat,
-        location.lng,
-        vendor.location.coordinates[1],
-        vendor.location.coordinates[0]
-      );
-      return `${d} km`;
-    }
-    return '0.6 km';
-  };
+  const getVendorDistance = (vendor) => getVendorDistanceText(vendor, location);
+  const getVendorCity = (vendor) => getVendorCityReal(vendor);
 
-  const getVendorCity = (vendor) => {
-    if (vendor.cityDisplay) return vendor.cityDisplay;
-    if (vendor.city) return vendor.city;
-    if (vendor.address?.city) return vendor.address.city;
-    if (typeof vendor.address === 'string' && vendor.address.trim()) {
-      const parts = vendor.address.split(',').map((p) => p.trim()).filter(Boolean);
-      if (parts.length > 1) return parts[parts.length - 1];
-      return parts[0];
-    }
-    return 'Lucknow';
-  };
-
-  // Determine shops to show: use database vendors, or demo mockup shops if none found
-  const displayedShops = vendors.length > 0
-    ? vendors
-    : (!searchQuery ? demoShops : []);
+  // Only real stores from the database — no demo shops.
+  const displayedShops = vendors;
 
   return (
     <div className="mesh-gradient text-on-surface min-h-screen flex flex-col font-body-lg pb-32">
@@ -455,7 +383,7 @@ export default function ExploreScreen() {
                     <Popup>
                       <div className="p-1 text-left cursor-pointer" onClick={() => handleVendorClick(vendor)}>
                         <h4 className="font-bold text-sm text-primary">{vendor.storeName}</h4>
-                        <p className="text-xs text-slate-600">{getVendorCity(vendor)} • {vendor.cashbackRate || 3}%+ Cashback</p>
+                        <p className="text-xs text-slate-600">{[getVendorCity(vendor), `${vendor.cashbackRate || 3}%+ Cashback`].filter(Boolean).join(' • ')}</p>
                         <p className="text-[11px] font-bold text-primary mt-1">{t('Tap to Visit')}</p>
                       </div>
                     </Popup>
@@ -508,7 +436,7 @@ export default function ExploreScreen() {
                         </h3>
                         <p className="text-[11.5px] sm:text-[12px] text-slate-500 font-medium flex items-center gap-1 mt-1 truncate">
                           <span className="material-symbols-outlined text-[13px] text-slate-400">location_on</span>
-                          <span>{getVendorDistance(vendor)} • {getVendorCity(vendor)}</span>
+                          <span>{getVendorLocationLabel(vendor, location) || t('Location not added')}</span>
                         </p>
                         <div className="flex items-center gap-1.5 mt-1 flex-wrap">
                           <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-900 font-extrabold text-[10.5px]">

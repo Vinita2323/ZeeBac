@@ -197,19 +197,6 @@ export const adminDeleteRiderUpdate = async (req, res) => {
   }
 };
 
-// GET /admin/delivery/zones — for targeting rider updates
-export const adminListDeliveryZones = async (req, res) => {
-  try {
-    const DeliveryZone = (await import('../models/DeliveryZone.js')).default;
-    await DeliveryZone.seedDefaultZonesIfEmpty?.();
-    const zones = await DeliveryZone.find({}).select('name city isActive').sort({ city: 1, name: 1 }).lean();
-    res.json({ success: true, data: zones });
-  } catch (err) {
-    res.status(500).json({ success: false, message: 'Failed to load zones' });
-  }
-};
-
-
 // POST /delivery/fcm-token { token } — register this phone for rider push notifications
 export const saveRiderFcmToken = async (req, res) => {
   try {

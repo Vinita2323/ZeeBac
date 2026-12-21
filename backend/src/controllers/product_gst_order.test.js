@@ -56,9 +56,9 @@ const setup = async ({ adminRate = 5, taxEnabled = true } = {}) => {
   await Wallet.create({ ownerId: customer._id, ownerType: 'User', ownerZeebacId: customer.zeebacId, balance: 0 });
 
   // 5% staple, 18% packaged item, 0% exempt item
-  const staple = await Product.create({ vendorId: vendor._id, name: 'Rice 1kg', price: 100, gst: 5, cashbackPercentage: 0 });
-  const packaged = await Product.create({ vendorId: vendor._id, name: 'Shampoo', price: 200, gst: 18, cashbackPercentage: 0 });
-  const exempt = await Product.create({ vendorId: vendor._id, name: 'Fresh Milk', price: 50, gst: 0, cashbackPercentage: 0 });
+  const staple = await Product.create({ stock: 100, vendorId: vendor._id, name: 'Rice 1kg', price: 100, gst: 5, cashbackPercentage: 0 });
+  const packaged = await Product.create({ stock: 100, vendorId: vendor._id, name: 'Shampoo', price: 200, gst: 18, cashbackPercentage: 0 });
+  const exempt = await Product.create({ stock: 100, vendorId: vendor._id, name: 'Fresh Milk', price: 50, gst: 0, cashbackPercentage: 0 });
 
   return { vendor, customer, staple, packaged, exempt };
 };

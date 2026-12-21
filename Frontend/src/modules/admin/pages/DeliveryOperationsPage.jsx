@@ -584,7 +584,7 @@ export default function DeliveryOperationsPage() {
                   <div className="text-[11.5px] text-slate-600 space-y-0.5">
                     <p>Phone: <strong className="font-mono text-slate-800">+91 {r.phone}</strong></p>
                     <p>Vehicle: <strong>{r.vehicleType || 'Bike'} ({r.vehicleNo || 'N/A'})</strong></p>
-                    <p>Operating City: <strong>{r.address?.city || 'Lucknow'}</strong></p>
+                    <p>Operating City: <strong>{r.address?.city || '—'}</strong></p>
                   </div>
 
                   <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">

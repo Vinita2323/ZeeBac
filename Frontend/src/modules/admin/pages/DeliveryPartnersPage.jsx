@@ -604,7 +604,7 @@ export default function DeliveryPartnersPage() {
                       </td>
 
                       <td className="py-3 px-3 text-slate-700">
-                        <span>{p.address?.city || 'Lucknow'}</span>
+                        <span>{p.address?.city || '—'}</span>
                         <span className="block text-[10.5px] text-slate-400 font-mono">{p.address?.pincode}</span>
                       </td>
 
@@ -978,7 +978,7 @@ export default function DeliveryPartnersPage() {
                     {selectedPartner.address?.landmark ? `, Near ${selectedPartner.address.landmark}` : ''}
                   </p>
                   <p className="font-mono text-slate-600 text-[12px]">
-                    {selectedPartner.address?.city || 'Lucknow'}, {selectedPartner.address?.state || 'Uttar Pradesh'} - {selectedPartner.address?.pincode || 'N/A'}
+                    {[selectedPartner.address?.city, selectedPartner.address?.state, selectedPartner.address?.pincode].filter(Boolean).join(', ') || '—'}
                   </p>
                   {selectedPartner.address?.permanentAddress && selectedPartner.address.permanentAddress !== (selectedPartner.address.currentAddress || selectedPartner.address.street) && (
                     <p className="text-[11px] text-slate-500 font-normal pt-1 border-t border-slate-200">

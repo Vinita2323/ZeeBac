@@ -316,7 +316,7 @@ export const deliveryRegister = async (req, res) => {
       gender: gender || '',
       address: {
         currentAddress: address?.currentAddress || address?.street || '',
-        city: address?.city || 'Lucknow',
+        city: address?.city || '',
         state: address?.state || 'Uttar Pradesh',
         pincode: address?.pincode || '',
         permanentAddress: address?.permanentAddress || address?.street || address?.currentAddress || '',
@@ -3236,7 +3236,6 @@ export const detectRiderWorkingZone = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Delivery partner not found' });
     }
 
-    await DeliveryZone.seedDefaultZonesIfEmpty();
     const zone = await findZoneAt(point);
     // Outside every zone, a zone the rider chose earlier is left as it is.
     if (zone && String(rider.workingZoneId) !== String(zone._id)) {
@@ -3269,7 +3268,6 @@ export const getDeliveryZones = async (req, res) => {
     const rider = await DeliveryPartner.findById(req.user.id);
     const city = req.query.city || riderCity(rider);
 
-    await DeliveryZone.seedDefaultZonesIfEmpty();
 
     let zones = city
       ? await DeliveryZone.find({ city: new RegExp(`^${city}$`, 'i'), isActive: true }).lean()
@@ -3283,6 +3281,7 @@ export const getDeliveryZones = async (req, res) => {
       success: true,
       data: {
         zones,
+        cities: (await DeliveryZone.distinct('city', { isActive: true })).filter(Boolean).sort(),
         currentCity: city,
         currentZone: riderZone(rider),
         workingZoneId: rider?.workingZoneId || null,
@@ -3360,7 +3359,6 @@ export const getRiderGigs = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Delivery partner not found' });
     }
 
-    await DeliveryZone.seedDefaultZonesIfEmpty();
 
     const zoneName = req.query.zoneName || riderZone(rider);
     let zone = zoneName
@@ -3457,7 +3455,6 @@ export const bookRiderGig = async (req, res) => {
       });
     }
 
-    await DeliveryZone.seedDefaultZonesIfEmpty();
 
     const targetZoneName = zoneName || riderZone(rider);
     if (!targetZoneName) {

@@ -5,6 +5,7 @@ import { VendorAPI } from '../../../services/api';
 import { generateCashbackPassbookPDF, generatePassbookPDF } from '../../../utils/exportUtils';
 import { safeNavigateBack } from '../../../utils/navigationUtils';
 import useLanguageStore from '../../../store/useLanguageStore';
+import { formatCoins } from '../../../utils/formatCoins';
 
 const formatDateToInput = (d) => {
   if (!d) return '';
@@ -163,9 +164,9 @@ export default function PassbookPage() {
           category: entry.category,
           ref: entry.referenceId || entry.adminTransactionId || entry._id?.substring(0, 8),
           type: entry.type === 'credit' ? 'Credit' : 'Debit',
-          amount: `${Number(entry.amount || 0).toLocaleString()} Pts`,
+          amount: `${formatCoins(entry.amount)} Pts`,
           rawAmount: entry.amount,
-          balance: `${Number(entry.balanceAfter || 0).toLocaleString()} Pts`,
+          balance: `${formatCoins(entry.balanceAfter)} Pts`,
         }));
         setWalletLedger(formatted);
       }
@@ -340,7 +341,7 @@ export default function PassbookPage() {
               </div>
               <div className="flex items-baseline gap-2 mt-1">
                 <h2 className="text-[32px] font-display font-black leading-none">
-                  {Math.floor(totalPoints).toLocaleString('en-IN')}
+                  {formatCoins(totalPoints)}
                 </h2>
                 <span className="text-sm font-extrabold text-purple-200 uppercase tracking-wider">Points</span>
               </div>
@@ -372,7 +373,7 @@ export default function PassbookPage() {
                 Purchased (Claimable to UPI)
               </span>
               <p className="text-[13px] font-mono font-black text-white mt-0.5">
-                {Math.floor(purchasedPoints).toLocaleString('en-IN')} Pts
+                {formatCoins(purchasedPoints)} Pts
               </p>
             </div>
             <div className="bg-white/10 rounded-xl px-2.5 py-1.5 backdrop-blur-xs">
@@ -381,7 +382,7 @@ export default function PassbookPage() {
                 Customer Redeemed (Non-claimable)
               </span>
               <p className="text-[13px] font-mono font-black text-white mt-0.5">
-                {Math.floor(redeemedPoints).toLocaleString('en-IN')} Pts
+                {formatCoins(redeemedPoints)} Pts
               </p>
             </div>
           </div>

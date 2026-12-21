@@ -7,6 +7,7 @@ import useCartStore from '../../../store/useCartStore';
 import useLanguageStore from '../../../store/useLanguageStore';
 import BottomNavBar from '../components/common/BottomNavBar';
 import { getStoreTimingStatus } from '../../../utils/storeTiming';
+import { getVendorCity, getVendorAddressLine } from '../../../utils/vendorLocation';
 import MapPicker from '../../vendor/pages/onboarding/components/MapPicker';
 
 // Helper to format address object or string
@@ -1105,7 +1106,7 @@ export default function CartScreen() {
               {effectiveVendor.storeName}
             </h1>
             <p className="text-[11px] text-slate-500 font-medium truncate">
-              {totalItemsCount} {totalItemsCount === 1 ? 'item' : 'items'} in cart • {effectiveVendor.city || 'Lucknow'}
+              {totalItemsCount} {totalItemsCount === 1 ? 'item' : 'items'} in cart{getVendorCity(effectiveVendor) ? ` • ${getVendorCity(effectiveVendor)}` : ''}
             </p>
           </div>
         </div>
@@ -1928,7 +1929,7 @@ export default function CartScreen() {
                     Store Pickup
                   </span>
                 </div>
-                <p className="text-[11.5px] text-slate-500 mt-0.5 leading-tight">{formatAddress(effectiveVendor.address) || 'Hazratganj, Lucknow'}</p>
+                <p className="text-[11.5px] text-slate-500 mt-0.5 leading-tight">{formatAddress(effectiveVendor.address) || getVendorAddressLine(effectiveVendor) || 'Address not added'}</p>
                 <span className="inline-block mt-1 text-[10.5px] font-semibold text-emerald-700">
                   Ready in 10-15 mins • No Waiting
                 </span>

@@ -285,6 +285,9 @@ export const AdminAPI = {
   deleteRiderUpdate: async (id) => (await apiClient.delete(`/admin/delivery/updates/${id}`)).data,
   pushRiderUpdate: async (id) => (await apiClient.post(`/admin/delivery/updates/${id}/push`)).data,
   getAdminDeliveryZones: async () => (await apiClient.get('/admin/delivery/zones')).data,
+  createDeliveryZone: async (body) => (await apiClient.post('/admin/delivery/zones', body)).data,
+  updateDeliveryZone: async (id, body) => (await apiClient.patch(`/admin/delivery/zones/${id}`, body)).data,
+  deleteDeliveryZone: async (id) => (await apiClient.delete(`/admin/delivery/zones/${id}`)).data,
   // Zeebac coins
   getCoinTopups: async (params = {}) => (await apiClient.get('/admin/coins/topups', { params })).data,
   approveCoinTopup: async (id, note = '') => (await apiClient.post(`/admin/coins/topups/${id}/approve`, { note })).data,

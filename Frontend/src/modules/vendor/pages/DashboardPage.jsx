@@ -503,7 +503,7 @@ export default function DashboardPage() {
             </div>
             <p className="text-[11.5px] text-slate-500 font-medium flex items-center gap-1 mt-0.5">
               <span className="material-symbols-outlined text-[14px] text-slate-400">location_on</span>
-              <span>{currentUser?.city || currentUser?.address?.city || 'Lucknow, UP'}</span>
+              <span>{currentUser?.city || currentUser?.address?.city || 'Location not set'}</span>
               <span className="text-slate-300">•</span>
               <span className="font-mono text-[11px] text-purple-700 font-bold">{zeebacId}</span>
             </p>

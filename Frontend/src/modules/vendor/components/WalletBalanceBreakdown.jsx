@@ -1,3 +1,4 @@
+import { formatCoins, formatRupees } from '../../../utils/formatCoins';
 /**
  * The vendor wallet's five balance categories, each stated plainly.
  *
@@ -11,8 +12,8 @@
  * Expects `summary` = data.walletSummary from GET /vendor/wallet.
  */
 
-const rupee = (n) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`;
-const coin = (n) => Math.round(Number(n) || 0).toLocaleString('en-IN');
+const rupee = formatRupees;
+const coin = formatCoins;
 
 const Tag = ({ ok, children }) => (
   <span

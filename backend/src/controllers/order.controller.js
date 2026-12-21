@@ -259,6 +259,19 @@ const priceOrPlaceOrder = async (req, res, { quoteOnly = false } = {}) => {
           }
         } else {
           pricing = effectivePricing(dbProd, null);
+          // Products without options carry their own stock. This was never
+          // checked, so a product at 0 could still be ordered (reorder did it).
+          const productStock = Number(dbProd.stock) || 0;
+          if (dbProd.isActive === false || productStock < quantity) {
+            return res.status(400).json({
+              success: false,
+              code: 'OUT_OF_STOCK',
+              message: dbProd.isActive === false || productStock <= 0
+                ? `"${dbProd.name}" is out of stock.`
+                : `Only ${productStock} left of "${dbProd.name}". Please reduce the quantity.`,
+              data: { productId: String(dbProd._id), available: dbProd.isActive === false ? 0 : productStock },
+            });
+          }
         }
       }
 

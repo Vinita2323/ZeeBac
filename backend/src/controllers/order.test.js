@@ -82,6 +82,7 @@ const setupStoreAndCustomer = async () => {
 
   // Product 1: 10% cashback
   const productA = await Product.create({
+    stock: 100,
     vendorId: vendor._id,
     name: 'Premium Coffee 500g',
     price: 400,
@@ -91,6 +92,7 @@ const setupStoreAndCustomer = async () => {
 
   // Product 2: 5% cashback
   const productB = await Product.create({
+    stock: 100,
     vendorId: vendor._id,
     name: 'Organic Honey 250g',
     price: 200,
@@ -757,5 +759,24 @@ describe('Order System & Product-Level Cashback Model', () => {
     const finalOrder = res5.json.mock.calls[0][0].data.order;
     expect(finalOrder.orderStatus).toBe('DELIVERED');
     expect(finalOrder.cashbackSettled).toBe(true);
+  });
+
+  it('refuses a product without options that is out of stock, or short of the quantity', async () => {
+    const { vendor, customer, productA } = await setupStoreAndCustomer();
+    const place = async (qty) => {
+      const res = makeRes();
+      await createOrder({ user: { id: customer._id.toString(), role: 'customer' }, body: { vendorZeebacId: vendor.zeebacId, items: [{ productId: productA._id, quantity: qty }] } }, res);
+      return res;
+    };
+    await Product.updateOne({ _id: productA._id }, { $set: { stock: 2 } });
+    let res = await place(3);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json.mock.calls[0][0].code).toBe('OUT_OF_STOCK');
+
+    await Product.updateOne({ _id: productA._id }, { $set: { stock: 0 } });
+    res = await place(1);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json.mock.calls[0][0].message).toMatch(/out of stock/);
+    expect(await Order.countDocuments({ customerId: customer._id })).toBe(0);
   });
 });

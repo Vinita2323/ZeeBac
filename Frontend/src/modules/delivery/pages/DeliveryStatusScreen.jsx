@@ -40,8 +40,8 @@ export default function DeliveryStatusScreen() {
     profilePhoto: '',
     address: {
       currentAddress: '',
-      city: 'Lucknow',
-      state: 'Uttar Pradesh',
+      city: '',
+      state: '',
       pincode: '',
       permanentAddress: '',
     },
@@ -182,7 +182,7 @@ export default function DeliveryStatusScreen() {
         profilePhoto: statusData.profileImage || statusData.documents?.profilePhoto || '',
         address: {
           currentAddress: statusData.address?.currentAddress || statusData.address?.street || '',
-          city: statusData.address?.city || 'Lucknow',
+          city: statusData.address?.city || '',
           state: statusData.address?.state || 'Uttar Pradesh',
           pincode: statusData.address?.pincode || '',
           permanentAddress:
