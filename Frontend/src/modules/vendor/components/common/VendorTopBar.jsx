@@ -1,10 +1,11 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import useNotifications from '../../../../hooks/useNotifications';
 import VendorQRModal from '../VendorQRModal';
 import useAuthStore from '../../../../store/useAuthStore';
 import { VendorAPI } from '../../../../services/api';
 import toast from 'react-hot-toast';
+import { getStoreTimingStatus } from '../../../../utils/storeTiming';
 
 export default function VendorTopBar({ onOpenMenu }) {
   const navigate = useNavigate();
@@ -22,6 +23,20 @@ export default function VendorTopBar({ onOpenMenu }) {
     }
   }, [currentUser?.isStoreOpen]);
 
+  // The switch above is only the manual pause. Whether customers can order
+  // also depends on the working hours and days the store set, so the badge
+  // shows the same result customers see. Re-checked every minute so it flips
+  // at opening and closing time without a reload.
+  const [clock, setClock] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setClock(Date.now()), 60000);
+    return () => clearInterval(id);
+  }, []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- clock forces a re-check each minute
+  const timing = useMemo(() => getStoreTimingStatus({ ...(currentUser || {}), isStoreOpen }), [currentUser, isStoreOpen, clock]);
+  const isOpenNow = timing.isOpen;
+  const outsideHours = isStoreOpen && !isOpenNow;
+
   const handleToggleStoreStatus = async () => {
     const nextStatus = !isStoreOpen;
     setIsTogglingStore(true);
@@ -32,7 +47,14 @@ export default function VendorTopBar({ onOpenMenu }) {
         if (updateProfile) {
           updateProfile({ isStoreOpen: nextStatus });
         }
-        toast.success(nextStatus ? '🟢 Store is now Online (Accepting Orders)' : '🔴 Store is now Offline (Closed)');
+        const timingNext = getStoreTimingStatus({ ...(currentUser || {}), isStoreOpen: nextStatus });
+        toast.success(
+          !nextStatus
+            ? '🔴 Store is now Offline (Closed)'
+            : timingNext.isOpen
+              ? '🟢 Store is now Online (Accepting Orders)'
+              : `🟡 Store switched on, but it is outside your working hours. ${timingNext.statusText}.`
+        );
       }
     } catch (err) {
       toast.error('Failed to update store status');
@@ -110,20 +132,26 @@ export default function VendorTopBar({ onOpenMenu }) {
             onClick={handleToggleStoreStatus}
             disabled={isTogglingStore}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-black transition-all cursor-pointer active:scale-95 shadow-2xs border ${
-              isStoreOpen
+              isOpenNow
                 ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
                 : 'bg-rose-50 text-rose-800 border-rose-200 hover:bg-rose-100'
             }`}
-            title={isStoreOpen ? 'Store is Online & Accepting Orders. Tap to Pause.' : 'Store is Offline / Closed. Tap to Open.'}
+            title={
+              isOpenNow
+                ? 'Store is Online & Accepting Orders. Tap to Pause.'
+                : outsideHours
+                  ? `${timing.statusText}. Outside your working hours (${timing.timingDisplay}, ${timing.workingDaysText}). Tap to pause the store.`
+                  : 'Store is Offline / Closed. Tap to Open.'
+            }
           >
             <span className="relative flex h-2 w-2">
-              {isStoreOpen && (
+              {isOpenNow && (
                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
               )}
-              <span className={`relative inline-flex rounded-full h-2 w-2 ${isStoreOpen ? 'bg-emerald-500' : 'bg-rose-500'}`}></span>
+              <span className={`relative inline-flex rounded-full h-2 w-2 ${isOpenNow ? 'bg-emerald-500' : 'bg-rose-500'}`}></span>
             </span>
             <span className="text-[11px] font-bold">
-              {isStoreOpen ? 'Open' : 'Closed'}
+              {isOpenNow ? 'Open' : outsideHours ? `Closed · opens ${timing.openTimeStr}` : 'Closed'}
             </span>
           </button>
 

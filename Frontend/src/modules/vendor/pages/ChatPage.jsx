@@ -4,17 +4,20 @@ import { ChatAPI, API_BASE_URL, getMediaUrl } from '../../../services/api';
 import { connectSocket, disconnectSocket, getSocket } from '../../../services/socket';
 import { shouldReloadConversations, conversationIdSet } from '../../../utils/conversationListSync';
 import useAuthStore from '../../../store/useAuthStore';
-import { useCall } from '../../../context/CallContext';
 import { safeNavigateBack } from '../../../utils/navigationUtils';
 import MediaLightboxModal from '../../user/components/MediaLightboxModal';
 import useLanguageStore from '../../../store/useLanguageStore';
+
+
+// Voice calls were removed from chat; old call-log rows ("📞 Voice Call (00:15)",
+// "📞 Missed Voice Call", …) written by the server are no longer shown.
+const isCallLogMessage = (msg) => /^📞 (Voice Call|Missed Voice Call|Declined Voice Call)/.test(msg?.text || '');
 
 export default function ChatPage() {
   const navigate = useNavigate();
   const { t } = useLanguageStore();
   const token = useAuthStore(state => state.accessToken);
   const currentUser = useAuthStore(state => state.currentUser);
-  const { startCall } = useCall();
   
   const [conversations, setConversations] = useState([]);
   const [showSearch, setShowSearch] = useState(false);
@@ -314,27 +317,12 @@ export default function ChatPage() {
     return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
   };
 
-  const handleCall = () => {
-    if (!activeChatData?.customerId) return;
-    const customer = activeChatData.customerId;
-    const customerId = customer._id || customer.id;
-    if (!customerId) return;
-
-    startCall({
-      targetUserId: customerId,
-      targetUserRole: 'customer',
-      partnerName: customer.name || 'Customer',
-      partnerAvatar: customer.profileImage || null,
-      partnerRole: 'Customer',
-      conversationId: selectedChat,
-    });
-  };
 
   if (selectedChat && activeChatData) {
     return (
-      <div className="flex flex-col h-[100dvh] -mx-3 sm:-mx-4 md:mx-0 -my-3 sm:-my-4 md:my-0 bg-slate-50 text-left animate-reveal" style={{ fontFamily: "'Quicksand', sans-serif" }}>
+      <div className="fixed inset-0 z-[60] flex flex-col h-[100dvh] overflow-hidden lg:static lg:z-auto lg:h-[calc(100dvh-9rem)] lg:rounded-2xl lg:border lg:border-outline-variant/10 bg-slate-50 text-left animate-reveal" style={{ fontFamily: "'Quicksand', sans-serif" }}>
         {/* Chat Room Header */}
-        <header className="sticky top-0 z-50 bg-white px-3 sm:px-4 py-2.5 sm:py-3 border-b border-outline-variant/10 shadow-sm flex items-center gap-2.5 sm:gap-3">
+        <header className="shrink-0 z-10 bg-white px-3 sm:px-4 py-2.5 sm:py-3 pt-[max(0.625rem,env(safe-area-inset-top))] border-b border-outline-variant/10 shadow-sm flex items-center gap-2.5 sm:gap-3">
           <button 
             onClick={() => setSelectedChat(null)} 
             className="w-9 h-9 rounded-full hover:bg-surface-container flex items-center justify-center text-on-surface-variant active:scale-95 cursor-pointer"
@@ -358,18 +346,11 @@ export default function ChatPage() {
             </p>
           </div>
           
-          <button 
-            onClick={handleCall}
-            title={t('Call Customer')}
-            className="w-10 h-10 rounded-full bg-primary/5 hover:bg-primary/15 flex items-center justify-center text-primary active:scale-95 cursor-pointer transition-colors shadow-sm ml-2"
-          >
-            <span className="material-symbols-outlined text-[20px]">call</span>
-          </button>
         </header>
 
         {/* Messages List */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-3.5 scroll-smooth">
-          {messages.map((msg) => {
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-3.5 scroll-smooth">
+          {messages.filter((msg) => !isCallLogMessage(msg)).map((msg) => {
             const isMe = msg.sender === 'vendor';
             return (
               <div key={msg._id || msg.id} className={`flex ${isMe ? 'justify-end' : 'justify-start'} animate-reveal`}>
@@ -411,31 +392,7 @@ export default function ChatPage() {
                       </div>
                     );
                   })()}
-                  {msg.text?.startsWith('📞') ? (
-                    <div className="flex items-center gap-3 py-1 min-w-[180px]">
-                      <div className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
-                        msg.text.includes('Missed') || msg.text.includes('Declined')
-                          ? (isMe ? 'bg-rose-500/20 text-rose-200' : 'bg-rose-100 text-rose-600')
-                          : (isMe ? 'bg-emerald-500/20 text-emerald-200' : 'bg-emerald-100 text-emerald-700')
-                      }`}>
-                        <span className="material-symbols-outlined text-[20px]">
-                          {msg.text.includes('Missed') || msg.text.includes('Declined')
-                            ? 'phone_missed'
-                            : (isMe ? 'phone_forwarded' : 'phone_callback')}
-                        </span>
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="font-bold text-[13px] leading-tight">
-                          {msg.text.includes('Missed') ? t('Missed Voice Call') : msg.text.includes('Declined') ? t('Declined Call') : t('Voice Call')}
-                        </p>
-                        <p className={`text-[11px] mt-0.5 ${isMe ? 'text-white/80' : 'text-on-surface-variant'}`}>
-                          {msg.text.replace('📞', '').trim()}
-                        </p>
-                      </div>
-                    </div>
-                  ) : (
-                    msg.text !== '📷 Image' && <p className="break-words select-text">{msg.text}</p>
-                  )}
+                  {msg.text !== '📷 Image' && <p className="break-words select-text">{msg.text}</p>}
                   
                   {/* Status & Time Details */}
                   {isMe ? (
@@ -478,7 +435,7 @@ export default function ChatPage() {
         </div>
 
         {/* Input Bar */}
-        <div className="bg-white border-t border-outline-variant/10">
+        <div className="shrink-0 bg-white border-t border-outline-variant/10 pb-[env(safe-area-inset-bottom)]">
           {isUploading && (
             <div className="px-4 py-1 text-xs text-primary animate-pulse">{t('Uploading image...')}</div>
           )}
@@ -621,7 +578,7 @@ export default function ChatPage() {
                           <span className="ml-1 text-[12px] opacity-80">{t('You:')}</span>
                         </span>
                       )}
-                      <span className="truncate">{chat.lastMessage || t('Start a conversation...')}</span>
+                      <span className="truncate">{(!isCallLogMessage({ text: chat.lastMessage }) && chat.lastMessage) || t('Start a conversation...')}</span>
                     </p>
 
                     {/* Unread Badge Counter */}

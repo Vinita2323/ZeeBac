@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { requestNotificationPermission } from '../../../utils/notificationUtils';
+import { hasNativeShell } from '../../../services/nativeBridge';
 
 const ASK_AGAIN_AFTER_MS = 3 * 24 * 3600 * 1000;
 const pushSupported = () => typeof window !== 'undefined' && 'Notification' in window && 'serviceWorker' in navigator;
@@ -14,7 +15,13 @@ export default function RiderAlertsPrompt({ title, text, dismissKey, className =
   const [enabling, setEnabling] = useState(false);
 
   useEffect(() => {
-    if (!localStorage.getItem('zeebac_delivery_token') || !pushSupported()) return;
+    if (!localStorage.getItem('zeebac_delivery_token')) return;
+    // The rider app: native push, which asks for permission on its own.
+    if (hasNativeShell()) {
+      requestNotificationPermission('delivery').catch(() => {});
+      return;
+    }
+    if (!pushSupported()) return;
     if (Notification.permission === 'granted') {
       requestNotificationPermission('delivery').catch(() => {}); // refresh / register token silently
     } else if (Notification.permission === 'default') {

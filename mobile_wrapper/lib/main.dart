@@ -4,6 +4,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'native/native_auth_bridge.dart';
 import 'native/native_file_bridge.dart';
+import 'native/native_push_bridge.dart';
 
 // Shared with android/app/src/main/res/values/colors.xml and the web app's own
 // background. Every layer of the boot sequence paints this, so handing over
@@ -12,6 +13,7 @@ const Color _bootBackground = Color(0xFFFCFAFF);
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await NativePushBridge.init();
 
   // Set system UI style (transparent status bar, dark icons)
   SystemChrome.setSystemUIOverlayStyle(
@@ -142,6 +144,7 @@ class _ZeeBacWebViewScreenState extends State<ZeeBacWebViewScreen>
                   _webViewController = controller;
                   NativeAuthBridge.instance.attachWebView(controller);
                   NativeFileBridge.attachWebView(controller);
+                  NativePushBridge.attachWebView(controller);
                 },
                 // A webview cannot render upi://, tez://, phonepe:// and the
                 // like — it has to hand them to the installed app. Without

@@ -32,6 +32,7 @@ import GlobalAlertDialog from './components/GlobalAlertDialog';
 import GlobalSnackbar from './components/GlobalSnackbar';
 import { AuthAPI } from './services/api';
 import { requestNotificationPermission, onForegroundMessage, getStoredPushToken } from './utils/notificationUtils';
+import { hasNativeShell } from './services/nativeBridge';
 import { resolveNotificationRoute, notificationChatRoute, panelOf } from './utils/notificationRoute.util';
 import { Toaster, toast } from 'react-hot-toast';
 import { CallProvider } from './context/CallContext';
@@ -170,8 +171,15 @@ function App() {
   );
 
   useEffect(() => {
-    if (!accessToken || isAdmin || typeof Notification === 'undefined') return;
+    if (!accessToken || isAdmin) return;
     const role = useAuthStore.getState().currentUser?.role || 'customer';
+    // Inside the mobile wrapper there is no browser Notification API; the
+    // native app asks for permission itself and registers its own push token.
+    if (hasNativeShell()) {
+      requestNotificationPermission(role).catch(console.error);
+      return;
+    }
+    if (typeof Notification === 'undefined') return;
 
     if (Notification.permission === 'granted') {
       requestNotificationPermission(role).catch(console.error);

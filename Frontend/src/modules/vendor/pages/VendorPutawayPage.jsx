@@ -66,7 +66,7 @@ export default function VendorPutawayPage() {
 
   // Queue & Data states
   const [tasks, setTasks] = useState([]);
-  const [taskFilter, setTaskFilter] = useState('PENDING'); // 'PENDING' | 'COMPLETED' | 'ALL'
+  const [taskFilter, setTaskFilter] = useState('OPEN'); // 'OPEN' (pending + in progress) | 'COMPLETED' | 'ALL'
   const [searchQuery, setSearchQuery] = useState('');
   const [stats, setStats] = useState({
     pendingTasksCount: 0,
@@ -132,9 +132,12 @@ export default function VendorPutawayPage() {
     } catch (err) {}
   };
 
+  // Reload on a tab change straight away, and shortly after the search text
+  // changes (so clearing the box brings the full list back without Enter).
   useEffect(() => {
-    fetchTasks();
-  }, [taskFilter]);
+    const id = setTimeout(fetchTasks, searchQuery ? 400 : 0);
+    return () => clearTimeout(id);
+  }, [taskFilter, searchQuery]);
 
   useEffect(() => {
     fetchBinMap();
@@ -372,7 +375,7 @@ export default function VendorPutawayPage() {
               <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse" />
               <span className="text-slate-500 font-medium">Pending Tasks:</span>
               <strong className="font-mono font-black text-slate-900 text-sm">
-                {stats.pendingTasksCount || 0}
+                {stats.openTasksCount ?? stats.pendingTasksCount ?? 0}
               </strong>
             </div>
 
@@ -423,7 +426,7 @@ export default function VendorPutawayPage() {
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Task Queue ({stats.pendingTasksCount || 0})
+              Task Queue ({stats.openTasksCount ?? stats.pendingTasksCount ?? 0})
             </button>
             <button
               type="button"
@@ -849,12 +852,12 @@ export default function VendorPutawayPage() {
               <div className="inline-flex p-1 bg-slate-100 rounded-2xl border border-slate-200">
                 <button
                   type="button"
-                  onClick={() => setTaskFilter('PENDING')}
+                  onClick={() => setTaskFilter('OPEN')}
                   className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-                    taskFilter === 'PENDING' ? 'bg-white text-purple-700 shadow-xs font-black' : 'text-slate-600'
+                    taskFilter === 'OPEN' ? 'bg-white text-purple-700 shadow-xs font-black' : 'text-slate-600'
                   }`}
                 >
-                  Pending Putaway ({stats.pendingTasksCount || 0})
+                  Pending Putaway ({stats.openTasksCount ?? stats.pendingTasksCount ?? 0})
                 </button>
                 <button
                   type="button"
@@ -917,7 +920,9 @@ export default function VendorPutawayPage() {
                           className={`px-2 py-0.5 rounded-full font-black uppercase tracking-wider ${
                             taskItem.status === 'COMPLETED'
                               ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-amber-100 text-amber-900 animate-pulse'
+                              : taskItem.status === 'CANCELLED'
+                                ? 'bg-slate-100 text-slate-600'
+                                : 'bg-amber-100 text-amber-900 animate-pulse'
                           }`}
                         >
                           {taskItem.status}
@@ -966,7 +971,7 @@ export default function VendorPutawayPage() {
                         })}
                       </span>
 
-                      {taskItem.status !== 'COMPLETED' ? (
+                      {taskItem.status === 'PENDING' || taskItem.status === 'IN_PROGRESS' ? (
                         <button
                           type="button"
                           onClick={() => handlePickTaskFromQueue(taskItem)}
@@ -974,6 +979,11 @@ export default function VendorPutawayPage() {
                         >
                           Putaway Now →
                         </button>
+                      ) : taskItem.status === 'CANCELLED' ? (
+                        <span className="text-[11px] font-bold text-slate-500 flex items-center gap-1">
+                          <span className="material-symbols-outlined text-[15px]">block</span>
+                          <span>Cancelled</span>
+                        </span>
                       ) : (
                         <span className="text-[11px] font-bold text-emerald-700 flex items-center gap-1">
                           <span className="material-symbols-outlined text-[15px]">done_all</span>

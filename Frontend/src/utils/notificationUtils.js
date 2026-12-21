@@ -1,6 +1,7 @@
 import { getToken, onMessage, deleteToken } from 'firebase/messaging';
 import { messaging } from '../config/firebase.js';
 import { apiClient, AdminAPI } from '../services/api.js';
+import { hasNativeShell, callNative } from '../services/nativeBridge.js';
 
 const VAPID_KEY = import.meta.env.VITE_FIREBASE_VAPID_KEY;
 
@@ -48,6 +49,9 @@ export const clearPushToken = async (role = 'customer', { deleteDeviceToken = fa
     localStorage.removeItem(pushTokenKey(role));
   } catch { /* storage unavailable — the server-side removal still happens */ }
 
+  if (deleteDeviceToken && hasNativeShell()) {
+    await callNative('deletePushToken').catch(() => null);
+  }
   if (deleteDeviceToken && messaging) {
     try {
       await deleteToken(messaging);
@@ -73,8 +77,70 @@ export const requestNotificationPermission = (role = 'customer') => {
 
 const registrations = {};
 
+
+// Register a push token (browser or native) with the server for one role.
+const saveTokenForRole = async (role, token) => {
+  // Delivery partners: authenticated rider endpoint only (token saved on the rider account)
+  if (role === 'delivery') {
+    try {
+      await apiClient.post('/delivery/fcm-token', { token });
+      localStorage.setItem(pushTokenKey('delivery'), token);
+    } catch (saveErr) {
+      console.warn('Could not save rider push token:', saveErr?.response?.data?.message || saveErr.message);
+      return null;
+    }
+    return token;
+  }
+
+  // Save token to backend API (mobile save endpoint + role endpoint)
+  try {
+    await apiClient.post('/v1/fcm-tokens/mobile/save', { token, role, deviceType: 'mobile' });
+    if (role === 'admin') {
+      await AdminAPI.saveAdminFcmToken(token);
+    } else if (role === 'vendor') {
+      await apiClient.post('/vendor/fcm-token', { token });
+    } else {
+      await apiClient.post('/user/fcm-token', { token });
+    }
+    // Remember which token this role registered, so logout can hand it back
+    // to the server to be unregistered. Without it the account kept receiving
+    // pushes -- new orders included -- long after signing out.
+    localStorage.setItem(pushTokenKey(role), token);
+    console.log(`FCM token successfully registered at /v1/fcm-tokens/mobile/save for role: ${role}`);
+  } catch (saveErr) {
+    console.warn(`Could not save FCM token to backend for role ${role}:`, saveErr?.response?.data?.message || saveErr.message);
+  }
+
+  return token;
+};
+
+// Inside the Android/iOS wrapper. A webview has no Web Push, so the browser
+// token path below never worked there; the wrapper hands over the phone's
+// native FCM token instead, which also rings new orders while the app is shut.
+const getNativePushToken = async () => {
+  const res = await callNative('getPushToken');
+  return res && typeof res === 'object' && res.token ? String(res.token) : null;
+};
+
+// The native token can be replaced by Firebase at any time; re-register it.
+if (typeof window !== 'undefined') {
+  window.addEventListener('native:pushTokenRefresh', (e) => {
+    const token = e?.detail;
+    if (!token) return;
+    for (const role of ['customer', 'vendor', 'admin', 'delivery']) {
+      if (getStoredPushToken(role)) saveTokenForRole(role, token).catch(() => {});
+    }
+  });
+}
+
 const registerForPush = async (role) => {
   try {
+    if (hasNativeShell()) {
+      const nativeToken = await getNativePushToken();
+      if (nativeToken) return await saveTokenForRole(role, nativeToken);
+      // No native push in this build of the wrapper: fall through to the web path.
+    }
+
     if (typeof window === 'undefined' || !('Notification' in window)) {
       console.log('This browser does not support web notifications');
       return null;
@@ -116,38 +182,7 @@ const registerForPush = async (role) => {
 
     console.log('🔑 FCM Token obtained successfully:', token);
 
-    // Delivery partners: authenticated rider endpoint only (token saved on the rider account)
-    if (role === 'delivery') {
-      try {
-        await apiClient.post('/delivery/fcm-token', { token });
-        localStorage.setItem(pushTokenKey('delivery'), token);
-      } catch (saveErr) {
-        console.warn('Could not save rider push token:', saveErr?.response?.data?.message || saveErr.message);
-        return null;
-      }
-      return token;
-    }
-
-    // Save token to backend API (mobile save endpoint + role endpoint)
-    try {
-      await apiClient.post('/v1/fcm-tokens/mobile/save', { token, role, deviceType: 'mobile' });
-      if (role === 'admin') {
-        await AdminAPI.saveAdminFcmToken(token);
-      } else if (role === 'vendor') {
-        await apiClient.post('/vendor/fcm-token', { token });
-      } else {
-        await apiClient.post('/user/fcm-token', { token });
-      }
-      // Remember which token this role registered, so logout can hand it back
-      // to the server to be unregistered. Without it the account kept receiving
-      // pushes -- new orders included -- long after signing out.
-      localStorage.setItem(pushTokenKey(role), token);
-      console.log(`FCM token successfully registered at /v1/fcm-tokens/mobile/save for role: ${role}`);
-    } catch (saveErr) {
-      console.warn(`Could not save FCM token to backend for role ${role}:`, saveErr?.response?.data?.message || saveErr.message);
-    }
-
-    return token;
+    return await saveTokenForRole(role, token);
   } catch (error) {
     console.error('Error requesting FCM notification permission:', error);
     return null;

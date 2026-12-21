@@ -25,7 +25,19 @@ export const uniqueDeviceTokens = (tokens) => {
  * service worker, which shows it again. Browsers get title/body in `data` and
  * the service worker displays it; Android and iOS get their own alert blocks.
  */
-export const buildPushMessage = ({ tokens, title, body, data = {}, android = {} }) => ({
+/**
+ * Alerts that ring like a phone call when the app is closed: a store's new
+ * order and a rider's delivery offer. On Android they go to the
+ * `zeebac_new_orders` channel, which the native app creates with its own
+ * ringtone (res/raw/order_ring) and heads-up importance. Web browsers ignore
+ * this block and keep using the service worker.
+ */
+export const RING_CHANNEL_ID = 'zeebac_new_orders';
+export const RING_SOUND = 'order_ring';
+const RINGING_KINDS = new Set(['NEW_ORDER', 'NEW_DELIVERY_ORDER']);
+export const isRingingPush = (data = {}) => RINGING_KINDS.has(data.kind);
+
+export const buildPushMessage = ({ tokens, title, body, data = {}, android = {}, ring = isRingingPush(data) }) => ({
   tokens,
   // FCM rejects the whole push if any data value is not a string.
   data: Object.fromEntries(
@@ -33,8 +45,30 @@ export const buildPushMessage = ({ tokens, title, body, data = {}, android = {} 
       .filter(([, v]) => v !== undefined && v !== null)
       .map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)])
   ),
-  android: { priority: 'high', notification: { title, body, sound: 'default', ...android } },
-  apns: { payload: { aps: { alert: { title, body }, sound: 'default' } } },
+  android: {
+    priority: 'high',
+    ...(ring ? { ttl: 2 * 60 * 1000 } : {}),
+    notification: {
+      title,
+      body,
+      sound: 'default',
+      ...android,
+      ...(ring
+        ? {
+            channelId: RING_CHANNEL_ID,
+            sound: RING_SOUND,
+            notificationPriority: 'PRIORITY_MAX',
+            visibility: 'PUBLIC',
+            defaultVibrateTimings: true,
+            ...(data.tag ? { tag: data.tag } : {}),
+          }
+        : {}),
+    },
+  },
+  apns: {
+    ...(ring ? { headers: { 'apns-priority': '10' } } : {}),
+    payload: { aps: { alert: { title, body }, sound: 'default', ...(ring ? { 'interruption-level': 'time-sensitive' } : {}) } },
+  },
   webpush: { headers: { Urgency: 'high' } },
 });
 

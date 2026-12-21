@@ -171,7 +171,8 @@ describe('Dark Store & Warehouse Putaway End-to-End Suite', () => {
     // Verify Product record
     const updatedProduct = await Product.findById(product._id);
     expect(updatedProduct.stock).toBe(24);
-    expect(updatedProduct.isActive).toBe(true);
+    // Receiving stock doesn't republish a product the seller switched off.
+    expect(updatedProduct.isActive).toBe(false);
     expect(updatedProduct.putawayStatus).toBe('COMPLETED');
     expect(updatedProduct.warehouseLocation.binCode).toBe(task.targetLocation.binCode);
 

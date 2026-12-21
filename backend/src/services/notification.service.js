@@ -2,7 +2,7 @@ import Notification from '../models/Notification.js';
 import { firebaseInitialized } from '../config/firebase.admin.js';
 import { getMessaging } from 'firebase-admin/messaging';
 import { getIO } from '../socket/socket.js';
-import { buildPushMessage, uniqueDeviceTokens } from '../utils/pushMessage.util.js';
+import { buildPushMessage, uniqueDeviceTokens, isRingingPush } from '../utils/pushMessage.util.js';
 import logger from '../utils/logger.js';
 
 /**
@@ -180,7 +180,19 @@ export const sendNotification = async ({
 
     const devices = uniqueDeviceTokens(fcmTokens);
     if (!pushMuted && firebaseInitialized && devices.length > 0) {
+      // A new order rings only while the store is switched on. An order that
+      // arrives while the seller has paused the store (a scheduled one, say)
+      // still shows up, just as an ordinary notification.
+      let ring = isRingingPush(data);
+      if (ring && recipientType === 'vendor') {
+        try {
+          const Vendor = (await import('../models/Vendor.js')).default;
+          const v = await Vendor.findById(recipientId).select('isStoreOpen').lean();
+          ring = v?.isStoreOpen !== false;
+        } catch { /* keep ringing: a missed order costs more than a loud one */ }
+      }
       const response = await getMessaging().sendEachForMulticast(buildPushMessage({
+        ring,
         tokens: devices,
         title,
         body: message,

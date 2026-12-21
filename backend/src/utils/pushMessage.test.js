@@ -42,3 +42,26 @@ describe('one phone, one alert', () => {
     expect(await tokensOf(b)).toHaveLength(10);
   });
 });
+
+describe('ringing new-order pushes', () => {
+  it('a new store order or delivery offer goes to the ringing Android channel', async () => {
+    const { buildPushMessage, RING_CHANNEL_ID, RING_SOUND } = await import('./pushMessage.util.js');
+    for (const kind of ['NEW_ORDER', 'NEW_DELIVERY_ORDER']) {
+      const msg = buildPushMessage({ tokens: ['a:b'], title: 'T', body: 'B', data: { kind, tag: 't1' } });
+      expect(msg.android.notification.channelId).toBe(RING_CHANNEL_ID);
+      expect(msg.android.notification.sound).toBe(RING_SOUND);
+      expect(msg.android.notification.tag).toBe('t1');
+      expect(msg.notification).toBeUndefined();
+    }
+  });
+
+  it('other pushes and ring:false keep the default sound', async () => {
+    const { buildPushMessage } = await import('./pushMessage.util.js');
+    const plain = buildPushMessage({ tokens: ['a:b'], title: 'T', body: 'B', data: { type: 'credit' } });
+    expect(plain.android.notification.channelId).toBeUndefined();
+    expect(plain.android.notification.sound).toBe('default');
+    expect(plain.apns.headers).toBeUndefined();
+    const paused = buildPushMessage({ tokens: ['a:b'], title: 'T', body: 'B', data: { kind: 'NEW_ORDER' }, ring: false });
+    expect(paused.android.notification.channelId).toBeUndefined();
+  });
+});

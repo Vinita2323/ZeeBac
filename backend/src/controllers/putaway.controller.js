@@ -196,7 +196,12 @@ export const getPutawayTasks = async (req, res) => {
 
     const query = { vendorId };
 
-    if (status && status !== 'ALL') {
+    if (status === 'OPEN') {
+      // Everything still waiting to be shelved. A scan at the station creates
+      // its task as IN_PROGRESS straight away, so a PENDING-only list lost every
+      // task a worker scanned and walked away from.
+      query.status = { $in: OPEN_STATUSES };
+    } else if (status && status !== 'ALL') {
       query.status = status;
     }
 
@@ -216,11 +221,30 @@ export const getPutawayTasks = async (req, res) => {
     const skip = (page - 1) * limit;
 
     const [tasks, total, pendingCount, completedCount, inProgressCount, cancelledCount] = await Promise.all([
-      PutawayTask.find(query)
-        .sort({ status: 1, createdAt: -1 }) // PENDING first
-        .skip(skip)
-        .limit(limit)
-        .lean(),
+      // Open work first (started, then waiting), then completed, then cancelled;
+      // newest first within each. A plain sort on `status` is alphabetical and
+      // put CANCELLED and COMPLETED ahead of everything still to do.
+      PutawayTask.aggregate([
+        { $match: { ...query, vendorId: mongoose.Types.ObjectId.isValid(vendorId) ? new mongoose.Types.ObjectId(String(vendorId)) : vendorId } },
+        {
+          $addFields: {
+            _statusRank: {
+              $switch: {
+                branches: [
+                  { case: { $eq: ['$status', 'IN_PROGRESS'] }, then: 0 },
+                  { case: { $eq: ['$status', 'PENDING'] }, then: 1 },
+                  { case: { $eq: ['$status', 'COMPLETED'] }, then: 2 },
+                ],
+                default: 3,
+              },
+            },
+          },
+        },
+        { $sort: { _statusRank: 1, createdAt: -1, _id: -1 } },
+        { $skip: skip },
+        { $limit: limit },
+        { $project: { _statusRank: 0 } },
+      ]),
       PutawayTask.countDocuments(query),
       PutawayTask.countDocuments({ vendorId, status: 'PENDING' }),
       PutawayTask.countDocuments({ vendorId, status: 'COMPLETED' }),
@@ -251,6 +275,7 @@ export const getPutawayTasks = async (req, res) => {
         completedTasksCount: completedCount,
         inProgressTasksCount: inProgressCount,
         cancelledTasksCount: cancelledCount,
+        openTasksCount: pendingCount + inProgressCount,
         totalTasksCount: pendingCount + completedCount + inProgressCount,
         totalUnitsPending,
       },
@@ -543,7 +568,8 @@ export const confirmPutaway = async (req, res) => {
           {
             $inc: { stock: putawayQty },
             $set: {
-              isActive: true,
+              // isActive is left alone: receiving stock must not republish a
+              // product the seller switched off on purpose.
               warehouseLocation: task.targetLocation,
               lastPutawayAt: now,
               lastPutawayBy: putawayBy,

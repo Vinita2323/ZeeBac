@@ -4,15 +4,18 @@ import { ChatAPI, API_BASE_URL, getMediaUrl } from '../../../services/api';
 import { connectSocket, disconnectSocket, getSocket } from '../../../services/socket';
 import { shouldReloadConversations, conversationIdSet } from '../../../utils/conversationListSync';
 import useAuthStore from '../../../store/useAuthStore';
-import { useCall } from '../../../context/CallContext';
 import MediaLightboxModal from '../components/MediaLightboxModal';
+
+
+// Voice calls were removed from chat; old call-log rows ("📞 Voice Call (00:15)",
+// "📞 Missed Voice Call", …) written by the server are no longer shown.
+const isCallLogMessage = (msg) => /^📞 (Voice Call|Missed Voice Call|Declined Voice Call)/.test(msg?.text || '');
 
 export default function ChatScreen() {
   const navigate = useNavigate();
   const location = useLocation();
   const token = useAuthStore(state => state.accessToken);
   const currentUser = useAuthStore(state => state.currentUser);
-  const { startCall } = useCall();
   
   const [conversations, setConversations] = useState([]);
   const [showSearch, setShowSearch] = useState(false);
@@ -303,25 +306,6 @@ export default function ChatScreen() {
     return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
   };
 
-  const handleCall = () => {
-    if (!activeChatData?.vendorId) return;
-    const vendor = activeChatData.vendorId;
-    const vendorId = vendor._id || vendor.id;
-    if (!vendorId) return;
-
-    const avatarUrl = vendor.profilePic 
-      ? (vendor.profilePic.startsWith('http') || vendor.profilePic.startsWith('data:') ? vendor.profilePic : `${import.meta.env.VITE_API_URL}${vendor.profilePic}`) 
-      : null;
-
-    startCall({
-      targetUserId: vendorId,
-      targetUserRole: 'vendor',
-      partnerName: vendor.storeName || 'Partner Store',
-      partnerAvatar: avatarUrl,
-      partnerRole: 'Partner Store',
-      conversationId: selectedChat,
-    });
-  };
 
   if (selectedChat && activeChatData) {
     const avatarUrl = activeChatData.vendorId?.profilePic ? (activeChatData.vendorId.profilePic.startsWith('http') || activeChatData.vendorId.profilePic.startsWith('data:') ? activeChatData.vendorId.profilePic : `${import.meta.env.VITE_API_URL}${activeChatData.vendorId.profilePic}`) : null;
@@ -354,19 +338,12 @@ export default function ChatScreen() {
               </p>
             </div>
 
-            <button 
-              onClick={handleCall}
-              title="Call Vendor"
-              className="w-10 h-10 rounded-full bg-primary/5 hover:bg-primary/15 flex items-center justify-center text-primary active:scale-95 cursor-pointer transition-colors shadow-sm ml-2"
-            >
-              <span className="material-symbols-outlined text-[20px]">call</span>
-            </button>
           </div>
         </header>
 
         {/* Messages List */}
         <div className="flex-1 overflow-y-auto p-4 space-y-3.5 scroll-smooth app-container w-full">
-          {messages.map((msg) => {
+          {messages.filter((msg) => !isCallLogMessage(msg)).map((msg) => {
             const isMe = msg.sender === 'customer';
             return (
               <div key={msg._id || msg.id} className={`flex ${isMe ? 'justify-end' : 'justify-start'} animate-reveal`}>
@@ -408,31 +385,7 @@ export default function ChatScreen() {
                       </div>
                     );
                   })()}
-                  {msg.text?.startsWith('📞') ? (
-                    <div className="flex items-center gap-3 py-1 min-w-[180px]">
-                      <div className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
-                        msg.text.includes('Missed') || msg.text.includes('Declined')
-                          ? (isMe ? 'bg-rose-500/20 text-rose-200' : 'bg-rose-100 text-rose-600')
-                          : (isMe ? 'bg-emerald-500/20 text-emerald-200' : 'bg-emerald-100 text-emerald-700')
-                      }`}>
-                        <span className="material-symbols-outlined text-[20px]">
-                          {msg.text.includes('Missed') || msg.text.includes('Declined')
-                            ? 'phone_missed'
-                            : (isMe ? 'phone_forwarded' : 'phone_callback')}
-                        </span>
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="font-bold text-[13px] leading-tight">
-                          {msg.text.includes('Missed') ? 'Missed Voice Call' : msg.text.includes('Declined') ? 'Declined Call' : 'Voice Call'}
-                        </p>
-                        <p className={`text-[11px] mt-0.5 ${isMe ? 'text-white/80' : 'text-on-surface-variant'}`}>
-                          {msg.text.replace('📞', '').trim()}
-                        </p>
-                      </div>
-                    </div>
-                  ) : (
-                    msg.text !== '📷 Image' && <p className="break-words select-text">{msg.text}</p>
-                  )}
+                  {msg.text !== '📷 Image' && <p className="break-words select-text">{msg.text}</p>}
                   
                   {/* Status & Time Details */}
                   {isMe ? (
@@ -637,7 +590,7 @@ export default function ChatScreen() {
                           <span className="ml-1 text-[12px] opacity-80">You:</span>
                         </span>
                       )}
-                      <span className="truncate">{chat.lastMessage || 'Start a conversation...'}</span>
+                      <span className="truncate">{(!isCallLogMessage({ text: chat.lastMessage }) && chat.lastMessage) || 'Start a conversation...'}</span>
                     </p>
 
                     {/* Unread Badge Counter */}

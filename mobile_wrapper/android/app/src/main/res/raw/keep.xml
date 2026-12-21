@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The ringtone is only named by the server's push payload (sound: order_ring),
+     never from code, so resource shrinking would delete it from release builds. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@raw/order_ring" />

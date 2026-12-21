@@ -510,3 +510,29 @@ describe('task number generation', () => {
     expect(second.body.data.taskNumber).not.toBe(first.taskNumber);
   });
 });
+
+describe('putaway task list order and the open filter', () => {
+  it('OPEN returns pending and in-progress tasks, open work first in ALL', async () => {
+    const PutawayTask = (await import('../models/PutawayTask.js')).default;
+    const Vendor = (await import('../models/Vendor.js')).default;
+    const Product = (await import('../models/Product.js')).default;
+    const { getPutawayTasks } = await import('./putaway.controller.js');
+    const v = await Vendor.create({ zeebacId: 'ZBV-PUTORD', ownerName: 'O', storeName: 'S', phone: '9811177001', status: 'Verified', applicationStatus: 'APPROVED' });
+    const p = await Product.create({ vendorId: v._id, name: 'Item', category: 'General', price: 10, stock: 0 });
+    const loc = { zone: 'Z', rack: 'R', shelf: 'S', bin: 'B', binCode: 'A01-S01-B02' };
+    const mk = (status, n) => PutawayTask.create({ taskNumber: `T-${n}`, vendorId: v._id, productId: p._id, productName: 'Item', inwardQuantity: 1, targetLocation: loc, status });
+    await mk('CANCELLED', 1); await mk('COMPLETED', 2); await mk('PENDING', 3); await mk('IN_PROGRESS', 4);
+
+    const run = async (status) => {
+      let body;
+      const res = { status: () => res, json: (b) => { body = b; return res; } };
+      await getPutawayTasks({ user: { id: String(v._id), role: 'vendor' }, query: { status } }, res);
+      return body;
+    };
+    const open = await run('OPEN');
+    expect(open.data.map((t) => t.status).sort()).toEqual(['IN_PROGRESS', 'PENDING']);
+    expect(open.stats.openTasksCount).toBe(2);
+    const all = await run('ALL');
+    expect(all.data.map((t) => t.status)).toEqual(['IN_PROGRESS', 'PENDING', 'COMPLETED', 'CANCELLED']);
+  });
+});
