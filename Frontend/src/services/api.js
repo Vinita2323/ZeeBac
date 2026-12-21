@@ -1190,6 +1190,15 @@ export const UserAPI = {
     const res = await apiClient.get('/user/favorites');
     return res.data;
   },
+  // Product wishlist (separate from saved stores)
+  toggleFavoriteProduct: async (productId) => {
+    const res = await apiClient.post(`/user/favorite-products/${productId}`);
+    return res.data;
+  },
+  getFavoriteProducts: async () => {
+    const res = await apiClient.get('/user/favorite-products');
+    return res.data;
+  },
   // Phase 4D: Wallet & Passbook
   getMyWallet: async () => {
     const res = await apiClient.get('/user/wallet');
@@ -1510,6 +1519,8 @@ export const OrderAPI = {
     (await apiClient.patch(`/returns/${returnId}/switch-to-store`)).data,
   // Seller / admin
   listReturns: async (params = {}) => (await apiClient.get('/returns', { params })).data,
+  // Seller: returns awaiting their action (menu badge)
+  getSellerReturnCount: async () => (await apiClient.get('/returns/seller/pending-count')).data,
   getReturnRiders: async () => (await apiClient.get('/returns/riders')).data,
   approveReturn: async (returnId, note) => (await apiClient.patch(`/returns/${returnId}/approve`, { note })).data,
   rejectReturn: async (returnId, reason) => (await apiClient.patch(`/returns/${returnId}/reject`, { reason })).data,

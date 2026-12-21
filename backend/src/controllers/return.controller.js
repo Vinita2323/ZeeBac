@@ -38,6 +38,7 @@
 import Order from '../models/Order.js';
 import Product from '../models/Product.js';
 import User from '../models/User.js';
+import mongoose from 'mongoose';
 import Vendor from '../models/Vendor.js';
 import DeliveryPartner from '../models/DeliveryPartner.js';
 import ReturnRequest, { RETURN_STATUS_FLOW, TERMINAL_RETURN_STATUSES } from '../models/ReturnRequest.js';
@@ -67,6 +68,31 @@ import { sendNotification } from '../services/notification.service.js';
 import { notifyAdmins } from '../utils/adminNotification.js';
 import { adjustProductStock } from '../utils/variantStock.util.js';
 import logger from '../utils/logger.js';
+
+/** Tell the store about a new return request: push + bell + live socket. */
+const notifySellerOfReturn = async (doc) => {
+  if (!doc?.vendorId) return;
+  const vendor = await Vendor.findById(doc.vendorId).select('fcmTokens').lean();
+  if (!vendor) return;
+  const itemCount = (doc.items || []).reduce((n, it) => n + (Number(it.quantity) || 0), 0);
+  const what = itemCount > 0 ? `${itemCount} item${itemCount === 1 ? '' : 's'}` : 'items';
+  await sendNotification({
+    recipientId: doc.vendorId,
+    recipientType: 'vendor',
+    fcmTokens: vendor.fcmTokens || [],
+    type: 'RETURN_REQUEST',
+    icon: 'assignment_return',
+    title: '↩️ New return request',
+    message:
+      `${doc.customerName || 'A customer'} wants to return ${what}` +
+      ` from order #${doc.orderCode} (${doc.pickupMode === 'RIDER' ? 'home pickup' : 'store drop-off'}).` +
+      ' Review it on your Returns page.',
+    referenceId: doc._id,
+    referenceType: 'ReturnRequest',
+    url: '/vendor/returns',
+    data: { returnId: String(doc.returnId), orderId: String(doc.orderCode), recipientType: 'vendor' },
+  });
+};
 
 const otp = () => String(Math.floor(1000 + Math.random() * 9000));
 
@@ -415,6 +441,10 @@ export const createReturnRequest = async (req, res) => {
       { referenceId: doc._id, referenceType: 'ReturnRequest', url: '/admin/returns', data: { returnId: doc.returnId } }
     ).catch((e) => logger.error(`notifyAdmins (return request) failed: ${e.message}`));
 
+    // The seller reviews it too (approve / reject on their Returns page), so
+    // they get a push and a bell entry. Never blocks the request.
+    notifySellerOfReturn(doc).catch((e) => logger.error(`notify seller (return request) failed: ${e.message}`));
+
     // Home pickup is chargeable, so the app needs a checkout to open straight
     // away. The request sits at REQUESTED, invisible to the seller, until paid.
     let pickupFeeCheckout = null;
@@ -686,6 +716,27 @@ export const switchReturnToStore = async (req, res) => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 const actorRole = (req) => (req.user.role === 'vendor' ? 'SELLER' : 'ADMIN');
+
+// Returns waiting on the seller: a new request to approve or reject, or an item
+// a customer has brought to the counter that still needs its quality check.
+export const SELLER_ACTION_STATUSES = ['REQUESTED', 'HANDED_TO_SELLER'];
+
+/** How many of this seller's returns need their action (for the menu badge). */
+export const getSellerReturnCount = async (req, res) => {
+  try {
+    const counts = await ReturnRequest.aggregate([
+      { $match: { vendorId: new mongoose.Types.ObjectId(String(req.user.id)), status: { $in: SELLER_ACTION_STATUSES } } },
+      { $group: { _id: '$status', n: { $sum: 1 } } },
+    ]);
+    const by = Object.fromEntries(counts.map((c) => [c._id, c.n]));
+    const requested = by.REQUESTED || 0;
+    const toQualityCheck = by.HANDED_TO_SELLER || 0;
+    res.json({ success: true, data: { pending: requested + toQualityCheck, requested, toQualityCheck } });
+  } catch (error) {
+    logger.error(`getSellerReturnCount error: ${error.message}`);
+    res.status(500).json({ success: false, message: 'Server Error' });
+  }
+};
 
 /** Seller's own returns, or every return for admin. */
 export const listReturns = async (req, res) => {

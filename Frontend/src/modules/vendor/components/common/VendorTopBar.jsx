@@ -6,10 +6,13 @@ import useAuthStore from '../../../../store/useAuthStore';
 import { VendorAPI } from '../../../../services/api';
 import toast from 'react-hot-toast';
 import { getStoreTimingStatus } from '../../../../utils/storeTiming';
+import useVendorReturnCount from '../../hooks/useVendorReturnCount';
 
 export default function VendorTopBar({ onOpenMenu }) {
   const navigate = useNavigate();
   const { unreadCount } = useNotifications();
+  // Shown as a dot on the menu button (mobile), where the sidebar is hidden.
+  const pendingReturns = useVendorReturnCount(Boolean(onOpenMenu));
   const [showQRModal, setShowQRModal] = useState(false);
   const currentUser = useAuthStore((state) => state.currentUser);
   const updateProfile = useAuthStore((state) => state.updateProfile);
@@ -80,10 +83,15 @@ export default function VendorTopBar({ onOpenMenu }) {
             <button
               type="button"
               onClick={onOpenMenu}
-              aria-label="Open menu"
-              className="flex lg:hidden items-center justify-center w-9 h-9 -ml-1 rounded-xl text-slate-600 hover:bg-slate-100 active:scale-95 transition-all cursor-pointer shrink-0"
+              aria-label={pendingReturns > 0 ? `Open menu (${pendingReturns} returns need action)` : 'Open menu'}
+              className="relative flex lg:hidden items-center justify-center w-9 h-9 -ml-1 rounded-xl text-slate-600 hover:bg-slate-100 active:scale-95 transition-all cursor-pointer shrink-0"
             >
               <span className="material-symbols-outlined text-[24px]">menu</span>
+              {pendingReturns > 0 && (
+                <span className="absolute top-0.5 right-0 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9.5px] font-bold leading-4 text-center ring-2 ring-white">
+                  {pendingReturns > 99 ? '99+' : pendingReturns}
+                </span>
+              )}
             </button>
           )}
           <div

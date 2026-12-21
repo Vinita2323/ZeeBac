@@ -1,8 +1,19 @@
 import { useState, useEffect, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { UserAPI, API_BASE_URL } from '../../../services/api';
 import BottomNavBar from '../components/common/BottomNavBar';
 import useLanguageStore from '../../../store/useLanguageStore';
+import useProductWishlistStore from '../../../store/useProductWishlistStore';
+import ProductWishlistButton from '../components/ProductWishlistButton';
+
+const mediaUrl = (src) => {
+  if (!src) return null;
+  return src.startsWith('http') || src.startsWith('data:') ? src : `${API_BASE_URL}${src}`;
+};
+const fmt = (val) => {
+  const num = Math.round((Number(val) || 0) * 100) / 100;
+  return Number.isInteger(num) ? num.toString() : num.toFixed(2);
+};
 
 export default function WishlistScreen() {
   const navigate = useNavigate();
@@ -10,6 +21,17 @@ export default function WishlistScreen() {
   const [vendors, setVendors] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [removingId, setRemovingId] = useState(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tab = searchParams.get('tab') === 'stores' ? 'stores' : 'products';
+  const setTab = (next) => setSearchParams(next === 'stores' ? { tab: 'stores' } : {}, { replace: true });
+
+  const products = useProductWishlistStore((s) => s.items);
+  const productsLoaded = useProductWishlistStore((s) => s.loaded);
+  const loadProducts = useProductWishlistStore((s) => s.load);
+  const [isLoadingProducts, setIsLoadingProducts] = useState(true);
+  useEffect(() => {
+    loadProducts().finally(() => setIsLoadingProducts(false));
+  }, [loadProducts]);
 
   const getVendorImage = (vendor) => {
     const img = vendor.storeLogo || vendor.profilePic || vendor.storeCoverImage || (vendor.storeImages && vendor.storeImages[0]);
@@ -65,14 +87,116 @@ export default function WishlistScreen() {
           <div className="min-w-0">
             <h1 className="font-display text-[17px] md:text-[22px] font-black text-slate-900 leading-tight">{t('My Wishlist')}</h1>
             <p className="text-[11.5px] md:text-[13px] text-slate-500 font-medium">
-              {isLoading ? t('Loading...') : `${vendors.length} ${vendors.length === 1 ? t('saved store') : t('saved stores')}`}
+              {tab === 'products'
+                ? isLoadingProducts && !productsLoaded ? t('Loading...') : `${products.length} ${products.length === 1 ? t('saved product') : t('saved products')}`
+                : isLoading ? t('Loading...') : `${vendors.length} ${vendors.length === 1 ? t('saved store') : t('saved stores')}`}
             </p>
+          </div>
+        </div>
+        <div className="max-w-md md:max-w-[720px] lg:max-w-[1120px] mx-auto px-4 pb-2.5">
+          <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-xl max-w-sm" role="tablist">
+            {[
+              { key: 'products', label: t('Products'), icon: 'shopping_bag', count: products.length },
+              { key: 'stores', label: t('Stores'), icon: 'storefront', count: vendors.length },
+            ].map((opt) => (
+              <button
+                key={opt.key}
+                role="tab"
+                aria-selected={tab === opt.key}
+                onClick={() => setTab(opt.key)}
+                className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-[12.5px] font-bold transition-all cursor-pointer ${
+                  tab === opt.key ? 'bg-white text-primary shadow-xs' : 'text-slate-500 hover:text-slate-700'
+                }`}
+              >
+                <span className="material-symbols-outlined text-[17px]">{opt.icon}</span>
+                <span>{opt.label}</span>
+                {opt.count > 0 && (
+                  <span className={`text-[10.5px] px-1.5 rounded-full ${tab === opt.key ? 'bg-purple-50 text-primary' : 'bg-slate-200 text-slate-600'}`}>
+                    {opt.count}
+                  </span>
+                )}
+              </button>
+            ))}
           </div>
         </div>
       </header>
 
       <main className="flex-1 w-full max-w-md md:max-w-[720px] lg:max-w-[1120px] mx-auto px-4 py-4 md:py-6">
-        {isLoading ? (
+        {tab === 'products' ? (
+          isLoadingProducts && !productsLoaded ? (
+            <div className="flex justify-center items-center py-20">
+              <div className="w-7 h-7 border-2 border-primary/30 border-t-primary rounded-full animate-spin" />
+            </div>
+          ) : products.length === 0 ? (
+            <div className="py-20 text-center space-y-3">
+              <span className="material-symbols-outlined text-slate-300 text-[52px]">favorite</span>
+              <p className="font-bold text-[15px] text-slate-800">{t('No saved products yet')}</p>
+              <p className="text-[12px] text-slate-500 px-6">{t('Tap the heart on any product to save it here')}</p>
+              <button
+                onClick={() => navigate('/explore')}
+                className="btn-primary-gradient text-white font-bold text-[13px] px-6 py-2.5 rounded-full shadow-md shadow-primary/25 active:scale-95 transition-all cursor-pointer"
+              >
+                {t('Explore Stores')}
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-2.5 sm:gap-3 lg:gap-4">
+              {products.map((product) => {
+                const img = mediaUrl(product.image || (product.images && product.images[0]));
+                const available = product.isAvailable !== false;
+                const price = product.displayPrice ?? product.price;
+                const mrp = product.displayMrp ?? product.mrp;
+                const open = () => {
+                  if (!available) return;
+                  navigate(`/product/${product._id}`, { state: { product, vendor: product.vendor } });
+                };
+                return (
+                  <div
+                    key={product._id}
+                    onClick={open}
+                    className={`bg-white rounded-2xl p-3 border border-slate-100 shadow-2xs flex flex-col transition-all ${
+                      available ? 'hover:shadow-md hover:border-purple-200 cursor-pointer' : 'opacity-70'
+                    }`}
+                  >
+                    <div className="relative aspect-square w-full rounded-xl overflow-hidden bg-slate-100 border border-slate-200/70 flex items-center justify-center mb-2.5">
+                      {img ? (
+                        <img src={img} alt={product.name} className={`w-full h-full object-cover ${available ? '' : 'grayscale'}`} loading="lazy" />
+                      ) : (
+                        <span className="material-symbols-outlined text-slate-300 text-[40px]">inventory_2</span>
+                      )}
+                      <ProductWishlistButton product={product} className="absolute top-2 right-2" />
+                      {!available ? (
+                        <span className="absolute bottom-2 left-2 px-1.5 py-0.5 rounded-md bg-slate-800/80 text-white text-[9.5px] font-bold">
+                          {t('No longer available')}
+                        </span>
+                      ) : product.inStock === false ? (
+                        <span className="absolute bottom-2 left-2 px-1.5 py-0.5 rounded-md bg-rose-600/90 text-white text-[9.5px] font-bold">
+                          {t('Out of stock')}
+                        </span>
+                      ) : null}
+                    </div>
+                    <h3 className="font-bold text-[13px] sm:text-[13.5px] text-slate-900 leading-snug line-clamp-2 min-h-[36px]">
+                      {product.name}
+                    </h3>
+                    <div className="flex items-baseline gap-1.5 pt-0.5">
+                      {product.hasOptions && <span className="text-[11px] font-bold text-slate-500">{t('from')}</span>}
+                      <span className="font-black text-[15.5px] text-slate-900">₹{fmt(price)}</span>
+                      {Number(mrp) > Number(price) && (
+                        <span className="text-[11px] text-slate-400 line-through font-medium">₹{fmt(mrp)}</span>
+                      )}
+                    </div>
+                    {product.vendor?.storeName && (
+                      <p className="text-[11px] text-slate-500 font-medium truncate flex items-center gap-1 mt-1">
+                        <span className="material-symbols-outlined text-[13px] text-slate-400">storefront</span>
+                        <span className="truncate">{product.vendor.storeName}</span>
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )
+        ) : isLoading ? (
           <div className="flex justify-center items-center py-20">
             <div className="w-7 h-7 border-2 border-primary/30 border-t-primary rounded-full animate-spin" />
           </div>

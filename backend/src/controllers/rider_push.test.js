@@ -56,7 +56,7 @@ const makeRider = async (extra = {}) => {
 };
 
 describe('Rider device registration', () => {
-  it('stores the token once, keeps the newest 10, and moves a shared phone to the new rider', async () => {
+  it('stores the token once, keeps only the newest, and moves a shared phone to the new rider', async () => {
     const a = await makeRider();
     const b = await makeRider();
     await saveRiderFcmToken({ user: { id: String(a) }, body: { token: tok('phone1') } }, res());
@@ -64,8 +64,7 @@ describe('Rider device registration', () => {
     expect((await DeliveryPartner.findById(a)).fcmTokens).toEqual([tok('phone1')]);
     for (let i = 0; i < 12; i += 1) await saveRiderFcmToken({ user: { id: String(a) }, body: { token: tok(`d${i}`) } }, res());
     const after = (await DeliveryPartner.findById(a)).fcmTokens;
-    expect(after).toHaveLength(10);
-    expect(after.at(-1)).toBe(tok('d11'));
+    expect(after).toEqual([tok('d11')]);
     await saveRiderFcmToken({ user: { id: String(b) }, body: { token: tok('d11') } }, res());
     expect((await DeliveryPartner.findById(a)).fcmTokens).not.toContain(tok('d11'));
     expect((await DeliveryPartner.findById(b)).fcmTokens).toEqual([tok('d11')]);
@@ -82,7 +81,7 @@ describe('Rider device registration', () => {
 });
 
 describe('Push when an order is assigned / money moves', () => {
-  it('assigning an order pushes to all rider devices, opens the dashboard, data is all strings; dead tokens are removed', async () => {
+  it('assigning an order pushes to the rider\'s newest device only, opens the dashboard, data is all strings; a dead token is removed', async () => {
     const rider = await makeRider({ fcmTokens: [tok('live'), tok('dead')] });
     const orderId = oid();
     await Order.collection.insertOne({
@@ -94,7 +93,8 @@ describe('Push when an order is assigned / money moves', () => {
     expect(r.statusCode).toBe(200);
     expect(await waitFor(() => sent.length === 1)).toBe(true);
     const msg = sent[0];
-    expect(msg.tokens).toEqual([tok('live'), tok('dead')]);
+    // Older rows can still hold two tokens; only the newest (last) one is used.
+    expect(msg.tokens).toEqual([tok('dead')]);
     expect(msg.data.title).toBe('New order assigned: #ORD-P1');
     expect(msg.data.url).toBe('/delivery/dashboard');
     expect(Object.values(msg.data).every((v) => typeof v === 'string')).toBe(true);
@@ -136,8 +136,8 @@ describe('Admin pushes an update', () => {
     const u = await RiderUpdate.create({ kind: 'announcement', title: 'Hub closed Sunday', body: 'Deposit cash on Saturday', zoneIds: [zA] });
     const r = res();
     await adminPushRiderUpdate({ params: { id: String(u._id) } }, r);
-    expect(r.body.data).toMatchObject({ riders: 1, devices: 2, sent: 2, failed: 0, pushEnabled: true });
-    expect(sent[0].tokens.sort()).toEqual([tok('a1'), tok('a2')].sort());
+    expect(r.body.data).toMatchObject({ riders: 1, devices: 1, sent: 1, failed: 0, pushEnabled: true });
+    expect(sent[0].tokens).toEqual([tok('a2')]);
     expect(sent[0].data.url).toBe('/delivery/updates');
     const again = res();
     await adminPushRiderUpdate({ params: { id: String(u._id) } }, again);

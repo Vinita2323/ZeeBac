@@ -4,6 +4,7 @@ import { AuthAPI } from '../../../../services/api';
 import useAuthStore from '../../../../store/useAuthStore';
 import useLanguageStore from '../../../../store/useLanguageStore';
 import LogoutConfirmModal from '../../../../components/common/LogoutConfirmModal';
+import useVendorReturnCount from '../../hooks/useVendorReturnCount';
 
 export default function VendorSidebar({ onClose, isCollapsed, onToggleCollapse }) {
   const navigate = useNavigate();
@@ -12,6 +13,8 @@ export default function VendorSidebar({ onClose, isCollapsed, onToggleCollapse }
   const { t } = useLanguageStore();
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const [search, setSearch] = useState('');
+  // Returns waiting on this store (approve/reject, or quality check).
+  const pendingReturns = useVendorReturnCount();
   const searchRef = useRef(null);
 
   const isWholesaleMerchant = ['manufacturer', 'wholesaler', 'distributor'].includes(
@@ -63,7 +66,7 @@ export default function VendorSidebar({ onClose, isCollapsed, onToggleCollapse }
       path: '/vendor/orders', keywords: 'order delivery rider request',
       badge: isWholesaleMerchant ? 'B2B' : 'Live',
     },
-    { label: 'Returns', icon: 'assignment_return', path: '/vendor/returns', keywords: 'return refund quality check' },
+    { label: 'Returns', icon: 'assignment_return', path: '/vendor/returns', keywords: 'return refund quality check', count: pendingReturns },
     { label: 'Merchant Payment', icon: 'swap_horiz', path: '/vendor/merchant-payment', badge: 'B2B' },
     { label: 'Subscription', icon: 'card_membership', path: '/vendor/subscription', keywords: 'plan upgrade' },
     { label: 'Transactions', icon: 'sync_alt', path: '/vendor/transactions', keywords: 'payments history cashback' },
@@ -230,20 +233,35 @@ export default function VendorSidebar({ onClose, isCollapsed, onToggleCollapse }
                     ? 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
                     : 'text-on-surface-variant hover:bg-primary/5 hover:text-primary'
                 }`}
-              title={isCollapsed ? item.label : undefined}
+              title={isCollapsed ? (item.count > 0 ? `${item.label} (${item.count})` : item.label) : undefined}
             >
-              <span
-                className={`material-symbols-outlined text-[20px] w-5 shrink-0 ${!isActive && isHighlight ? 'text-emerald-600' : ''}`}
-                style={{ fontVariationSettings: isActive ? "'FILL' 1" : "'FILL' 0" }}
-              >
-                {item.icon}
+              <span className="relative shrink-0 flex">
+                <span
+                  className={`material-symbols-outlined text-[20px] w-5 shrink-0 ${!isActive && isHighlight ? 'text-emerald-600' : ''}`}
+                  style={{ fontVariationSettings: isActive ? "'FILL' 1" : "'FILL' 0" }}
+                >
+                  {item.icon}
+                </span>
+                {isCollapsed && item.count > 0 && (
+                  <span className="absolute -top-1 -right-1.5 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-white" />
+                )}
               </span>
               {!isCollapsed && (
                 <span className={`flex-1 min-w-0 text-left truncate text-[14px] leading-5 ${isActive ? 'font-semibold' : 'font-medium'}`}>
                   {t(item.label)}
                 </span>
               )}
-              {!isCollapsed && item.badge && (
+              {!isCollapsed && item.count > 0 && (
+                <span
+                  className={`shrink-0 min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold leading-5 text-center ${
+                    isActive ? 'bg-white text-primary' : 'bg-rose-500 text-white'
+                  }`}
+                  aria-label={`${item.count} ${t('need your action')}`}
+                >
+                  {item.count > 99 ? '99+' : item.count}
+                </span>
+              )}
+              {!isCollapsed && !(item.count > 0) && item.badge && (
                 <span className={`shrink-0 text-[9.5px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded-md leading-none ${
                   isActive ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'
                 }`}>

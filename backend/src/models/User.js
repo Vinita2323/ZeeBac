@@ -54,6 +54,11 @@ const userSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Vendor',
     }],
+    // Product wishlist, kept apart from saved stores. Newest last.
+    favoriteProducts: [{
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Product',
+    }],
     recentVendors: [{
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Vendor',

@@ -10,6 +10,7 @@ import {
   getReturnPickupFeeCheckout,
   switchReturnToStore,
   listReturns,
+  getSellerReturnCount,
   getReturnRiders,
   approveReturn,
   rejectReturn,
@@ -49,6 +50,7 @@ router.post('/:returnId/rider/handover', protect, requireRole('delivery_partner'
 
 // ── Seller / Admin ──
 router.get('/riders', protect, requireRole('vendor', 'admin'), getReturnRiders);
+router.get('/seller/pending-count', protect, requireRole('vendor'), getSellerReturnCount);
 router.get('/', protect, requireRole('vendor', 'admin'), listReturns);
 router.patch('/:returnId/approve', protect, requireRole('vendor', 'admin'), approveReturn);
 router.patch('/:returnId/reject', protect, requireRole('vendor', 'admin'), rejectReturn);

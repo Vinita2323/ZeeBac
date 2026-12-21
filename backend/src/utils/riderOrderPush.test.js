@@ -65,7 +65,8 @@ describe('new delivery offer reaches riders whose app is closed', () => {
     expect(emitted[0].event).toBe('delivery:new_order');
 
     expect(pushes).toHaveLength(1);
-    expect(pushes[0].tokens).toEqual(['tok-r1-phone', 'tok-r2-phone', 'tok-r2-tablet']);
+    // One device per rider: the newest token of each.
+    expect(pushes[0].tokens).toEqual(['tok-r1-phone', 'tok-r2-tablet']);
   });
 
   it('only offers to riders who can take it: online, approved, not mid-delivery', async () => {

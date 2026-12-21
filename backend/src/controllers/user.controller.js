@@ -1255,6 +1255,85 @@ export const getFavoriteVendors = async (req, res) => {
   }
 };
 
+// ─── Product wishlist (separate from saved stores) ───
+
+const MAX_FAVORITE_PRODUCTS = 500;
+
+// 5. Toggle a product in the customer's wishlist
+export const toggleFavoriteProduct = async (req, res) => {
+  try {
+    const { productId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(productId)) {
+      return res.status(400).json({ success: false, message: 'Invalid product' });
+    }
+    const user = await User.findById(req.user.id).select('favoriteProducts').lean();
+    if (!user) return res.status(404).json({ success: false, message: 'User not found' });
+
+    const saved = (user.favoriteProducts || []).some((id) => String(id) === productId);
+    if (saved) {
+      await User.updateOne({ _id: req.user.id }, { $pull: { favoriteProducts: productId } });
+      return res.status(200).json({ success: true, isFavorite: false });
+    }
+
+    // Only something the customer could actually buy can be saved.
+    const exists = await Product.exists({ _id: productId, isActive: true });
+    if (!exists) return res.status(404).json({ success: false, message: 'This product is no longer available.' });
+    if ((user.favoriteProducts || []).length >= MAX_FAVORITE_PRODUCTS) {
+      return res.status(400).json({ success: false, message: `Your wishlist is full (${MAX_FAVORITE_PRODUCTS} products). Remove some to add more.` });
+    }
+    await User.updateOne({ _id: req.user.id }, { $addToSet: { favoriteProducts: productId } });
+    return res.status(200).json({ success: true, isFavorite: true });
+  } catch (error) {
+    logger.error(`toggleFavoriteProduct error: ${error.message}`);
+    res.status(500).json({ success: false, message: 'Server Error' });
+  }
+};
+
+// 6. The customer's wishlisted products, newest first, each with its store.
+// A product that was switched off, or whose store is not live, stays in the
+// list marked unavailable so the customer sees what happened to it; one that
+// was deleted outright is dropped.
+export const getFavoriteProducts = async (req, res) => {
+  try {
+    const user = await User.findById(req.user.id).select('favoriteProducts').lean();
+    if (!user) return res.status(404).json({ success: false, message: 'User not found' });
+    const ids = (user.favoriteProducts || []).map(String);
+    if (!ids.length) return res.status(200).json({ success: true, data: [] });
+
+    const products = await Product.find({ _id: { $in: ids } })
+      .select('name image images price mrp discountPrice unit stock variants category vendorId isActive productId')
+      .lean();
+    const vendors = await Vendor.find({ _id: { $in: [...new Set(products.map((p) => String(p.vendorId)))] } })
+      .select('storeName zeebacId storeLogo category address city status cashbackRate')
+      .lean();
+    const vendorById = new Map(vendors.map((v) => [String(v._id), v]));
+    const productById = new Map(products.map((p) => [String(p._id), p]));
+
+    const data = [];
+    for (const id of [...ids].reverse()) {
+      const p = productById.get(id);
+      if (!p) continue;
+      const vendor = vendorById.get(String(p.vendorId)) || null;
+      const variants = (p.variants || []).filter((v) => v && v.isActive !== false);
+      const cheapest = variants.reduce((lo, v) => (lo === null || Number(v.price) < Number(lo.price) ? v : lo), null);
+      const stock = variants.length ? variants.reduce((s, v) => s + (Number(v.stock) || 0), 0) : Number(p.stock) || 0;
+      data.push({
+        ...p,
+        vendor,
+        displayPrice: Number((cheapest || p).price) || 0,
+        displayMrp: Number((cheapest || p).mrp) || 0,
+        hasOptions: variants.length > 0,
+        inStock: stock > 0,
+        isAvailable: Boolean(p.isActive && vendor && vendor.status === 'Verified'),
+      });
+    }
+    res.status(200).json({ success: true, data });
+  } catch (error) {
+    logger.error(`getFavoriteProducts error: ${error.message}`);
+    res.status(500).json({ success: false, message: 'Server Error' });
+  }
+};
+
 // ─── Phase 4D: Wallet & Passbook ───
 
 // 1. Get Wallet and Recent Ledger
@@ -1451,13 +1530,25 @@ export const getCustomerBills = async (req, res) => {
 
 // ─── Phase 4E: Profile, Cashback Requests & Storefront ───
 
+const PLACEHOLDER_EMAIL = 'guest@zeebac.com';
+
 export const updateUserProfile = async (req, res) => {
   try {
     const { name, email, phone, profileImage, preferences } = req.body; // allowing phone update might require OTP in real scenario, keeping it simple here
     // Only fields actually sent are updated (sending just one field must not blank the others).
     const update = {};
+    const unset = {};
     if (name !== undefined) update.name = name;
-    if (email !== undefined) update.email = email;
+    if (email !== undefined) {
+      // Email is optional. An empty value clears it, and so does the app's old
+      // "guest@zeebac.com" placeholder, which was saved as if the customer had
+      // typed it.
+      const clean = String(email ?? '').trim().toLowerCase();
+      if (!clean || clean === PLACEHOLDER_EMAIL) unset.email = 1;
+      else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
+        return res.status(400).json({ success: false, message: 'Please enter a valid email address, or leave it empty.' });
+      } else update.email = clean;
+    }
     if (phone !== undefined) update.phone = phone;
     // Profile photos go through POST /user/profile/photo (validated upload → image URL).
     // Raw base64 images are no longer stored in the user record.
@@ -1472,7 +1563,7 @@ export const updateUserProfile = async (req, res) => {
     }
     const user = await User.findByIdAndUpdate(
       req.user.id,
-      update,
+      { ...(Object.keys(update).length ? { $set: update } : {}), ...(Object.keys(unset).length ? { $unset: unset } : {}) },
       { returnDocument: 'after', select: '-password -refreshToken -otp -otpExpiry' }
     );
     res.status(200).json({ success: true, data: user });

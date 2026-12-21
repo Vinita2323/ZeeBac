@@ -23,6 +23,13 @@ const PROFILE_SECTION_ALIASES = { invoices: 'bills', edit: 'edit-profile', qr: '
 const TOP_LEVEL_SECTION_PATHS = { 'refer-earn': '/refer-earn' };
 const sectionPath = (s) => TOP_LEVEL_SECTION_PATHS[s] || `/profile/${s}`;
 
+// Email is optional. Older app versions saved the "guest@zeebac.com"
+// placeholder as if the customer had typed it; that counts as no email.
+const realEmail = (email) => {
+  const e = String(email || '').trim();
+  return e.toLowerCase() === 'guest@zeebac.com' ? '' : e;
+};
+
 export default function ProfileScreen({ forcedSection = null }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -75,7 +82,7 @@ export default function ProfileScreen({ forcedSection = null }) {
   const [profile, setProfile] = useState({
     name: currentUser.name || 'Guest User',
     phone: currentUser.phone || '+91 9999999999',
-    email: currentUser.email || 'guest@zeebac.com',
+    email: realEmail(currentUser.email),
     profileImage: currentUser.profileImage || null,
     zeebacId: currentUser.zeebacId || ''
   });
@@ -170,7 +177,7 @@ export default function ProfileScreen({ forcedSection = null }) {
       setProfile({
         name: currentUser.name || 'Guest User',
         phone: currentUser.phone || '+91 9999999999',
-        email: currentUser.email || 'guest@zeebac.com',
+        email: realEmail(currentUser.email),
         profileImage: currentUser.profileImage || null,
         zeebacId: currentUser.zeebacId || ''
       });
@@ -558,7 +565,9 @@ export default function ProfileScreen({ forcedSection = null }) {
             </div>
 
             <p className="text-[12px] text-on-surface-variant font-medium mt-1">{profile.phone}</p>
-            <p className="text-[11px] text-on-surface-variant/75 truncate max-w-[200px] md:max-w-full">{profile.email}</p>
+            {profile.email && (
+              <p className="text-[11px] text-on-surface-variant/75 truncate max-w-[200px] md:max-w-full">{profile.email}</p>
+            )}
           </div>
           <button 
             onClick={() => setSubView('edit-profile')}
@@ -664,7 +673,7 @@ export default function ProfileScreen({ forcedSection = null }) {
                 <span className="material-symbols-outlined text-[#7c3aed]">favorite</span>
                 <div>
                   <p className="font-title-md text-on-surface font-bold text-body-sm">{t('My Wishlist', 'My Wishlist')}</p>
-                  <p className="font-caption text-[11px] text-on-surface-variant">{t('Stores you saved with the heart icon', 'Stores you saved with the heart icon')}</p>
+                  <p className="font-caption text-[11px] text-on-surface-variant">{t('Products and stores you saved with the heart icon', 'Products and stores you saved with the heart icon')}</p>
                 </div>
               </div>
               <span className="material-symbols-outlined text-outline text-[18px]">chevron_right</span>
@@ -903,15 +912,17 @@ export default function ProfileScreen({ forcedSection = null }) {
 // SUBPAGE 1: EDIT PROFILE COMPONENT
 function EditProfileSubView({ initialProfile, onSave, onBack, t }) {
   const [name, setName] = useState(initialProfile.name);
-  const [email, setEmail] = useState(initialProfile.email);
+  const [email, setEmail] = useState(initialProfile.email || '');
   const [phone, setPhone] = useState(initialProfile.phone);
 
-  const isValid = name.trim().length >= 3 && email.includes('@');
+  // Email is optional: empty is fine, anything typed must look like an email.
+  const emailOk = email.trim() === '' || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+  const isValid = name.trim().length >= 3 && emailOk;
 
   const handleSubmit = (e) => {
     e.preventDefault();
     if (!isValid) return;
-    onSave({ ...initialProfile, name, email, phone });
+    onSave({ ...initialProfile, name, email: email.trim(), phone });
   };
 
   return (
@@ -982,13 +993,17 @@ function EditProfileSubView({ initialProfile, onSave, onBack, t }) {
           </div>
 
           <div>
-            <label className="block text-caption text-on-surface-variant font-bold tracking-wider uppercase mb-xs">{t ? t('Email Address') : 'Email Address'}</label>
+            <label className="block text-caption text-on-surface-variant font-bold tracking-wider uppercase mb-xs">{t ? t('Email Address') : 'Email Address'} <span className="normal-case font-medium text-on-surface-variant/60">({t ? t('optional') : 'optional'})</span></label>
             <input 
               type="email"
               value={email}
+              placeholder="you@example.com"
               onChange={(e) => setEmail(e.target.value)}
               className="w-full h-[52px] px-md bg-white border border-outline-variant/40 rounded-xl focus:ring-2 focus:ring-[#7c3aed] focus:border-[#7c3aed] outline-none text-body-lg transition-all"
             />
+            {!emailOk && (
+              <p className="text-[10.5px] text-rose-600 mt-1 pl-1">{t ? t('Enter a valid email, or leave it empty.') : 'Enter a valid email, or leave it empty.'}</p>
+            )}
           </div>
         </form>
 

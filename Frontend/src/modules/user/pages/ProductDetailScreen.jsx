@@ -5,6 +5,8 @@ import { toast } from 'react-hot-toast';
 import useCartStore, { activeVariantsOf, requiresVariant } from '../../../store/useCartStore';
 import useLanguageStore from '../../../store/useLanguageStore';
 import { effectiveCashbackRate } from '../../../utils/cashbackRate';
+import useProductWishlistStore from '../../../store/useProductWishlistStore';
+import ProductWishlistButton from '../components/ProductWishlistButton';
 
 const fmt = (val) => {
   const num = Math.round((Number(val) || 0) * 100) / 100;
@@ -51,6 +53,8 @@ export default function ProductDetailScreen() {
   const updateQuantity = useCartStore((s) => s.updateQuantity);
   const getItemQuantity = useCartStore((s) => s.getItemQuantity);
   const cartItems = useCartStore((s) => s.items);
+  const loadWishlist = useProductWishlistStore((s) => s.load);
+  useEffect(() => { loadWishlist(); }, [loadWishlist]);
 
   // The store page passes the product it already has, so the page paints at once
   // and the fetch below only fills in what the list did not carry.
@@ -257,6 +261,7 @@ export default function ProductDetailScreen() {
           <span className="material-symbols-outlined text-[24px]">arrow_back</span>
         </button>
         <h1 className="font-display font-black text-[15px] lg:text-[20px] text-slate-900 truncate flex-1">{product.name}</h1>
+        <ProductWishlistButton product={product} variant="plain" className="text-slate-800" />
         <button
           onClick={() => navigate('/cart')}
           className="w-9 h-9 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-800 cursor-pointer relative"

@@ -496,10 +496,9 @@ export default function HomeScreen() {
             </h2>
           </div>
 
-          {/* Primary 5 Actions: Scan & Pay | My Orders | My QR | Wallet | History */}
-          <div className="grid grid-cols-5 gap-1.5 sm:gap-2 lg:gap-4">
+          {/* Primary 4 Actions: My Orders | My QR | Wallet | History */}
+          <div className="grid grid-cols-4 gap-1.5 sm:gap-2 lg:gap-4">
             {[
-              { label: t('Scan & Pay'), icon: 'qr_code_scanner', onClick: () => navigate('/scan'), bg: 'from-[#16082f] via-[#3b0764] to-[#6000da]' },
               { label: t('My Orders'), icon: 'local_shipping', onClick: () => navigate('/orders'), bg: 'from-[#4c1d95] via-[#6d28d9] to-[#7c3aed]', highlight: Boolean(activeOrder) },
               { label: t('My QR'), icon: 'qr_code_2', onClick: () => navigate('/profile/qr-code'), bg: 'from-[#16082f] via-[#3b0764] to-[#6000da]' },
               { label: t('Wallet'), icon: 'account_balance_wallet', onClick: () => navigate('/wallet'), bg: 'from-[#16082f] via-[#3b0764] to-[#6000da]' },

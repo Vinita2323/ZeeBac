@@ -10,6 +10,8 @@ import {
   getVendorsByCategory,
   toggleFavoriteVendor,
   getFavoriteVendors,
+  toggleFavoriteProduct,
+  getFavoriteProducts,
   getMyWallet,
   getMyTransactions,
   updateUserProfile,
@@ -80,6 +82,8 @@ router.get('/vendors/categories', getCategories);
 router.get('/vendors/category/:name', getVendorsByCategory);
 router.post('/favorites/:vendorId', toggleFavoriteVendor);
 router.get('/favorites', getFavoriteVendors);
+router.post('/favorite-products/:productId', toggleFavoriteProduct);
+router.get('/favorite-products', getFavoriteProducts);
 router.get('/vendors/:vendorId/products', getVendorProducts);
 router.get('/products/:productId', getProductDetail);
 

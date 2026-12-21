@@ -141,6 +141,8 @@ export function ReturnDetailModal({ ret, role = 'vendor', onClose, onUpdated, on
       if (res?.success) {
         toast.success(res.message || successFallback);
         onUpdated?.(res.data);
+        // The seller menu's Returns badge counts returns awaiting action.
+        window.dispatchEvent(new Event('zeebac:returns-changed'));
       } else {
         toast.error(res?.message || 'Action failed');
       }

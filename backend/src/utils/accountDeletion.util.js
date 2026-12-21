@@ -183,6 +183,7 @@ export const anonymiseCustomer = async (user) => {
   user.linkedAccounts = {};
   user.bankDetails = {};
   user.favoriteVendors = [];
+  user.favoriteProducts = [];
   user.recentVendors = [];
   user.location = undefined;
   user.savedAddresses = [];

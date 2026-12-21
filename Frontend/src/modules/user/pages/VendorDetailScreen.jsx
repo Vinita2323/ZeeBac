@@ -1,4 +1,6 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import useProductWishlistStore from '../../../store/useProductWishlistStore';
+import ProductWishlistButton from '../components/ProductWishlistButton';
 import { createPortal } from 'react-dom';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { safeNavigateBack } from '../../../utils/navigationUtils';
@@ -378,6 +380,10 @@ export default function VendorDetailScreen() {
     };
     loadProducts();
   }, [vendor?._id, vendor?.zeebacId, passedVendor?._id, passedVendor?.zeebacId, queryId]);
+
+  // Which products are wishlisted, for the hearts on the product cards.
+  const loadProductWishlist = useProductWishlistStore((s) => s.load);
+  useEffect(() => { loadProductWishlist(); }, [loadProductWishlist]);
 
   // Check favorite status
   useEffect(() => {
@@ -980,6 +986,7 @@ export default function VendorDetailScreen() {
                           SAVE ₹{product.discountPrice - product.price}
                         </span>
                       )}
+                      <ProductWishlistButton product={product} className="absolute top-2 right-2 z-10" />
                       {/* Multiple photos count indicator */}
                       {product.images && product.images.length > 1 && (
                         <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded-md bg-black/65 backdrop-blur-xs text-white text-[9.5px] font-bold flex items-center gap-1 shadow-xs">

@@ -26,6 +26,7 @@ import {
   riderRejectReturnPickup,
   recordSellerDirectRefund,
   getRiderReturns,
+  getSellerReturnCount,
 } from './return.controller.js';
 import { cancelOrderByCustomer } from './order.controller.js';
 import { acceptDeliveryOrder } from './delivery.controller.js';
@@ -1150,5 +1151,56 @@ describe('Return proof images (min 1, max 3)', () => {
       'https://cdn.example.com/1.jpg',
       'https://cdn.example.com/2.jpg',
     ]);
+  });
+});
+
+describe('The seller hears about a new return and sees a count', () => {
+  const raise = async (customer, order) => {
+    const res = makeRes();
+    await createReturnRequest(
+      asCustomer(customer, { orderId: order.orderId }, { items: [{ index: 0, quantity: 1 }], pickupMode: 'IN_STORE', reason: 'DAMAGED' }),
+      res
+    );
+    return body(res).data;
+  };
+  const countFor = async (vendor) => {
+    const res = makeRes();
+    await getSellerReturnCount(asVendor(vendor), res);
+    return body(res).data;
+  };
+  const sellerCalls = (vendor) =>
+    sendNotification.mock.calls.map((c) => c[0]).filter((n) => n.recipientType === 'vendor' && String(n.recipientId) === String(vendor._id));
+
+  it('pushes a return-request alert to the store that opens its Returns page', async () => {
+    const { vendor, customer, order } = await setup();
+    sendNotification.mockClear();
+    const doc = await raise(customer, order);
+    await new Promise((r) => setTimeout(r, 50));
+
+    const calls = sellerCalls(vendor);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({
+      type: 'RETURN_REQUEST',
+      url: '/vendor/returns',
+      data: expect.objectContaining({ returnId: String(doc.returnId), recipientType: 'vendor' }),
+    });
+    expect(calls[0].message).toContain(`#${order.orderId}`);
+  });
+
+  it('counts returns waiting on the seller, and the count drops once they act', async () => {
+    const { vendor, customer, order } = await setup();
+    expect(await countFor(vendor)).toEqual({ pending: 0, requested: 0, toQualityCheck: 0 });
+
+    const doc = await raise(customer, order);
+    expect(await countFor(vendor)).toMatchObject({ pending: 1, requested: 1 });
+
+    await approveReturn(asVendor(vendor, { returnId: doc.returnId }), makeRes());
+    expect(await countFor(vendor)).toMatchObject({ pending: 0, requested: 0 });
+
+    // Another store never sees this store's returns in its count.
+    const other = await Vendor.create({ zeebacId: `ZBV-OTHER-${Date.now()}`, ownerName: 'O', storeName: 'Other', phone: `97${Date.now().toString().slice(-8)}`, status: 'Verified' });
+    await ReturnRequest.updateOne({ returnId: doc.returnId }, { status: 'REQUESTED' });
+    expect((await countFor(other)).pending).toBe(0);
+    expect((await countFor(vendor)).pending).toBe(1);
   });
 });
