@@ -126,9 +126,20 @@ const saveTokenForRole = async (role, token) => {
 // Inside the Android/iOS wrapper. A webview has no Web Push, so the browser
 // token path below never worked there; the wrapper hands over the phone's
 // native FCM token instead, which also rings new orders while the app is shut.
+let lastNativeError = '';
 const getNativePushToken = async () => {
   const res = await callNative('getPushToken');
+  lastNativeError = res && typeof res === 'object' ? String(res.error || '') : 'no_handler';
   return res && typeof res === 'object' && res.token ? String(res.token) : null;
+};
+
+// What the phone's Firebase said, in words a store owner or rider can act on.
+const nativePushProblem = (code) => {
+  if (code === 'permission_denied') return 'Notifications are turned off for the Zeebac app. Open phone Settings → Apps → Zeebac → Notifications, turn them on, then tap again.';
+  if (code === 'firebase_unavailable') return 'This copy of the Zeebac app could not start Firebase. Reinstall the latest app from the store.';
+  if (code === 'no_handler') return 'This version of the Zeebac app cannot receive notifications. Please install the latest app update.';
+  if (/SERVICE_NOT_AVAILABLE|TIMEOUT|network/i.test(code)) return 'The phone could not reach Google to set up notifications. Check the internet (and Google Play services), then tap again.';
+  return `The phone could not set up notifications (${code || 'no token'}). Restart the app and tap again.`;
 };
 
 // The native token can be replaced by Firebase at any time; re-register it.
@@ -151,9 +162,12 @@ const registerForPush = async (role) => {
         const saved = await saveTokenForRole(role, nativeToken);
         return saved || fail('The phone gave a notification token but the server did not save it. Check your internet and try again.');
       }
-      // No native push in this build of the wrapper: fall through to the web path.
-      if (typeof window === 'undefined' || !('Notification' in window)) {
-        return fail('This version of the Zeebac app cannot receive notifications. Please install the latest app update, then allow notifications when asked.');
+      // Inside the app only native Firebase push can work: an Android WebView
+      // has no Web Push, so trying the browser path here just ended in
+      // "Could not set up notifications: unknown error". Say what the phone said.
+      if (lastNativeError !== 'no_handler' || typeof window === 'undefined' || !('Notification' in window)) {
+        console.warn('[push] native token unavailable:', lastNativeError);
+        return fail(nativePushProblem(lastNativeError));
       }
     }
 
@@ -233,7 +247,7 @@ const registerForPush = async (role) => {
     return await saveTokenForRole(role, token);
   } catch (error) {
     console.error('Error requesting FCM notification permission:', error);
-    return fail(`Could not set up notifications: ${error?.message || 'unknown error'}`);
+    return fail(`Could not set up notifications: ${error?.code || error?.message || String(error) || 'unknown error'}`);
   }
 };
 

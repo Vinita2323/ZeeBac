@@ -90,7 +90,14 @@ export const showForegroundPush = async (payload) => {
     if (open.some((n) => n.data && n.data.__dedupKey === dedupKey)) return true;
     // Actions are only allowed on notifications shown by a service worker,
     // which this is.
-    await registration.showNotification(title, options);
+    try {
+      await registration.showNotification(title, options);
+    } catch (optErr) {
+      // A browser that rejects one of the extras (actions, vibrate, renotify)
+      // still gets the plain system notification.
+      console.warn('Retrying notification without extras', optErr);
+      await registration.showNotification(title, { body: options.body, icon: options.icon, tag: options.tag, data: options.data });
+    }
     return true;
   } catch (err) {
     console.warn('Could not show foreground notification', err);

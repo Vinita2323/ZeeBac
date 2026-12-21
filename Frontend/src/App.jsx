@@ -376,8 +376,12 @@ function App() {
 
     // Mobile-style Heads-Up Top Notification Banner (styled like native mobile push notification)
     const showTopMobileNotification = ({ title, body, icon = 'notifications', onClick, id }) => {
-      // In the background the push already shows this one on the phone.
-      if (document.hidden && getStoredPushToken(role)) return;
+      // With push set up on this device the same alert arrives as a real
+      // system notification through Firebase, so no in-page banner as well.
+      if (
+        getStoredPushToken(role) &&
+        (hasNativeShell() || (typeof Notification !== 'undefined' && Notification.permission === 'granted'))
+      ) return;
 
       const cleanTitle = (title || '').toLowerCase().trim();
       const cleanBody = (body || '').toLowerCase().trim();
@@ -562,9 +566,11 @@ function App() {
         } else if (notifData.isChat === 'true') {
           playNotificationChime('incoming');
         }
-        // The in-app banner is only the fallback for when system
-        // notifications are not allowed.
-        if (shownAsSystem) return;
+        // Pushes are shown only as real system notifications (Windows /
+        // Android), never as the in-page banner. If the system one could not be
+        // shown, say why in the console instead of faking it inside the page.
+        if (!shownAsSystem) console.warn('[push] system notification not shown', notifData);
+        return;
 
         showTopMobileNotification({
           title,
