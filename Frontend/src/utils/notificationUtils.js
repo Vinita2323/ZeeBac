@@ -197,11 +197,32 @@ const registerForPush = async (role) => {
       }
     }
 
-    const tokenOptions = {
-      ...(VAPID_KEY ? { vapidKey: VAPID_KEY } : {}),
-      ...(registration ? { serviceWorkerRegistration: registration } : {}),
-    };
-    const token = await getToken(messaging, tokenOptions);
+    // Firebase only accepts a real ServiceWorkerRegistration of this page's own
+    // window (an `instanceof` check). Anything else -- a registration that was
+    // swapped out mid-update, or one from another frame -- made getToken throw
+    // "messaging/invalid-sw-registration" and the device never got a token.
+    // Pass the current one if it is valid, otherwise let Firebase register
+    // /firebase-messaging-sw.js itself.
+    if (registration && 'serviceWorker' in navigator) {
+      const current = await navigator.serviceWorker.getRegistration('/').catch(() => null);
+      registration = current || registration;
+    }
+    const validRegistration =
+      typeof ServiceWorkerRegistration !== 'undefined' && registration instanceof ServiceWorkerRegistration
+        ? registration
+        : null;
+    const baseOptions = VAPID_KEY ? { vapidKey: VAPID_KEY } : {};
+    let token;
+    try {
+      token = await getToken(messaging, {
+        ...baseOptions,
+        ...(validRegistration ? { serviceWorkerRegistration: validRegistration } : {}),
+      });
+    } catch (tokenErr) {
+      if (!validRegistration || !/invalid-sw-registration|no active service worker/i.test(String(tokenErr?.code || tokenErr?.message))) throw tokenErr;
+      console.warn('Retrying push token without our worker registration:', tokenErr?.message);
+      token = await getToken(messaging, baseOptions);
+    }
     if (!token) {
       console.log('No FCM token obtained from Firebase');
       return fail('Could not get a notification token from Firebase. Try again in a minute.');

@@ -253,7 +253,9 @@ export default function ScanQRScreen() {
         html5QrCode
           .start(
             { facingMode: 'environment' },
-            { fps: 10, qrbox: { width: 240, height: 240 } },
+            // No qrbox: the library would draw its own scan box on top of the
+            // app frame (two boxes). The whole camera view is scanned instead.
+            { fps: 10 },
             (decodedText) => {
               try { html5QrCode?.pause?.(true); } catch (e) { }
               resolveVendor(decodedText);

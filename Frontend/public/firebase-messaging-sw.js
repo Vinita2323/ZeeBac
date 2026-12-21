@@ -57,11 +57,25 @@ messaging.onBackgroundMessage((payload) => {
   // (for example one sent from the Firebase console); showing it here too is
   // what used to double every alert.
   if (payload.notification) return;
+  return displayPush(payload.data || {});
+});
 
-  const title = payload.data?.title || '🔔 Zeebac';
-  const body = payload.data?.body || payload.data?.message || 'You have a new update';
+// An open Zeebac tab hands its foreground pushes here (see src/utils/pushDisplay.js)
+// so every alert is shown by this one worker with one dedup memory, whether the
+// window is visible, minimised or closed, and whichever panel the tab shows.
+self.addEventListener('message', (event) => {
+  const msg = event.data;
+  if (!msg || msg.type !== 'zeebac-show-push') return;
+  const port = event.ports && event.ports[0];
+  const done = displayPush(msg.data || {})
+    .then(() => port && port.postMessage({ ok: true }))
+    .catch(() => port && port.postMessage({ ok: false }));
+  if (event.waitUntil) event.waitUntil(done);
+});
 
-  const data = payload.data || {};
+function displayPush(data) {
+  const title = data.title || '🔔 Zeebac';
+  const body = data.body || data.message || 'You have a new update';
 
   // A new store order is the one alert the seller cannot afford to scroll past,
   // and it is the case where the app is most often closed. Make it sticky, give
@@ -111,7 +125,7 @@ messaging.onBackgroundMessage((payload) => {
       return self.registration.showNotification(title, options);
     })
     .catch(() => self.registration.showNotification(title, { body, icon: '/Logo (6).png', data }));
-});
+}
 
 // Handle tap on system notification in mobile notification shade / lock screen
 self.addEventListener('notificationclick', (event) => {

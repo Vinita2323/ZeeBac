@@ -63,13 +63,31 @@ export const showForegroundPush = async (payload) => {
   const { title, options, dedupKey } = buildPushNotification(payload);
   const now = Date.now();
   for (const [k, at] of shownAt) if (now - at > 5 * 60 * 1000) shownAt.delete(k);
-  if (shownAt.has(dedupKey)) return false;
+  // Already handed to the system tray (another listener in this tab got it first).
+  if (shownAt.has(dedupKey)) return true;
   shownAt.set(dedupKey, now);
+
+  // Hand it to the push service worker first: it is one instance for every open
+  // Zeebac tab and for background pushes, so its dedup memory sees every copy
+  // and the alert goes up exactly once.
+  try {
+    const registration = await navigator.serviceWorker.getRegistration('/');
+    const worker = registration?.active;
+    if (worker && /firebase-messaging-sw/.test(worker.scriptURL)) {
+      const ok = await new Promise((resolve) => {
+        const channel = new MessageChannel();
+        const timer = setTimeout(() => resolve(false), 3000);
+        channel.port1.onmessage = (e) => { clearTimeout(timer); resolve(Boolean(e.data?.ok)); };
+        worker.postMessage({ type: 'zeebac-show-push', data: payload.data || {} }, [channel.port2]);
+      });
+      if (ok) return true;
+    }
+  } catch { /* fall back to showing it from the page */ }
 
   try {
     const registration = await navigator.serviceWorker.ready;
     const open = await registration.getNotifications().catch(() => []);
-    if (open.some((n) => n.data && n.data.__dedupKey === dedupKey)) return false;
+    if (open.some((n) => n.data && n.data.__dedupKey === dedupKey)) return true;
     // Actions are only allowed on notifications shown by a service worker,
     // which this is.
     await registration.showNotification(title, options);

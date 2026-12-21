@@ -529,6 +529,15 @@ function App() {
       const notifData = payload.data || {};
       const { title, body } = payload.notification || notifData;
       if (title && body) {
+        // A push reaches this browser because some account signed in on it
+        // (customer, store or rider) owns the token. Chrome gives it to
+        // whichever Zeebac tab is visible, not to the tab of that panel, so
+        // the Windows notification goes up here before any panel filter;
+        // filtering first silently swallowed store and rider alerts whenever
+        // the customer app was the visible tab. The click handler in the
+        // service worker opens the right panel from recipientType.
+        const shownAsSystem = await showForegroundPush(payload);
+
         const panel = panelOf(role);
         // Only surface a push addressed to the panel we are signed in to.
         if (notifData.recipientType && panelOf(notifData.recipientType) !== panel) {
@@ -553,11 +562,8 @@ function App() {
         } else if (notifData.isChat === 'true') {
           playNotificationChime('incoming');
         }
-        // Put the alert in the system tray (Windows Action Center / Android
-        // shade) with the Zeebac logo and the OS sound, just as the service
-        // worker does when the window is minimised. The in-app banner is only
-        // the fallback for when system notifications are not allowed.
-        const shownAsSystem = await showForegroundPush(payload);
+        // The in-app banner is only the fallback for when system
+        // notifications are not allowed.
         if (shownAsSystem) return;
 
         showTopMobileNotification({

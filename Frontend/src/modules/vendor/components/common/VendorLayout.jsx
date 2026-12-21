@@ -8,6 +8,7 @@ import { startStoreOrderContinuousBell, stopStoreOrderContinuousBell } from '../
 import { OrderAPI } from '../../../../services/api';
 import { toast } from 'react-hot-toast';
 import useAuthStore from '../../../../store/useAuthStore';
+import PullToRefresh from '../../../../components/common/PullToRefresh';
 
 /** True when two order payloads are the same order (human id or Mongo _id). */
 const sameOrder = (a, b) => {
@@ -580,6 +581,8 @@ export default function VendorLayout({ children }) {
         </div>
 
         {/* Page Content */}
+        {/* Pull down at the top of any page to reload (no reload button in the app) */}
+        <PullToRefresh scrollRef={mainScrollRef} />
         <main ref={mainScrollRef} className="flex-1 overflow-y-auto scroll-smooth bg-[#f8f9fc] print:overflow-visible print:bg-white">
           <div className="w-full max-w-full sm:max-w-none lg:max-w-7xl 2xl:max-w-[1600px] mx-auto px-3 sm:px-4 md:px-6 lg:px-8 py-3 sm:py-4 md:py-6 lg:py-8 pb-28 lg:pb-8 space-y-4 md:space-y-6 print:p-0 print:max-w-none">
             {children}

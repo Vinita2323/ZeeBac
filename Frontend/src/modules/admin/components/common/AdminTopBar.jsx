@@ -27,7 +27,7 @@ export default function AdminTopBar({ onMenuClick }) {
     // 2. Register for Push Notifications (FCM)
     const initPush = async () => {
       try {
-        const token = await requestNotificationPermission();
+        const token = await requestNotificationPermission('admin');
         if (token) {
           await AdminAPI.saveAdminFcmToken(token);
         }

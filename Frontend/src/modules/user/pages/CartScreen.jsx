@@ -1,5 +1,6 @@
 import { toast } from 'react-hot-toast';
 import { openOrderRazorpayCheckout } from '../../../utils/razorpayOrderCheckout';
+import { markGatewayStart, rewindPastGateway, takeGatewayReturn } from '../../../utils/razorpayRedirect';
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { safeNavigateBack } from '../../../utils/navigationUtils';
@@ -47,10 +48,19 @@ export default function CartScreen() {
   // Back from the bank page (Razorpay redirect mode): finish the checkout.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const result = params.get('payment');
-    const returnedOrderId = params.get('order');
-    if (!result || !returnedOrderId) return;
-    window.history.replaceState(null, '', window.location.pathname);
+    let result = params.get('payment');
+    let returnedOrderId = params.get('order');
+    if (result && returnedOrderId) {
+      window.history.replaceState(null, '', window.location.pathname);
+      // Jump back over the Razorpay / bank pages so Back never reopens them;
+      // the result is finished at the original cart entry (below).
+      if (rewindPastGateway({ kind: 'order_checkout', result, orderId: returnedOrderId })) return;
+    } else {
+      const carried = takeGatewayReturn('order_checkout');
+      if (!carried) return;
+      result = carried.result;
+      returnedOrderId = carried.orderId;
+    }
 
     if (result === 'failed') {
       OrderAPI.abandonRazorpayPayment(returnedOrderId)
@@ -994,6 +1004,7 @@ export default function CartScreen() {
         // the customer closes the payment sheet, the unpaid order is dropped
         // and they stay on the cart with their basket intact.
         let settled = false;
+        markGatewayStart();
         const opened = await openOrderRazorpayCheckout(rzp, {
           onVerified: (paidOrder) => {
             settled = true;
