@@ -147,7 +147,15 @@ export default function WalletScreen() {
   }
 
   if (subView === 'perks') {
-    return <PerksSubView balance={balance} activities={activities} onBack={() => window.history.back()} />;
+    return (
+      <PerksSubView
+        onBack={() => window.history.back()}
+        onBalanceChange={(newBal) => {
+          setBalance(newBal);
+          useAuthStore.getState().updateBalance(newBal);
+        }}
+      />
+    );
   }
   return (
     <div className="mesh-gradient text-on-surface min-h-screen flex flex-col font-body-lg pb-32">
@@ -800,168 +808,220 @@ function CashoutSubView({
 }
 
 // ─── Phase B: Perks SubView ───
-function PerksSubView({ balance, activities, onBack }) {
-  const [txCount, setTxCount] = useState(0);
-  const [config, setConfig] = useState({ milestoneInterval: 5, minScratchReward: 5, maxScratchReward: 50 });
-  const [scratchCardsClaimed, setScratchCardsClaimed] = useState(0);
+function PerksSubView({ onBack, onBalanceChange }) {
+  const { t } = useLanguageStore();
+  const [data, setData] = useState(null); // { config, progress, streak, scratchHistory }
+  const [loadError, setLoadError] = useState('');
   const [isScratching, setIsScratching] = useState(false);
+  const [reveal, setReveal] = useState(null); // { amount } | { error }
+
+  // Everything on this screen comes from the server: the admin's reward rules,
+  // the customer's counted payments, their streak and past card wins.
+  const load = async () => {
+    try {
+      const res = await UserAPI.getRewardsData();
+      if (res.success && res.data) {
+        setData(res.data);
+        setLoadError('');
+      }
+    } catch (err) {
+      setLoadError(err.response?.data?.message || 'Could not load your rewards. Pull down to retry.');
+    }
+  };
 
   useEffect(() => {
-    // Fetch transactions for count
-    UserAPI.getMyTransactions().then(res => {
-      if (res.success) {
-        setTxCount(res.data.length);
-      }
-    }).catch(console.error);
-    
-    // Fetch dynamic rewards config
-    UserAPI.getRewardsData().then(res => {
-      if (res.success && res.data) {
-        setConfig(res.data.config);
-        setScratchCardsClaimed(res.data.scratchCardsClaimed || 0);
-      }
-    }).catch(console.error);
+    load();
   }, []);
 
-  const interval = config.milestoneInterval || 5;
-  const currentCycleProgress = txCount % interval;
-  const progress = (currentCycleProgress / interval) * 100;
-  const remainingForNext = interval - currentCycleProgress;
+  const config = data?.config;
+  const p = data?.progress;
+  const streakDays = data?.streak?.days || 0;
+  const paidToday = Boolean(data?.streak?.paidToday);
+  const history = data?.scratchHistory || [];
+  const interval = p?.milestoneInterval || config?.milestoneInterval || 1;
+  const inCycle = p?.paymentsInCurrentCycle || 0;
+  const available = p?.availableCards || 0;
+  const progressPct = Math.min(100, (inCycle / interval) * 100);
 
-  // Earned scratch cards is how many times they hit the interval
-  const unlockedCardsCount = Math.floor(txCount / interval);
-
-  const unclaimedCount = Math.max(0, unlockedCardsCount - scratchCardsClaimed);
-  
-  // Always show at least 4 cards visually, filling the grid row
-  const totalCardsToShow = Math.max(4, unclaimedCount + (4 - (unclaimedCount % 4 || 4))); 
-  const scratchCards = Array.from({ length: totalCardsToShow }).map((_, i) => {
-    const logicalIndex = scratchCardsClaimed + i;
-    return {
-      id: logicalIndex,
-      isUnlocked: logicalIndex < unlockedCardsCount,
-      isScratched: false,
-      reward: null
-    };
-  });
-
-  const handleScratch = async (card) => {
-    if (!card.isUnlocked || card.isScratched || isScratching) return;
+  const handleScratch = async () => {
+    if (isScratching || available < 1) return;
     setIsScratching(true);
     try {
       const res = await UserAPI.claimScratchCard();
       if (res.success) {
-        setScratchCardsClaimed(res.data.scratchCardsClaimed);
-        alert(`You won ₹${res.data.rewardAmount}! Added to your wallet.`);
+        setReveal({ amount: res.data.rewardAmount });
+        if (typeof res.data.newBalance === 'number') onBalanceChange?.(res.data.newBalance);
+        load();
       } else {
-        alert(res.message || 'Failed to scratch card');
+        setReveal({ error: res.message || 'Could not open this card' });
       }
     } catch (err) {
-      console.error(err);
-      alert('Error scratching card');
+      setReveal({ error: err.response?.data?.message || 'Could not open this card. Please try again.' });
+      load();
     } finally {
       setIsScratching(false);
     }
   };
 
+  const streakLabel = streakDays >= 1
+    ? `${streakDays}-${t('Day Streak')}`
+    : t('Pay at a store today to start a streak');
+
   return (
     <div className="mesh-gradient text-on-surface min-h-screen flex flex-col font-body-lg pb-10">
-      {/* Hero Banner */}
-      <div className="bg-gradient-to-br from-[#7c3aed] via-[#9333ea] to-[#a855f7] text-white pt-12 pb-6 px-6 rounded-b-[3rem] shadow-lg shadow-primary/20 relative overflow-hidden">
-        <div className="app-container relative">
-          <div className="absolute top-0 right-0 w-32 h-32 bg-white/5 rounded-full blur-2xl pointer-events-none" />
-          
-          <div className="flex items-center gap-xs relative z-10 mb-4">
-            <button onClick={onBack} className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition-colors">
+      {/* Hero */}
+      <div className="bg-gradient-to-br from-[#7c3aed] via-[#9333ea] to-[#a855f7] text-white pt-12 pb-8 px-6 rounded-b-[3rem] shadow-lg shadow-primary/20">
+        <div className="app-container">
+          <div className="flex items-center gap-xs mb-4">
+            <button type="button" onClick={onBack} aria-label="Back" className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center">
               <span className="material-symbols-outlined text-[20px]">arrow_back</span>
             </button>
-            <span className="font-display text-title-md font-bold ml-1">Your Rewards</span>
+            <span className="font-display text-title-md font-bold ml-1">{t('Your Rewards')}</span>
           </div>
-
-          <div className="relative z-10 text-center space-y-1 mt-4">
-            <div className="inline-block px-3 py-1 bg-white/10 rounded-full border border-white/20 mb-2">
-              <span className="text-[11px] font-bold tracking-widest uppercase inline-flex items-center gap-1"><span className="material-symbols-outlined text-[14px] align-middle">local_fire_department</span> 5-Day Streak</span>
-            </div>
-            <h2 className="text-[32px] font-display font-black leading-tight">Reward Hub</h2>
-            <p className="text-white/80 text-body-sm">Keep shopping to unlock exclusive rewards</p>
+          <div className="text-center space-y-1 mt-2">
+            {data && (
+              <div className="inline-flex items-center gap-1 px-3 py-1 bg-white/10 rounded-full border border-white/20 mb-2">
+                <span className="material-symbols-outlined text-[14px]">local_fire_department</span>
+                <span className="text-[11px] font-bold tracking-wide uppercase">{streakLabel}</span>
+                {streakDays >= 1 && !paidToday && (
+                  <span className="text-[10px] font-semibold normal-case text-white/80">· {t('pay today to keep it')}</span>
+                )}
+              </div>
+            )}
+            <h2 className="text-[32px] font-display font-black leading-tight">{t('Reward Hub')}</h2>
+            {config && (
+              <p className="text-white/85 text-body-sm">
+                {t('Every')} {interval} {interval === 1 ? t('payment') : t('payments')} {t('at ZeeBac stores unlocks a scratch card worth')} ₹{config.minScratchReward}–₹{config.maxScratchReward}
+              </p>
+            )}
           </div>
         </div>
       </div>
 
-      <main className="flex-grow app-container px-container-margin py-lg space-y-8 -mt-4 relative z-20">
-        
-        {config.isActive === false ? (
+      <main className="flex-grow app-container px-container-margin py-lg space-y-6 -mt-4 relative z-20">
+        {!data && !loadError && (
+          <div className="bg-white rounded-3xl p-8 shadow-md flex justify-center">
+            <span className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin" />
+          </div>
+        )}
+
+        {loadError && (
+          <div className="bg-white rounded-3xl p-6 shadow-md text-center space-y-3">
+            <p className="text-sm text-rose-600 font-semibold">{loadError}</p>
+            <button type="button" onClick={load} className="px-4 py-2 rounded-xl bg-primary text-white text-xs font-bold">{t('Retry')}</button>
+          </div>
+        )}
+
+        {data && config?.isActive === false && (
           <div className="bg-white rounded-3xl p-8 border border-outline-variant/20 shadow-md text-center">
             <span className="material-symbols-outlined text-[48px] text-on-surface-variant/50 mb-4">stars</span>
-            <h3 className="font-bold text-lg text-on-surface mb-2">Rewards Unavailable</h3>
-            <p className="text-sm text-on-surface-variant">The rewards program is currently paused. Please check back later!</p>
+            <h3 className="font-bold text-lg text-on-surface mb-2">{t('Rewards Unavailable')}</h3>
+            <p className="text-sm text-on-surface-variant">{t('The rewards program is currently paused. Please check back later!')}</p>
           </div>
-        ) : (
+        )}
+
+        {data && config?.isActive !== false && p && (
           <>
-            {/* Milestone Card */}
-            <div className="bg-white rounded-3xl p-5 border border-outline-variant/20 shadow-md">
-              <div className="flex justify-between items-start mb-3">
+            {/* Progress to next card */}
+            <section className="bg-white rounded-3xl p-5 border border-outline-variant/20 shadow-md">
+              <div className="flex justify-between items-start gap-3 mb-3">
                 <div>
-                  <h3 className="font-bold text-body-lg text-on-surface">Scratch Card Milestone</h3>
-                  <p className="text-[12px] text-on-surface-variant">Shop at {remainingForNext} more stores to unlock a Scratch Card!</p>
+                  <h3 className="font-bold text-body-lg text-on-surface">{t('Next Scratch Card')}</h3>
+                  <p className="text-[12px] text-on-surface-variant">
+                    {p.paymentsToNextCard === 1
+                      ? t('1 more payment at a ZeeBac store to unlock it')
+                      : `${p.paymentsToNextCard} ${t('more payments at ZeeBac stores to unlock it')}`}
+                  </p>
                 </div>
-                <div className="w-10 h-10 bg-orange-100 rounded-full flex items-center justify-center text-orange-500">
+                <div className="w-10 h-10 bg-orange-100 rounded-full flex items-center justify-center text-orange-500 shrink-0">
                   <span className="material-symbols-outlined">redeem</span>
                 </div>
               </div>
               <div className="h-2.5 bg-surface-container-low rounded-full overflow-hidden">
-                <div 
-                  className="h-full bg-gradient-to-r from-orange-400 to-red-500 transition-all duration-1000"
-                  style={{ width: `${progress}%` }}
-                />
+                <div className="h-full bg-gradient-to-r from-orange-400 to-red-500 transition-all duration-700" style={{ width: `${progressPct}%` }} />
               </div>
-              <div className="mt-2 flex justify-between text-[10px] font-bold text-on-surface-variant">
-                <span>0 payments</span>
-                <span>{interval} payments</span>
+              <div className="mt-2 flex justify-between text-[11px] font-bold text-on-surface-variant">
+                <span>{inCycle} / {interval} {t('payments')}</span>
+                <span>{p.paymentsCount} {t('total')}</span>
               </div>
-            </div>
+            </section>
 
-            {/* Scratch Cards */}
-            <div className="space-y-4">
-              <h3 className="font-display text-title-md font-extrabold text-on-surface px-1">Scratch Cards</h3>
+            {/* Cards */}
+            <section className="space-y-3">
+              <h3 className="font-display text-title-md font-extrabold text-on-surface px-1">
+                {t('Scratch Cards')}
+                {available > 0 && (
+                  <span className="ml-2 align-middle px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-black">
+                    {available} {t('ready')}
+                  </span>
+                )}
+              </h3>
               <div className="grid grid-cols-2 gap-4">
-                {scratchCards.map(card => (
-                  <div 
-                    key={card.id}
-                    className={`aspect-square rounded-3xl p-4 flex flex-col items-center justify-center text-center relative overflow-hidden transition-transform active:scale-95 ${
-                      card.isScratched
-                        ? 'bg-surface-container border border-outline-variant/30 text-primary'
-                        : card.isUnlocked 
-                          ? 'bg-gradient-to-br from-green-400 to-emerald-600 text-white shadow-lg shadow-green-500/20 cursor-pointer' 
-                          : 'bg-surface-container-low border-2 border-dashed border-outline-variant/30 text-on-surface-variant opacity-60'
-                    }`}
-                    onClick={() => handleScratch(card)}
+                {Array.from({ length: available }).map((_, i) => (
+                  <button
+                    key={`ready-${i}`}
+                    type="button"
+                    disabled={isScratching}
+                    onClick={handleScratch}
+                    className="aspect-square rounded-3xl p-4 flex flex-col items-center justify-center text-center bg-gradient-to-br from-green-400 to-emerald-600 text-white shadow-lg shadow-green-500/20 cursor-pointer active:scale-95 transition-transform disabled:opacity-70"
                   >
-                    {card.isScratched ? (
-                      <>
-                        <span className="material-symbols-outlined text-[32px] mb-2 text-primary">check_circle</span>
-                        <span className="font-bold text-body-sm text-primary">Claimed</span>
-                      </>
-                    ) : card.isUnlocked ? (
-                      <>
-                        <div className="absolute inset-0 bg-[url('data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI4IiBoZWlnaHQ9IjgiPgo8cmVjdCB3aWR0aD0iOCIgaGVpZ2h0PSI4IiBmaWxsPSIjZmZmIiBmaWxsLW9wYWNpdHk9IjAuMSIvPgo8L3N2Zz4=')] opacity-50 mix-blend-overlay" />
-                        <span className="material-symbols-outlined text-[32px] mb-2 relative z-10">star</span>
-                        <span className="font-bold text-body-sm relative z-10">Tap to Scratch</span>
-                      </>
+                    {isScratching && i === 0 ? (
+                      <span className="w-8 h-8 border-4 border-white border-t-transparent rounded-full animate-spin" />
                     ) : (
                       <>
-                        <span className="material-symbols-outlined text-[32px] mb-2 opacity-50">lock</span>
-                        <span className="font-bold text-[11px] px-2">Locked</span>
+                        <span className="material-symbols-outlined text-[32px] mb-2">star</span>
+                        <span className="font-bold text-body-sm">{t('Tap to Scratch')}</span>
                       </>
                     )}
+                  </button>
+                ))}
+
+                {/* The next card being worked towards */}
+                <div className="aspect-square rounded-3xl p-4 flex flex-col items-center justify-center text-center bg-surface-container-low border-2 border-dashed border-outline-variant/30 text-on-surface-variant">
+                  <span className="material-symbols-outlined text-[32px] mb-2 opacity-50">lock</span>
+                  <span className="font-bold text-[11px] px-2">
+                    {p.paymentsToNextCard === 1 ? t('Unlocks after 1 more payment') : `${t('Unlocks after')} ${p.paymentsToNextCard} ${t('more payments')}`}
+                  </span>
+                </div>
+
+                {history.slice(0, 6).map((h, i) => (
+                  <div key={`won-${i}`} className="aspect-square rounded-3xl p-4 flex flex-col items-center justify-center text-center bg-white border border-outline-variant/30">
+                    <span className="material-symbols-outlined text-[28px] mb-1 text-emerald-600">check_circle</span>
+                    <span className="font-black text-xl text-gray-900">₹{h.amount}</span>
+                    <span className="text-[10px] text-on-surface-variant mt-1">
+                      {t('Won on')} {new Date(h.at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}
+                    </span>
                   </div>
                 ))}
               </div>
-            </div>
+            </section>
           </>
         )}
-
       </main>
+
+      {/* Result */}
+      {reveal && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-6" onClick={() => setReveal(null)}>
+          <div role="dialog" aria-modal="true" className="bg-white rounded-3xl p-6 w-full max-w-xs text-center space-y-3 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            {reveal.error ? (
+              <>
+                <span className="material-symbols-outlined text-[44px] text-rose-500">error</span>
+                <p className="text-sm font-semibold text-gray-800">{reveal.error}</p>
+              </>
+            ) : (
+              <>
+                <span className="material-symbols-outlined text-[48px] text-amber-500">celebration</span>
+                <p className="text-xs font-bold uppercase tracking-wider text-gray-500">{t('You won')}</p>
+                <p className="text-4xl font-black text-primary">₹{reveal.amount}</p>
+                <p className="text-xs text-gray-500">{t('Added to your ZeeBac wallet')}</p>
+              </>
+            )}
+            <button type="button" onClick={() => setReveal(null)} className="w-full py-3 rounded-xl bg-primary text-white font-bold text-sm">
+              {t('OK')}
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -1659,13 +1719,10 @@ function AddFundsSubView({ balance, currentUser, onBack, setBalance, onSuccess }
       });
       setUtrInput('');
       setUtrError('');
+      // The UPI app opens from the "Open UPI app" button in the sheet. It used to
+      // be launched here by script, after an await and outside any tap: browsers
+      // and older app builds then left the page blank instead of opening the app.
       setShowQrModal(true);
-
-      // On mobile devices, automatically trigger the UPI Intent link to open UPI app picker
-      const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-      if (isMobile && upiUri) {
-        window.location.href = upiUri;
-      }
     } catch (err) {
       setErrorMsg(err.response?.data?.message || err.message || 'Failed to generate Dynamic UPI QR');
     } finally {
@@ -1808,337 +1865,275 @@ function AddFundsSubView({ balance, currentUser, onBack, setBalance, onSuccess }
     );
   }
 
+  const quickAmounts = [100, 200, 500, 1000, 2000];
+  const isUpi = paymentMethod === 'DYNAMIC_QR';
+  const isMobileDevice = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+
   return (
-    <div className="mesh-gradient text-on-surface min-h-screen flex flex-col font-body-lg pb-16">
+    <div className="mesh-gradient text-on-surface min-h-screen flex flex-col font-body-lg">
       {/* Header */}
-      <header className="sticky top-0 z-50 bg-white/80 backdrop-blur-md px-container-margin py-md border-b border-outline-variant/10 shadow-xs">
-        <div className="app-container flex items-center justify-between">
-          <div className="flex items-center gap-xs">
-            <button
-              onClick={onBack}
-              className="w-10 h-10 rounded-full hover:bg-surface-container flex items-center justify-center text-on-surface-variant transition-transform active:scale-95 cursor-pointer"
-            >
-              <span className="material-symbols-outlined text-primary">arrow_back</span>
-            </button>
-            <div>
-              <span className="font-display text-title-md text-primary font-bold ml-1">{t('Add Money to Wallet')}</span>
-              <p className="text-[11px] text-gray-500 ml-1 font-medium">{t('Instant Top-up & 0% Fee Merchant Transfers')}</p>
-            </div>
-          </div>
+      <header className="sticky top-0 z-40 bg-white/90 backdrop-blur-md px-container-margin py-3 border-b border-outline-variant/10 shadow-xs">
+        <div className="app-container max-w-lg mx-auto flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onBack}
+            aria-label="Back"
+            className="w-10 h-10 rounded-full hover:bg-surface-container flex items-center justify-center transition-transform active:scale-95 cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-primary">arrow_back</span>
+          </button>
+          <h1 className="font-display text-title-md text-gray-900 font-bold flex-1">{t('Add Money')}</h1>
           <div className="text-right">
-            <span className="text-[10px] text-gray-500 uppercase font-bold tracking-wider">{t('Balance')}</span>
-            <p className="text-sm font-black text-primary">₹{balance.toFixed(2)}</p>
+            <span className="block text-[10px] text-gray-500 uppercase font-bold tracking-wider">{t('Balance')}</span>
+            <span className="text-sm font-black text-primary">₹{Number(balance || 0).toFixed(2)}</span>
           </div>
         </div>
       </header>
 
-      {/* Main Body */}
-      <main className="flex-grow app-container px-container-margin py-lg space-y-6 text-left max-w-lg mx-auto w-full">
-        {/* Amount Input Card */}
-        <div className="bg-white border border-outline-variant/30 rounded-3xl p-6 shadow-sm space-y-5 text-center">
-          <p className="font-caption text-[11px] text-gray-500 uppercase tracking-widest font-bold">
-            {t('Enter Amount to Add')}
-          </p>
-
-          <div className="flex items-center justify-center gap-1.5 py-1">
+      <main className="flex-grow app-container max-w-lg mx-auto w-full px-container-margin pt-5 pb-36 space-y-5 text-left">
+        {/* 1. Amount */}
+        <section className="bg-white rounded-3xl border border-gray-100 shadow-sm p-5 space-y-4">
+          <label htmlFor="add-amount" className="block text-xs font-bold text-gray-500 uppercase tracking-wider">
+            {t('Enter Amount')}
+          </label>
+          <div className="flex items-center gap-2 border-b-2 border-gray-100 focus-within:border-primary pb-2 transition-colors">
             <span className="text-3xl font-black text-gray-400">₹</span>
             <input
+              id="add-amount"
               type="number"
-              inputMode="decimal"
+              inputMode="numeric"
+              min="1"
               value={amount}
               onChange={(e) => {
                 setAmount(e.target.value);
                 setErrorMsg('');
               }}
               placeholder="0"
-              className="text-4xl font-black text-primary text-center bg-transparent outline-none w-44 placeholder:text-gray-300 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+              className="flex-1 min-w-0 text-4xl font-black text-gray-900 bg-transparent outline-none placeholder:text-gray-300 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
             />
           </div>
-
-          {/* Quick Amount Pills */}
-          <div className="flex flex-wrap gap-2 justify-center pt-1">
-            {[100, 200, 500, 1000, 2000].map((pillVal) => (
+          <div className="flex flex-wrap gap-2">
+            {quickAmounts.map((v) => (
               <button
-                key={pillVal}
+                key={v}
                 type="button"
                 onClick={() => {
-                  setAmount(String(pillVal));
+                  setAmount(String(v));
                   setErrorMsg('');
                 }}
-                className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-all active:scale-95 cursor-pointer ${
-                  amount === String(pillVal)
-                    ? 'bg-primary text-white shadow-sm'
-                    : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                className={`px-4 py-2 rounded-full text-xs font-bold border transition-all active:scale-95 cursor-pointer ${
+                  amount === String(v)
+                    ? 'bg-primary text-white border-primary'
+                    : 'bg-white text-gray-700 border-gray-200 hover:border-primary/40'
                 }`}
               >
-                +₹{pillVal}
+                ₹{v}
               </button>
             ))}
           </div>
+        </section>
 
-          {/* Zero Charge Highlight Banner */}
-          <div className="bg-emerald-50 border border-emerald-200/80 rounded-2xl p-3 text-left flex items-center gap-3">
-            <div className="w-8 h-8 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-              <span className="material-symbols-outlined text-[18px]">verified</span>
-            </div>
-            <div className="text-[12px] text-emerald-950">
-              <strong className="text-emerald-800">{t('Zero Extra Charges on Merchant Transfer')}</strong>
-              <p className="text-[11px] text-emerald-700/90 leading-tight mt-0.5">
-                {t('Once added, transferring funds to merchants or paying at counters carries 0% extra fee.')}
-              </p>
-            </div>
-          </div>
-        </div>
+        {/* 2. Payment method */}
+        <section className="space-y-2.5">
+          <h2 className="text-xs font-bold text-gray-500 uppercase tracking-wider px-1">{t('Pay Using')}</h2>
 
-        {/* Payment Methods Section */}
-        <div className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-gray-600">{t('Choose Payment Method')}</h3>
-            <span className="text-[11px] text-emerald-600 font-bold">{t('Direct UPI = 0% Fee')}</span>
-          </div>
+          {[
+            {
+              id: 'DYNAMIC_QR',
+              icon: 'qr_code_2',
+              title: t('UPI'),
+              sub: t('GPay, PhonePe, Paytm, BHIM or scan QR'),
+              badge: t('No fee'),
+              badgeCls: 'bg-emerald-100 text-emerald-800',
+            },
+            {
+              id: 'RAZORPAY',
+              icon: 'credit_card',
+              title: t('Card / Netbanking'),
+              sub: t('Debit card, credit card, netbanking via Razorpay'),
+              badge: t('Bank charges may apply'),
+              badgeCls: 'bg-amber-100 text-amber-800',
+            },
+          ].map((m) => {
+            const active = paymentMethod === m.id;
+            return (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => {
+                  setPaymentMethod(m.id);
+                  setErrorMsg('');
+                }}
+                aria-pressed={active}
+                className={`w-full bg-white rounded-2xl p-4 border-2 flex items-center gap-3 text-left transition-all cursor-pointer ${
+                  active ? 'border-primary shadow-md' : 'border-gray-100 hover:border-gray-200'
+                }`}
+              >
+                <span
+                  className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
+                    active ? 'bg-primary text-white' : 'bg-gray-100 text-gray-600'
+                  }`}
+                >
+                  <span className="material-symbols-outlined text-[24px]">{m.icon}</span>
+                </span>
+                <span className="flex-1 min-w-0">
+                  <span className="flex items-center gap-2 flex-wrap">
+                    <span className="font-extrabold text-[15px] text-gray-900">{m.title}</span>
+                    <span className={`px-2 py-0.5 text-[10px] font-black rounded-full ${m.badgeCls}`}>{m.badge}</span>
+                  </span>
+                  <span className="block text-xs text-gray-500 mt-0.5">{m.sub}</span>
+                </span>
+                <span
+                  className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                    active ? 'border-primary' : 'border-gray-300'
+                  }`}
+                >
+                  {active && <span className="w-2.5 h-2.5 rounded-full bg-primary" />}
+                </span>
+              </button>
+            );
+          })}
 
-          {/* Option 1: Dynamic UPI QR (Direct UPI) */}
-          <div
-            onClick={() => setPaymentMethod('DYNAMIC_QR')}
-            className={`bg-white rounded-2xl p-4 border-2 transition-all cursor-pointer relative shadow-xs ${
-              paymentMethod === 'DYNAMIC_QR'
-                ? 'border-emerald-500 bg-emerald-50/20 shadow-md ring-2 ring-emerald-500/20'
-                : 'border-gray-200 hover:border-gray-300'
-            }`}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-start gap-3">
-                <div className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
-                  paymentMethod === 'DYNAMIC_QR' ? 'bg-emerald-600 text-white shadow-sm' : 'bg-gray-100 text-gray-700'
-                }`}>
-                  <span className="material-symbols-outlined text-[24px]">qr_code_2</span>
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h4 className="font-extrabold text-[14px] text-gray-900">{t('Dynamic UPI QR')}</h4>
-                    <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 text-[10px] font-black rounded-full uppercase tracking-wider">
-                      {t('0% Extra Charge')}
-                    </span>
-                  </div>
-                  <p className="text-xs text-gray-600 mt-1 font-medium">
-                    {t('Pay via GPay, PhonePe, Paytm, BHIM or Scan Dynamic QR')}
-                  </p>
-                  <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-emerald-700 font-semibold">
-                    <span className="inline-flex items-center gap-0.5">
-                      <span className="material-symbols-outlined text-[14px]">check_circle</span>
-                      {t('0% Gateway Charges')}
-                    </span>
-                    <span>•</span>
-                    <span className="inline-flex items-center gap-0.5">
-                      <span className="material-symbols-outlined text-[14px]">bolt</span>
-                      {t('Instant Credit')}
-                    </span>
-                    <span>•</span>
-                    <span className="inline-flex items-center gap-0.5">
-                      <span className="material-symbols-outlined text-[14px]">storefront</span>
-                      {t('Free Merchant Transfer')}
-                    </span>
-                  </div>
-                </div>
-              </div>
+          {isUpi && (
+            <p className="text-[11px] text-gray-500 px-1 leading-relaxed">
+              {t('After paying, enter the 12-digit UPI reference (UTR). Money is added once ZeeBac confirms the payment.')}
+            </p>
+          )}
+        </section>
 
-              <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 mt-0.5 ${
-                paymentMethod === 'DYNAMIC_QR' ? 'border-emerald-600 bg-emerald-600' : 'border-gray-300'
-              }`}>
-                {paymentMethod === 'DYNAMIC_QR' && <div className="w-2 h-2 rounded-full bg-white" />}
-              </div>
-            </div>
-          </div>
+        {/* 3. At a store */}
+        <button
+          type="button"
+          onClick={() => navigate('/scan')}
+          className="w-full bg-white rounded-2xl border border-dashed border-primary/40 p-4 flex items-center gap-3 text-left hover:bg-purple-50/40 transition-colors cursor-pointer"
+        >
+          <span className="w-11 h-11 rounded-xl bg-purple-50 text-primary flex items-center justify-center shrink-0">
+            <span className="material-symbols-outlined text-[24px]">qr_code_scanner</span>
+          </span>
+          <span className="flex-1 min-w-0">
+            <span className="block font-extrabold text-[14px] text-gray-900">{t('At a ZeeBac partner store?')}</span>
+            <span className="block text-xs text-gray-500 mt-0.5">{t("Scan the store's QR to pay there directly")}</span>
+          </span>
+          <span className="material-symbols-outlined text-gray-400">chevron_right</span>
+        </button>
 
-          {/* Option 2: Razorpay Online Gateway */}
-          <div
-            onClick={() => setPaymentMethod('RAZORPAY')}
-            className={`bg-white rounded-2xl p-4 border-2 transition-all cursor-pointer relative shadow-xs ${
-              paymentMethod === 'RAZORPAY'
-                ? 'border-primary bg-purple-50/20 shadow-md ring-2 ring-primary/20'
-                : 'border-gray-200 hover:border-gray-300'
-            }`}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-start gap-3">
-                <div className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
-                  paymentMethod === 'RAZORPAY' ? 'bg-primary text-white shadow-sm' : 'bg-gray-100 text-gray-700'
-                }`}>
-                  <span className="material-symbols-outlined text-[24px]">credit_card</span>
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h4 className="font-extrabold text-[14px] text-gray-900">{t('Razorpay Gateway')}</h4>
-                    <span className="px-2 py-0.5 bg-amber-100 text-amber-800 text-[10px] font-black rounded-full uppercase tracking-wider">
-                      {t('Gateway Charges Apply')}
-                    </span>
-                  </div>
-                  <p className="text-xs text-gray-600 mt-1 font-medium">
-                    {t('Credit Cards, Debit Cards, NetBanking, Gateway UPI')}
-                  </p>
-                  {/* Explicit User Warning Required in Prompt */}
-                  <div className="mt-2 bg-amber-50 border border-amber-200 rounded-lg p-2 text-[11px] text-amber-900 flex items-start gap-1.5">
-                    <span className="material-symbols-outlined text-amber-600 text-[15px] shrink-0 mt-0.5">info</span>
-                    <span>
-                      {t('Payment gateway charges apply on cards/netbanking via Razorpay gateway. Use Dynamic UPI QR for 0% extra fee.')}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 mt-0.5 ${
-                paymentMethod === 'RAZORPAY' ? 'border-primary bg-primary' : 'border-gray-300'
-              }`}>
-                {paymentMethod === 'RAZORPAY' && <div className="w-2 h-2 rounded-full bg-white" />}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Breakdown Card */}
-        <div className="bg-white rounded-2xl border border-gray-200 p-4 shadow-xs space-y-2 text-xs">
-          <div className="flex justify-between text-gray-600">
-            <span>{t('Recharge Amount')}</span>
-            <span className="font-bold text-gray-900">₹{amountNum.toFixed(2)}</span>
-          </div>
-          <div className="flex justify-between items-center">
-            <span className="text-gray-600">{t('Platform Extra Fee')}</span>
-            {paymentMethod === 'DYNAMIC_QR' ? (
-              <span className="font-bold text-emerald-600">₹0.00 (0% Fee • Zero Charge)</span>
-            ) : (
-              <span className="font-bold text-amber-700">{t('Gateway Charges by Bank/PG')}</span>
-            )}
-          </div>
-          <div className="flex justify-between items-center">
-            <span className="text-gray-600">{t('Merchant Transfer Fee')}</span>
-            <span className="font-bold text-emerald-600">₹0.00 ({t('Free')})</span>
-          </div>
-          <div className="pt-2 border-t border-gray-100 flex justify-between items-center text-sm font-bold text-gray-900">
-            <span>{t('Total Payable')}</span>
-            <span className="text-base font-black text-primary">₹{amountNum.toFixed(2)}</span>
-          </div>
-        </div>
-
-        {/* Error message */}
         {errorMsg && (
-          <div className="bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl p-3 flex items-center gap-2">
+          <div role="alert" className="bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl p-3 flex items-center gap-2">
             <span className="material-symbols-outlined text-[18px]">error</span>
             <span>{errorMsg}</span>
           </div>
         )}
-
-        {/* Action Button */}
-        <button
-          type="button"
-          disabled={!isValidAmount || isProcessing}
-          onClick={paymentMethod === 'DYNAMIC_QR' ? handleGenerateDynamicQr : handlePayViaRazorpay}
-          className="w-full py-4 rounded-2xl bg-gradient-to-r from-primary via-purple-600 to-indigo-600 text-white font-extrabold text-sm shadow-md hover:shadow-lg active:scale-[0.98] transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-        >
-          {isProcessing ? (
-            <>
-              <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-              <span>{t('Processing Recharge...')}</span>
-            </>
-          ) : (
-            <>
-              <span className="material-symbols-outlined text-[20px]">
-                {paymentMethod === 'DYNAMIC_QR' ? 'qr_code_scanner' : 'credit_card'}
-              </span>
-              <span>
-                {paymentMethod === 'DYNAMIC_QR'
-                  ? `Proceed to Add ₹${amountNum.toFixed(2)} via Dynamic QR (0% Fee)`
-                  : `Proceed to Pay ₹${amountNum.toFixed(2)} via Razorpay`}
-              </span>
-            </>
-          )}
-        </button>
-
-        {/* Option to Scan Vendor QR at physical store */}
-        <div className="pt-1 text-center">
-          <button
-            type="button"
-            onClick={() => navigate('/scan-qr')}
-            className="inline-flex items-center gap-1.5 text-xs text-primary font-bold hover:underline cursor-pointer"
-          >
-            <span className="material-symbols-outlined text-[16px]">qr_code_scanner</span>
-            <span>{t('At a ZeeBac Partner Store? Scan Merchant Dynamic QR')}</span>
-          </button>
-        </div>
       </main>
 
-      {/* ─── DYNAMIC UPI QR MODAL ─── */}
+      {/* Sticky pay bar */}
+      <div className="fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-gray-100 shadow-[0_-4px_20px_rgba(0,0,0,0.05)] pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div className="app-container max-w-lg mx-auto px-container-margin pt-3 space-y-2">
+          <div className="flex items-center justify-between text-xs">
+            <span className="text-gray-500">{t('You pay')}</span>
+            <span className="font-black text-gray-900 text-base">₹{amountNum.toFixed(2)}</span>
+          </div>
+          <button
+            type="button"
+            disabled={!isValidAmount || isProcessing}
+            onClick={isUpi ? handleGenerateDynamicQr : handlePayViaRazorpay}
+            className="w-full py-4 rounded-2xl bg-gradient-to-r from-primary to-purple-600 text-white font-extrabold text-sm shadow-md active:scale-[0.98] transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+          >
+            {isProcessing ? (
+              <>
+                <span className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                <span>{t('Please wait...')}</span>
+              </>
+            ) : (
+              <>
+                <span className="material-symbols-outlined text-[20px]">{isUpi ? 'qr_code_2' : 'lock'}</span>
+                <span>{isUpi ? `${t('Pay')} ₹${amountNum.toFixed(2)} ${t('with UPI')}` : `${t('Pay')} ₹${amountNum.toFixed(2)} ${t('securely')}`}</span>
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* UPI payment sheet */}
       {showQrModal && qrData && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn">
-          <div className="bg-white rounded-[2rem] w-full max-w-sm p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto text-center relative animate-scaleUp">
-            {/* Close button */}
-            <button
-              onClick={() => setShowQrModal(false)}
-              className="absolute top-4 right-4 w-9 h-9 rounded-full bg-gray-100 hover:bg-gray-200 flex items-center justify-center text-gray-500 cursor-pointer"
-            >
-              <span className="material-symbols-outlined text-[20px]">close</span>
-            </button>
-
-            {/* Modal Title */}
-            <div>
-              <span className="px-3 py-1 bg-emerald-100 text-emerald-800 text-[10px] font-black rounded-full uppercase tracking-wider">
-                0% Extra Charge • Free Direct UPI
-              </span>
-              <h3 className="font-extrabold text-xl text-gray-900 mt-2">{t('Scan & Pay via UPI')}</h3>
-              <p className="text-xs text-gray-500">{t('Add money to ZeeBac Wallet instantly')}</p>
+        <div
+          className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center"
+          onClick={() => setShowQrModal(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="bg-white w-full sm:max-w-sm rounded-t-[2rem] sm:rounded-[2rem] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl max-h-[92vh] overflow-y-auto space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="font-extrabold text-lg text-gray-900">{t('Pay with UPI')}</h3>
+                <p className="text-xs text-gray-500">
+                  {t('Amount')}: <strong className="text-gray-900">₹{Number(qrData.amount || 0).toFixed(2)}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowQrModal(false)}
+                aria-label="Close"
+                className="w-9 h-9 rounded-full bg-gray-100 hover:bg-gray-200 flex items-center justify-center text-gray-500 cursor-pointer shrink-0"
+              >
+                <span className="material-symbols-outlined text-[20px]">close</span>
+              </button>
             </div>
 
-            {/* Amount Badge */}
-            <div className="bg-purple-50 border border-purple-200/80 rounded-2xl py-2 px-4 inline-block">
-              <span className="text-xs text-purple-700 font-bold">{t('Amount to Pay:')} </span>
-              <span className="text-2xl font-black text-purple-900">₹{qrData.amount.toFixed(2)}</span>
-            </div>
-
-            {/* High-Res Dynamic QR Image */}
-            <div className="bg-white border-2 border-purple-200 rounded-2xl p-3 shadow-inner inline-block mx-auto">
-              <img
-                src={qrData.qrImageUrl}
-                alt="Dynamic UPI QR"
-                className="w-56 h-56 object-contain rounded-lg mx-auto"
-              />
-              <p className="text-[10px] text-gray-500 font-mono mt-1 font-bold">
-                Scan with GPay, PhonePe, Paytm, BHIM
+            {/* Step 1 */}
+            <div className="space-y-3">
+              <p className="text-xs font-bold text-gray-800 flex items-center gap-2">
+                <span className="w-5 h-5 rounded-full bg-primary text-white text-[11px] flex items-center justify-center">1</span>
+                {isMobileDevice ? t('Pay in your UPI app') : t('Scan with any UPI app')}
               </p>
-            </div>
 
-            {/* UPI ID & Deep-link Action Buttons */}
-            <div className="space-y-2">
-              <div className="bg-gray-50 border border-gray-200 rounded-xl p-2.5 flex items-center justify-between text-xs">
-                <div className="text-left">
-                  <span className="text-[10px] text-gray-400 uppercase font-bold block">{t('ZeeBac UPI ID')}</span>
-                  <span className="font-mono font-bold text-gray-800">{qrData.payeeVpa}</span>
+              {isMobileDevice && (
+                <a
+                  href={qrData.upiUri}
+                  className="w-full py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-sm flex items-center justify-center gap-2 active:scale-95 transition-transform"
+                >
+                  <span className="material-symbols-outlined text-[18px]">open_in_new</span>
+                  <span>{t('Open UPI app')}</span>
+                </a>
+              )}
+
+              <div className="flex flex-col items-center gap-1">
+                {isMobileDevice && <span className="text-[11px] text-gray-400">{t('or scan this QR from another phone')}</span>}
+                <img
+                  src={qrData.qrImageUrl}
+                  alt="UPI QR code"
+                  className={`${isMobileDevice ? 'w-40 h-40' : 'w-56 h-56'} object-contain rounded-xl border border-gray-100 p-2`}
+                />
+              </div>
+
+              <div className="bg-gray-50 border border-gray-200 rounded-xl p-2.5 flex items-center justify-between gap-2 text-xs">
+                <div className="min-w-0">
+                  <span className="text-[10px] text-gray-400 uppercase font-bold block">{t('UPI ID')}</span>
+                  <span className="font-mono font-bold text-gray-800 break-all">{qrData.payeeVpa}</span>
                 </div>
                 <button
                   type="button"
                   onClick={handleCopyUpi}
-                  className="px-2.5 py-1 bg-primary text-white text-[11px] font-bold rounded-lg hover:opacity-90 active:scale-95 cursor-pointer"
+                  className="px-3 py-1.5 bg-white border border-gray-200 text-gray-700 text-[11px] font-bold rounded-lg hover:bg-gray-100 active:scale-95 cursor-pointer shrink-0"
                 >
                   {copiedUpi ? t('Copied!') : t('Copy')}
                 </button>
               </div>
-
-              {/* Mobile Deep link */}
-              <a
-                href={qrData.upiUri}
-                className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow-sm flex items-center justify-center gap-2 cursor-pointer transition-transform active:scale-95"
-              >
-                <span className="material-symbols-outlined text-[18px]">open_in_new</span>
-                <span>{t('Pay via UPI App (GPay / PhonePe / Paytm)')}</span>
-              </a>
             </div>
 
-            {/* Step 2: UTR Verification */}
-            <div className="border-t border-gray-100 pt-4 space-y-2 text-left">
-              <label className="text-xs font-bold text-gray-800 block">
-                {t('Paid? Enter 12-Digit UPI Reference (UTR) Number:')}
+            {/* Step 2 */}
+            <div className="border-t border-gray-100 pt-4 space-y-2">
+              <label htmlFor="utr-input" className="text-xs font-bold text-gray-800 flex items-center gap-2">
+                <span className="w-5 h-5 rounded-full bg-primary text-white text-[11px] flex items-center justify-center">2</span>
+                {t('Enter the 12-digit UPI reference (UTR)')}
               </label>
               <div className="flex gap-2">
                 <input
+                  id="utr-input"
                   type="text"
+                  inputMode="numeric"
                   maxLength={12}
                   value={utrInput}
                   onChange={(e) => {
@@ -2146,27 +2141,24 @@ function AddFundsSubView({ balance, currentUser, onBack, setBalance, onSuccess }
                     setUtrError('');
                   }}
                   placeholder="e.g. 423456789012"
-                  className="flex-1 bg-gray-50 border border-gray-300 rounded-xl px-3 py-2 text-xs font-mono font-bold outline-none focus:border-primary"
+                  className="flex-1 min-w-0 bg-gray-50 border border-gray-300 rounded-xl px-3 py-2.5 text-sm font-mono font-bold outline-none focus:border-primary"
                 />
                 <button
                   type="button"
                   disabled={utrInput.length !== 12 || isClaimingUtr}
                   onClick={handleClaimUtrPayment}
-                  className="px-4 py-2 bg-gradient-to-r from-primary to-purple-600 text-white rounded-xl text-xs font-extrabold hover:opacity-95 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer flex items-center gap-1"
+                  className="px-4 py-2.5 bg-primary text-white rounded-xl text-xs font-extrabold active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer flex items-center gap-1 shrink-0"
                 >
                   {isClaimingUtr ? (
-                    <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
                   ) : (
-                    <span>{t('Verify')}</span>
+                    <span>{t('Submit')}</span>
                   )}
                 </button>
               </div>
-
-              {utrError && (
-                <p className="text-[11px] text-rose-600 font-semibold mt-1">{utrError}</p>
-              )}
-              <p className="text-[10px] text-gray-500">
-                {t('You can find the 12-digit UPI Transaction / UTR number in your UPI app receipt or bank SMS.')}
+              {utrError && <p className="text-[11px] text-rose-600 font-semibold">{utrError}</p>}
+              <p className="text-[11px] text-gray-500">
+                {t('Find it in your UPI app under payment details, or in the bank SMS.')}
               </p>
             </div>
           </div>
@@ -2175,4 +2167,3 @@ function AddFundsSubView({ balance, currentUser, onBack, setBalance, onSuccess }
     </div>
   );
 }
-

@@ -4,6 +4,7 @@ import bcrypt from 'bcryptjs';
 import User from '../models/User.js';
 import Vendor from '../models/Vendor.js';
 import Transaction from '../models/Transaction.js';
+import { runInTransaction } from '../utils/sellerSettlement.util.js';
 import Wallet from '../models/Wallet.js';
 import WalletTransaction from '../models/WalletTransaction.js';
 import CashbackRequest from '../models/CashbackRequest.js';
@@ -2140,16 +2141,93 @@ export const getUserWithdrawals = async (req, res) => {
 };
 
 // ─── Phase C: Dynamic Rewards & Offers ───
+// ─── Reward Hub: scratch cards & payment streak ───
+// Everything the Reward Hub shows is worked out here, from the admin's
+// RewardConfig and the customer's own payments, so the screen and the claim
+// endpoint can never disagree.
+
+// Only payments that went through count. Pending, flagged, held, rejected and
+// refunded bills do not unlock a card: a card is paid in real money.
+const REWARD_PAYMENT_STATUSES = ['Approved'];
+const REWARD_TZ = 'Asia/Kolkata';
+
+const loadRewardConfig = async () => {
+  const c = await RewardConfig.findOne().lean();
+  const interval = Math.max(1, Math.floor(Number(c?.milestoneInterval) || 5));
+  let min = Math.max(0, Math.floor(Number(c?.minScratchReward ?? 5)));
+  let max = Math.max(0, Math.floor(Number(c?.maxScratchReward ?? 50)));
+  if (max < min) [min, max] = [max, min];
+  return { isActive: c?.isActive !== false, milestoneInterval: interval, minScratchReward: min, maxScratchReward: max };
+};
+
+const dayKey = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: REWARD_TZ }).format(d); // YYYY-MM-DD
+
+/** Consecutive days (India time) with at least one counted payment, ending today or yesterday. */
+const computePaymentStreak = async (customerId, now = new Date()) => {
+  const since = new Date(now.getTime() - 400 * 24 * 3600 * 1000);
+  const days = await Transaction.aggregate([
+    { $match: { customerId: new mongoose.Types.ObjectId(String(customerId)), status: { $in: REWARD_PAYMENT_STATUSES }, createdAt: { $gte: since } } },
+    { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt', timezone: REWARD_TZ } } } },
+  ]);
+  const set = new Set(days.map((d) => d._id));
+  const today = dayKey(now);
+  const yesterday = dayKey(new Date(now.getTime() - 24 * 3600 * 1000));
+  // A streak is still alive until the end of the day after the last payment.
+  let cursor = set.has(today) ? now : set.has(yesterday) ? new Date(now.getTime() - 24 * 3600 * 1000) : null;
+  let streak = 0;
+  while (cursor && set.has(dayKey(cursor))) {
+    streak += 1;
+    cursor = new Date(cursor.getTime() - 24 * 3600 * 1000);
+  }
+  return { days: streak, paidToday: set.has(today) };
+};
+
+export const getRewardProgress = async (userId, config) => {
+  const cfg = config || (await loadRewardConfig());
+  const [user, paymentsCount] = await Promise.all([
+    User.findById(userId).select('scratchCardsClaimed').lean(),
+    Transaction.countDocuments({ customerId: userId, status: { $in: REWARD_PAYMENT_STATUSES } }),
+  ]);
+  const claimed = Math.max(0, Number(user?.scratchCardsClaimed) || 0);
+  const unlocked = Math.floor(paymentsCount / cfg.milestoneInterval);
+  const inCycle = paymentsCount % cfg.milestoneInterval;
+  return {
+    paymentsCount,
+    milestoneInterval: cfg.milestoneInterval,
+    paymentsInCurrentCycle: inCycle,
+    paymentsToNextCard: cfg.milestoneInterval - inCycle,
+    unlockedCards: unlocked,
+    claimedCards: Math.min(claimed, unlocked),
+    availableCards: Math.max(0, unlocked - claimed),
+  };
+};
+
 export const getRewardData = async (req, res) => {
   try {
-    let config = await RewardConfig.findOne();
-    if (!config) {
-      config = { milestoneInterval: 5, minScratchReward: 5, maxScratchReward: 50, isActive: true };
-    }
-    const offers = await PartnerOffer.find({ isActive: true }).sort({ createdAt: -1 });
-    const user = await User.findById(req.user.id);
-    
-    res.status(200).json({ success: true, data: { config, offers, scratchCardsClaimed: user?.scratchCardsClaimed || 0 } });
+    const config = await loadRewardConfig();
+    const [offers, progress, streak, history] = await Promise.all([
+      PartnerOffer.find({ isActive: true }).sort({ createdAt: -1 }),
+      getRewardProgress(req.user.id, config),
+      computePaymentStreak(req.user.id),
+      WalletTransaction.find({ ownerId: req.user.id, category: 'scratch_card_reward' })
+        .sort({ createdAt: -1 })
+        .limit(20)
+        .select('amount createdAt')
+        .lean(),
+    ]);
+
+    res.status(200).json({
+      success: true,
+      data: {
+        config,
+        offers,
+        progress,
+        streak,
+        scratchHistory: history.map((h) => ({ amount: h.amount, at: h.createdAt })),
+        // Kept for older app builds.
+        scratchCardsClaimed: progress.claimedCards,
+      },
+    });
   } catch (error) {
     logger.error(`getRewardData error: ${error.message}`);
     res.status(500).json({ success: false, message: 'Server Error' });
@@ -2158,54 +2236,47 @@ export const getRewardData = async (req, res) => {
 
 export const claimScratchCard = async (req, res) => {
   try {
-    const user = await User.findById(req.user.id);
+    const config = await loadRewardConfig();
+    if (!config.isActive) {
+      return res.status(403).json({ success: false, code: 'REWARDS_PAUSED', message: 'The rewards programme is paused right now.' });
+    }
+
+    const user = await User.findById(req.user.id).select('_id zeebacId fcmTokens').lean();
     if (!user) return res.status(404).json({ success: false, message: 'User not found' });
 
-    // Get config for reward range and interval
-    let config = await RewardConfig.findOne();
-    const min = config?.minScratchReward || 5;
-    const max = config?.maxScratchReward || 50;
-    const interval = config?.milestoneInterval || 5;
-    
-    // Count user transactions
-    const txCount = await Transaction.countDocuments({ customerId: user._id });
-    const unlockedCardsCount = Math.floor(txCount / interval);
-    
-    // Check if they have available scratch cards
-    if (user.scratchCardsClaimed >= unlockedCardsCount) {
-      return res.status(400).json({ success: false, message: 'No unlocked scratch cards available' });
-    }
-    
-    // Calculate random reward
-    const rewardAmount = Math.floor(Math.random() * (max - min + 1)) + min;
+    const { unlockedCards } = await getRewardProgress(user._id, config);
+    const rewardAmount = Math.floor(Math.random() * (config.maxScratchReward - config.minScratchReward + 1)) + config.minScratchReward;
 
-    // Credit wallet
-    let wallet = await Wallet.findOne({ ownerId: user.id, ownerType: 'User' });
-    if (!wallet) {
-      wallet = await Wallet.create({ ownerId: user.id, ownerType: 'User', balance: 0 });
-      user.walletId = wallet._id;
-    }
-
-    wallet.balance += rewardAmount;
-    await wallet.save();
-
-    // Log wallet transaction
-    await WalletTransaction.create({
-      walletId: wallet._id,
-      ownerId: user.id,
-      ownerType: 'User',
-      type: 'credit',
-      amount: rewardAmount,
-      balanceAfter: wallet.balance,
-      category: 'scratch_card_reward',
-      description: 'Scratch Card Reward'
+    let claimedCount;
+    let wallet;
+    await runInTransaction(async (session) => {
+      const opts = session ? { session } : {};
+      // Claim one card atomically: two taps at once cannot both pass.
+      const claimed = await User.findOneAndUpdate(
+        { _id: user._id, $expr: { $lt: [{ $ifNull: ['$scratchCardsClaimed', 0] }, unlockedCards] } },
+        { $inc: { scratchCardsClaimed: 1 } },
+        { ...opts, new: true, projection: { scratchCardsClaimed: 1 } }
+      );
+      if (!claimed) {
+        const err = new Error('No unlocked scratch cards available');
+        err.status = 400;
+        err.code = 'NO_CARD';
+        throw err;
+      }
+      claimedCount = claimed.scratchCardsClaimed;
+      // Atomic $inc on the wallet, keyed so this card can only ever pay once.
+      wallet = await creditWallet({
+        session,
+        ownerId: user._id,
+        ownerType: 'User',
+        ownerZeebacId: user.zeebacId,
+        amount: rewardAmount,
+        category: 'scratch_card_reward',
+        description: `Scratch Card Reward (card #${claimedCount})`,
+        idempotencyKey: `SCRATCH:${user._id}:${claimedCount}`,
+      });
     });
 
-    // Update user claimed count
-    user.scratchCardsClaimed += 1;
-    await user.save();
-
-    // Send notification
     sendNotification({
       recipientId: user._id,
       recipientType: 'customer',
@@ -2214,13 +2285,17 @@ export const claimScratchCard = async (req, res) => {
       title: '🎁 Scratch Card Reward!',
       message: `Congratulations! ₹${rewardAmount} has been added to your wallet.`,
       icon: 'stars',
-    });
+    }).catch(() => {});
 
-    res.status(200).json({ 
-      success: true, 
-      data: { rewardAmount, scratchCardsClaimed: user.scratchCardsClaimed, newBalance: wallet.balance } 
+    const progress = await getRewardProgress(user._id, config);
+    res.status(200).json({
+      success: true,
+      data: { rewardAmount, scratchCardsClaimed: claimedCount, newBalance: wallet?.balance, progress },
     });
   } catch (error) {
+    if (error.code === 'NO_CARD') {
+      return res.status(400).json({ success: false, code: 'NO_CARD', message: error.message });
+    }
     logger.error(`claimScratchCard error: ${error.message}`);
     res.status(500).json({ success: false, message: 'Server Error' });
   }
