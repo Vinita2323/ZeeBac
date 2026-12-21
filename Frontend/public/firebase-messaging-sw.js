@@ -92,10 +92,19 @@ messaging.onBackgroundMessage((payload) => {
 
   const dedupKey = dedupKeyOf(data, title, body);
   notificationOptions.data = { ...data, __dedupKey: dedupKey };
-  return alreadyShown(dedupKey, notificationOptions.tag).then((seen) => {
-    if (seen) return undefined;
-    return self.registration.showNotification(title, notificationOptions);
-  });
+  // Every push must end with a notification on screen. If the handler shows
+  // nothing, Chrome posts its own blank "Zeebac — updated in the background"
+  // alert instead. So a repeat copy is not dropped: it silently replaces the
+  // first one (same tag, no sound, no vibration, no re-alert).
+  return alreadyShown(dedupKey, notificationOptions.tag)
+    .catch(() => false)
+    .then((seen) => {
+      const options = seen
+        ? { ...notificationOptions, renotify: false, silent: true, vibrate: undefined }
+        : notificationOptions;
+      return self.registration.showNotification(title, options);
+    })
+    .catch(() => self.registration.showNotification(title, { body, icon: '/Logo (6).png', data }));
 });
 
 // Handle tap on system notification in mobile notification shade / lock screen
