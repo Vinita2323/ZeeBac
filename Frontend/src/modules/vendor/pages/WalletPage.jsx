@@ -6,6 +6,7 @@ import { safeNavigateBack } from '../../../utils/navigationUtils';
 import useLanguageStore from '../../../store/useLanguageStore';
 import WalletBalanceBreakdown from '../components/WalletBalanceBreakdown';
 import WalletHero from '../components/WalletHero';
+import UpiQrCode from '../../../components/common/UpiQrCode';
 import WalletHowItWorks from '../components/WalletHowItWorks';
 import { formatCoins } from '../../../utils/formatCoins';
 
@@ -779,9 +780,9 @@ export default function WalletPage() {
                   </a>
                 ) : (
                   <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 space-y-2">
-                    <p className="text-[11.5px] font-bold text-amber-900">
-                      Open this page on your phone to pay, or send ₹{upiPurchaseData.amount} to the UPI ID below
-                      from any UPI app.
+                    <UpiQrCode upiUri={upiPurchaseData.upiUri} size={180} />
+                    <p className="text-[11.5px] font-bold text-amber-900 text-center">
+                      Scan with any UPI app to pay ₹{upiPurchaseData.amount}, or send it to the UPI ID below.
                     </p>
                     <div className="flex items-center gap-2">
                       <code className="flex-1 min-w-0 truncate bg-white border border-amber-200 rounded-lg px-2 py-1.5 text-[12px] font-mono text-slate-800">
