@@ -1,12 +1,36 @@
+import mongoose from 'mongoose';
 import Message from '../models/Message.js';
 import Conversation from '../models/Conversation.js';
 import logger from '../utils/logger.js';
 import { sendNotification } from '../services/notification.service.js';
 
+// The conversation, if this socket's user is one of its two members; else null.
+// Every handler below must pass this check: room names are conversation ids,
+// so without it anyone who knows an id could read or write that chat.
+async function findOwnConversation(socket, conversationId) {
+  if (!conversationId || !mongoose.isValidObjectId(String(conversationId))) return null;
+  const conv = await Conversation.findById(conversationId).select('customerId vendorId lastMessageBy');
+  if (!conv) return null;
+  const me = String(socket.user?.id);
+  const isMember = socket.user?.role === 'vendor'
+    ? String(conv.vendorId) === me
+    : String(conv.customerId) === me;
+  return isMember ? conv : null;
+}
+
 export default function registerChatHandlers(io, socket) {
   // Join a specific conversation room
-  socket.on('joinRoom', (conversationId) => {
-    socket.join(conversationId);
+  socket.on('joinRoom', async (conversationId) => {
+    try {
+      if (!(await findOwnConversation(socket, conversationId))) {
+        logger.warn(`User ${socket.user?.id} denied joinRoom: ${conversationId}`);
+        return;
+      }
+    } catch (error) {
+      logger.error(`joinRoom error: ${error.message}`);
+      return;
+    }
+    socket.join(String(conversationId));
     logger.info(`User ${socket.user.id} joined room: ${conversationId}`);
   });
 
@@ -21,6 +45,15 @@ export default function registerChatHandlers(io, socket) {
     try {
       const { conversationId, text, attachments } = data;
       const isVendor = socket.user.role === 'vendor';
+
+      if (!(await findOwnConversation(socket, conversationId))) {
+        if (typeof callback === 'function') callback({ success: false, error: 'Conversation not found' });
+        return;
+      }
+      if (!(typeof text === 'string' && text.trim()) && !(Array.isArray(attachments) && attachments.length)) {
+        if (typeof callback === 'function') callback({ success: false, error: 'Message is empty' });
+        return;
+      }
 
       // 1. Save message to DB
       const newMessage = await Message.create({
@@ -147,7 +180,8 @@ export default function registerChatHandlers(io, socket) {
       // re-opening a thread where they sent the last message themselves,
       // which must not flip on a blue "seen" tick the other side never
       // earned.
-      const conversation = await Conversation.findById(conversationId).select('lastMessageBy');
+      const conversation = await findOwnConversation(socket, conversationId);
+      if (!conversation) return;
       const recipientOfLastMessage = isVendor ? 'customer' : 'vendor';
       const sawTheirOwnLastMessage = conversation?.lastMessageBy === recipientOfLastMessage;
 

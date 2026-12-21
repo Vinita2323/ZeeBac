@@ -154,3 +154,48 @@ describe('chatHandlers markAsRead — blue tick only when the actual recipient r
     expect(conv.lastMessageIsRead).toBe(true);
   });
 });
+
+describe('chatHandlers membership check', () => {
+  it('a user outside the conversation cannot join, send or mark it read', async () => {
+    const vendor = await Vendor.create({ zeebacId: 'ZBV-CHAT9', ownerName: 'V Owner', storeName: 'V Store', phone: '9811100009', status: 'Verified' });
+    const customer = await User.create({ name: 'Member', phone: '7811100009', zeebacId: 'ZBC-CHAT9' });
+    const outsider = await User.create({ name: 'Outsider', phone: '7811100010', zeebacId: 'ZBC-CHAT10' });
+    const conversation = await Conversation.create({ vendorId: vendor._id, customerId: customer._id, unreadByCustomer: 3 });
+    const id = conversation._id.toString();
+
+    const io = makeFakeIo();
+    const { socket, handlers } = makeFakeSocket({ id: outsider._id.toString(), role: 'customer' });
+    const joined = [];
+    socket.join = (room) => joined.push(room);
+    registerChatHandlers(io, socket);
+
+    await handlers.joinRoom(id);
+    expect(joined).toHaveLength(0);
+
+    const res = await new Promise((resolve) => handlers.sendMessage({ conversationId: id, text: 'sneaky' }, resolve));
+    expect(res.success).toBe(false);
+    expect(await Message.countDocuments({ conversationId: id })).toBe(0);
+
+    await handlers.markAsRead(id);
+    expect((await Conversation.findById(id)).unreadByCustomer).toBe(3);
+    expect(io.emitted).toHaveLength(0);
+
+    // A vendor token whose id matches the customer's must not pass either.
+    const { socket: s2, handlers: h2 } = makeFakeSocket({ id: customer._id.toString(), role: 'vendor' });
+    registerChatHandlers(io, s2);
+    const res2 = await new Promise((resolve) => h2.sendMessage({ conversationId: id, text: 'x' }, resolve));
+    expect(res2.success).toBe(false);
+  });
+
+  it('a member can join their own conversation', async () => {
+    const vendor = await Vendor.create({ zeebacId: 'ZBV-CHAT11', ownerName: 'V', storeName: 'V', phone: '9811100011', status: 'Verified' });
+    const customer = await User.create({ name: 'M', phone: '7811100011', zeebacId: 'ZBC-CHAT11' });
+    const conversation = await Conversation.create({ vendorId: vendor._id, customerId: customer._id });
+    const { socket, handlers } = makeFakeSocket({ id: vendor._id.toString(), role: 'vendor' });
+    const joined = [];
+    socket.join = (room) => joined.push(room);
+    registerChatHandlers(makeFakeIo(), socket);
+    await handlers.joinRoom(conversation._id.toString());
+    expect(joined).toEqual([conversation._id.toString()]);
+  });
+});

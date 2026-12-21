@@ -40,7 +40,7 @@ export default function ChatScreen() {
 
   // Track active conversation so foreground notifications for this specific chat are suppressed
   useEffect(() => {
-    window.__ACTIVE_CONVERSATION_ID__ = selectedChat?._id ? String(selectedChat._id) : null;
+    window.__ACTIVE_CONVERSATION_ID__ = selectedChat ? String(selectedChat) : null;
     return () => {
       window.__ACTIVE_CONVERSATION_ID__ = null;
     };
@@ -223,19 +223,20 @@ export default function ChatScreen() {
     if (!inputText.trim() || !selectedChat) return;
 
     const socket = getSocket();
-    if (socket) {
-      const messageData = {
-        conversationId: selectedChat,
-        text: inputText,
-      };
-      
-      socket.emit('sendMessage', messageData, (response) => {
-        if (!response.success) {
-          console.error('Failed to send message via socket');
-        }
-      });
-      setInputText('');
+    const text = inputText;
+    if (!socket || !socket.connected) {
+      alert('You are offline. Please check your connection and try again.');
+      return;
     }
+    setInputText('');
+    socket.timeout(10000).emit('sendMessage', { conversationId: selectedChat, text }, (err, response) => {
+      if (err || !response?.success) {
+        console.error('Failed to send message via socket', err || response?.error);
+        // Give the text back so the customer can retry, unless they already typed something new.
+        setInputText(current => current || text);
+        alert('Message not sent. Please try again.');
+      }
+    });
   };
 
   const handleFileUpload = async (e) => {
@@ -248,7 +249,9 @@ export default function ChatScreen() {
       
       if (res.success && res.data) {
         const socket = getSocket();
-        if (socket) {
+        if (!socket || !socket.connected) {
+          alert('You are offline. Please check your connection and try again.');
+        } else {
           const messageData = {
             conversationId: selectedChat,
             text: '📷 Image',
@@ -259,8 +262,11 @@ export default function ChatScreen() {
             }]
           };
           
-          socket.emit('sendMessage', messageData, (response) => {
-            if (!response.success) console.error('Failed to send image message');
+          socket.timeout(10000).emit('sendMessage', messageData, (err, response) => {
+            if (err || !response?.success) {
+              console.error('Failed to send image message', err || response?.error);
+              alert('Image not sent. Please try again.');
+            }
           });
         }
       }

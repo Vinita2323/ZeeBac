@@ -42,7 +42,7 @@ export default function ChatPage() {
 
   // Track active conversation so foreground notifications for this specific chat are suppressed
   useEffect(() => {
-    window.__ACTIVE_CONVERSATION_ID__ = selectedChat?._id ? String(selectedChat._id) : null;
+    window.__ACTIVE_CONVERSATION_ID__ = selectedChat ? String(selectedChat?._id || selectedChat) : null;
     return () => {
       window.__ACTIVE_CONVERSATION_ID__ = null;
     };
