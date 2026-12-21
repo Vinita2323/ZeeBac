@@ -30,3 +30,17 @@ describe('store-type minimum cashback follows the admin rules', () => {
     expect(body.data.minRates).toEqual({ 'Independent Store': 3, 'Chain & Brand': 8 });
   });
 });
+
+describe('effectiveProductCashbackRate', () => {
+  it('a product left at 0 earns the store rate', async () => {
+    const { effectiveProductCashbackRate } = await import('./cashbackRules.util.js');
+    expect(effectiveProductCashbackRate({ product: { cashbackPercentage: 0 }, storeRate: 10, minRate: 5 })).toBe(10);
+    expect(effectiveProductCashbackRate({ product: null, storeRate: 10, minRate: 5 })).toBe(10);
+  });
+  it('a product rate can only raise cashback, never go below the store rate or admin minimum', async () => {
+    const { effectiveProductCashbackRate } = await import('./cashbackRules.util.js');
+    expect(effectiveProductCashbackRate({ product: { cashbackPercentage: 15 }, storeRate: 10, minRate: 5 })).toBe(15);
+    expect(effectiveProductCashbackRate({ product: { cashbackPercentage: 2 }, storeRate: 10, minRate: 5 })).toBe(10);
+    expect(effectiveProductCashbackRate({ product: { cashbackPercentage: 2 }, storeRate: 0, minRate: 5 })).toBe(5);
+  });
+});

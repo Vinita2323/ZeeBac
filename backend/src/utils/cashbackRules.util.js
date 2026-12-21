@@ -34,3 +34,20 @@ export const getMinRateFor = async (shopType) => {
   if (Number.isFinite(min)) return min;
   return SHOP_TYPE_MIN_RATES[shopType] ?? SHOP_TYPE_MIN_RATES['Independent Store'];
 };
+
+/**
+ * The cashback % a product actually earns. The admin minimum for the shop type
+ * is the floor, the store's own rate is the default, and a product rate only
+ * ever raises it (a product left at 0 / unset simply uses the store rate).
+ */
+export const effectiveProductCashbackRate = ({ product, storeRate, minRate = 0 }) => {
+  const own = Math.max(Number(product?.cashbackPercentage) || 0, Number(product?.branding?.cashbackPercentage) || 0);
+  const rate = Math.max(Number(minRate) || 0, Number(storeRate) || 0, own);
+  return Math.max(0, Math.min(100, rate));
+};
+
+/** Floor a vendor may not go below on a product: max(admin minimum, store rate). */
+export const productCashbackFloor = async (vendor) => {
+  const min = await getMinRateFor(vendor?.shopType);
+  return Math.max(Number(min) || 0, Number(vendor?.cashbackRate) || 0);
+};

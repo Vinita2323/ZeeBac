@@ -1,5 +1,18 @@
 import mongoose from 'mongoose';
-import { getActiveRuleFor, getMinRateFor } from '../utils/cashbackRules.util.js';
+import { getActiveRuleFor, getMinRateFor, productCashbackFloor } from '../utils/cashbackRules.util.js';
+
+// A product cashback % is optional: 0 / empty = use the store rate. When set,
+// it may only raise cashback, never go below the store rate (and so never below
+// the admin minimum). Returns an error message, or null when the rate is fine.
+const checkProductCashbackRate = async (vendorId, rate) => {
+  if (!(rate > 0)) return null;
+  const vendor = await Vendor.findById(vendorId).select('shopType cashbackRate').lean();
+  const floor = await productCashbackFloor(vendor);
+  if (rate < floor) {
+    return `Product cashback can't be lower than your store rate of ${floor}%. Leave it empty to use ${floor}%, or set a higher % for this product.`;
+  }
+  return null;
+};
 import Vendor from '../models/Vendor.js';
 import OrderUsage from '../models/OrderUsage.js';
 import Product from '../models/Product.js';
@@ -1907,6 +1920,8 @@ export const createProduct = async (req, res) => {
     const parsedCashbackRate = cashbackPercentage !== undefined && cashbackPercentage !== null && cashbackPercentage !== ''
       ? Math.max(0, Math.min(100, Number(cashbackPercentage)))
       : 0;
+    const cashbackError = await checkProductCashbackRate(req.user.id, parsedCashbackRate);
+    if (cashbackError) return res.status(400).json({ success: false, code: 'CASHBACK_BELOW_STORE_RATE', message: cashbackError });
 
     const branding = {
       isBranded: isBranded === 'true' || isBranded === true,
@@ -2092,6 +2107,8 @@ export const updateProduct = async (req, res) => {
         logger.warn(`[vendor.controller] Prevented downstream modification of cashback percentage on transferred product ${product._id}`);
       } else {
         const parsedRate = Math.max(0, Math.min(100, Number(updates.cashbackPercentage) || 0));
+        const cashbackError = await checkProductCashbackRate(product.vendorId, parsedRate);
+        if (cashbackError) return res.status(400).json({ success: false, code: 'CASHBACK_BELOW_STORE_RATE', message: cashbackError });
         product.cashbackPercentage = parsedRate;
         if (!product.branding) product.branding = {};
         product.branding.cashbackPercentage = parsedRate;

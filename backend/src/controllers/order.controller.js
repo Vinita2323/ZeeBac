@@ -215,6 +215,7 @@ const priceOrPlaceOrder = async (req, res, { quoteOnly = false } = {}) => {
       });
     }
 
+    let cashbackMinRate = null; // admin minimum for this shop type, loaded once
     for (const item of items) {
       const rawId = (item.productId || item._id || item.id || '').toString().trim();
       const dbProd = mongoose.Types.ObjectId.isValid(rawId) ? productMap.get(rawId) : null;
@@ -279,15 +280,19 @@ const priceOrPlaceOrder = async (req, res, { quoteOnly = false } = {}) => {
       // the client sent. Catalogue items never fall through to this.
       const price = dbProd ? pricing.price : (Number(item.price) || 0);
       
-      // Decided cashback percentage for THIS product (per-product / company model)
-      const cashbackRate = Number(
-        dbProd?.cashbackPercentage !== undefined
-          ? dbProd.cashbackPercentage
-          : (dbProd?.branding?.cashbackPercentage !== undefined
-              ? dbProd.branding.cashbackPercentage
-              : (item.cashbackPercentage !== undefined ? item.cashbackPercentage : (vendor.cashbackRate || 0)))
-      );
-      const boundedRate = Math.max(0, Math.min(100, cashbackRate));
+      // Cashback % for THIS product: admin minimum ≤ store rate ≤ product rate.
+      // A product left at 0 / unset earns the store rate (it used to earn 0%).
+      // An off-catalogue line earns the store rate; a client-sent % is ignored.
+      if (cashbackMinRate === null) {
+        const { getMinRateFor } = await import('../utils/cashbackRules.util.js');
+        cashbackMinRate = await getMinRateFor(vendor.shopType).catch(() => 0);
+      }
+      const { effectiveProductCashbackRate } = await import('../utils/cashbackRules.util.js');
+      const boundedRate = effectiveProductCashbackRate({
+        product: dbProd,
+        storeRate: vendor.cashbackRate,
+        minRate: cashbackMinRate,
+      });
 
       // Calculate cashback points earned on this product line (1 Point = ₹1)
       const lineTotal = price * quantity;

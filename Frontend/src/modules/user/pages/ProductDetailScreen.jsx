@@ -4,6 +4,7 @@ import { UserAPI, API_BASE_URL } from '../../../services/api';
 import { toast } from 'react-hot-toast';
 import useCartStore, { activeVariantsOf, requiresVariant } from '../../../store/useCartStore';
 import useLanguageStore from '../../../store/useLanguageStore';
+import { effectiveCashbackRate } from '../../../utils/cashbackRate';
 
 const fmt = (val) => {
   const num = Math.round((Number(val) || 0) * 100) / 100;
@@ -168,10 +169,7 @@ export default function ProductDetailScreen() {
     const result = addItem(product, vendor, selectedVariant);
     if (result && result.ok === false) toast.error(result.error);
   };
-  const cashbackRate = Math.max(
-    0,
-    Math.min(100, Number(product.cashbackPercentage ?? product.branding?.cashbackPercentage ?? vendor?.cashbackRate ?? 0))
-  );
+  const cashbackRate = effectiveCashbackRate(product, vendor);
   const cashbackPoints = Math.round(price * (cashbackRate / 100) * 100) / 100;
 
   const gstRate = Number(tax?.gstPercentage ?? product.gst ?? 0);

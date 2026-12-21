@@ -553,7 +553,9 @@ describe('Order System & Product-Level Cashback Model', () => {
     const order = res1.json.mock.calls[0][0].data.order;
     expect(order.fulfillmentType).toBe('pickup');
     expect(order.orderStatus).toBe('PLACED');
-    expect(order.totalCashbackPoints).toBe(16);
+    // Off-catalogue line: the store rate (5%) applies; a %
+    // sent by the customer's app is never trusted.
+    expect(order.totalCashbackPoints).toBe(8);
 
     // 2. Merchant accepts order -> PREPARING
     const req2 = {

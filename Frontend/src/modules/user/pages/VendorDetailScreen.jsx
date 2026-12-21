@@ -11,6 +11,7 @@ import useCartStore, { requiresVariant } from '../../../store/useCartStore';
 import useLanguageStore from '../../../store/useLanguageStore';
 import { getStoreTypeConfig, getCategoryFallbackImage } from '../data/storeCategoryConfigs';
 import ReviewsTab from '../components/vendor-detail/ReviewsTab';
+import { effectiveCashbackRate } from '../../../utils/cashbackRate';
 
 // Blinkit / Zepto Style Visual Category Hierarchy matching user reference interface
 const BLINKIT_CATEGORY_SECTIONS = [
@@ -949,8 +950,7 @@ export default function VendorDetailScreen() {
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-2.5 sm:gap-3 lg:gap-4">
               {filteredProducts.map((product) => {
                 const qty = getItemQuantity(product._id || product.id);
-                const rawRate = product.cashbackPercentage ?? product.branding?.cashbackPercentage ?? product.cashbackRate ?? vendor.cashbackRate ?? 0;
-                const rate = Math.max(0, Math.min(100, Number(rawRate) || 0));
+                const rate = effectiveCashbackRate(product, vendor);
                 const cashbackPoints = Math.round(product.price * (rate / 100) * 100) / 100;
 
                 return (
@@ -1215,7 +1215,7 @@ export default function VendorDetailScreen() {
                     </span>
                   )}
                   {(() => {
-                    const r = Math.max(0, Math.min(100, Number(lightboxProduct.cashbackPercentage ?? lightboxProduct.branding?.cashbackPercentage ?? vendor.cashbackRate ?? 0)));
+                    const r = effectiveCashbackRate(lightboxProduct, vendor);
                     const pts = Math.round(lightboxProduct.price * (r / 100) * 100) / 100;
                     return (
                       <span className="text-[10px] font-bold text-amber-400 bg-amber-400/10 px-1.5 py-0.5 rounded border border-amber-400/20">

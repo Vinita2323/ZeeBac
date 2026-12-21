@@ -8,6 +8,7 @@ import useAuthStore from '../../../store/useAuthStore';
 import { toast } from 'react-hot-toast';
 import ProductBarcodeScannerModal from '../../../components/common/ProductBarcodeScannerModal';
 import { getStoreTypeConfig } from '../../user/data/storeCategoryConfigs';
+import { effectiveCashbackRate } from '../../../utils/cashbackRate';
 
 export default function ProductsPage() {
   const navigate = useNavigate();
@@ -91,7 +92,7 @@ export default function ProductsPage() {
     isReturnable: true,
     returnWindowDays: 7,
     returnPolicyNote: '',
-    cashbackPercentage: currentVendor?.cashbackRate || 5,
+    cashbackPercentage: '', // empty = use the store rate
     description: '',
     image: null,
     images: [],
@@ -305,7 +306,8 @@ export default function ProductsPage() {
       isReturnable: p.returnPolicy?.isReturnable === true,
       returnWindowDays: p.returnPolicy?.returnWindowDays ?? 7,
       returnPolicyNote: p.returnPolicy?.policyNote || '',
-      cashbackPercentage: p.cashbackPercentage || currentVendor?.cashbackRate || 5,
+      // Show empty when the product just follows the store rate.
+      cashbackPercentage: Number(p.cashbackPercentage) > Number(currentVendor?.cashbackRate || 0) ? p.cashbackPercentage : '',
       description: p.description || '',
       image: p.image || null,
       images: p.images || [],
@@ -581,7 +583,7 @@ export default function ProductsPage() {
         formData.append('isReturnable', productForm.isReturnable ? 'true' : 'false');
         formData.append('returnWindowDays', Number(productForm.returnWindowDays) || 0);
         formData.append('returnPolicyNote', (productForm.returnPolicyNote || '').trim());
-        formData.append('cashbackPercentage', Number(productForm.cashbackPercentage || 5));
+        formData.append('cashbackPercentage', Number(productForm.cashbackPercentage || 0));
         formData.append('description', productForm.description || '');
         if (productForm.productId) formData.append('productId', productForm.productId);
         if (productForm.batchNumber) formData.append('batchNumber', productForm.batchNumber.trim());
@@ -604,7 +606,7 @@ export default function ProductsPage() {
           mrp,
           stock,
           variants: variantsPayload,
-          cashbackPercentage: Number(productForm.cashbackPercentage || 5),
+          cashbackPercentage: Number(productForm.cashbackPercentage || 0),
         };
 
         if (editingProductId) {
@@ -746,7 +748,7 @@ export default function ProductsPage() {
                 : Number(product.stock) || 0;
               const isOutOfStock = stockCount <= 0;
               const variantPrices = liveVariants.map((v) => Number(v.price) || 0);
-              const cashbackPercent = product.cashbackPercentage || currentVendor?.cashbackRate || 5;
+              const cashbackPercent = effectiveCashbackRate(product, currentVendor);
 
               return (
                 <div
@@ -1634,17 +1636,18 @@ export default function ProductsPage() {
 
                   <div>
                     <label className="text-[11px] font-bold text-slate-700 uppercase tracking-wider block mb-1">
-                      Customer Cashback Percentage (%)
+                      Extra cashback for this product (%) — optional
                     </label>
                     <input
                       type="number"
                       value={productForm.cashbackPercentage}
                       onChange={(e) => updateProductForm('cashbackPercentage', e.target.value)}
-                      placeholder="5"
+                      placeholder={`Store rate: ${currentVendor?.cashbackRate || 0}%`}
+                      min={currentVendor?.cashbackRate || 0}
                       className="w-full h-11 px-3.5 bg-white border border-slate-200 rounded-xl text-[14px] font-mono font-bold text-slate-900 focus:outline-none focus:border-purple-600"
                     />
                     <p className="text-[11px] text-slate-500 mt-1">
-                      Customer gets this % in cashback points on every purchase of this product.
+                      Leave empty to give your store rate ({currentVendor?.cashbackRate || 0}%). Enter a higher % only if you want to give more cashback on this product. It can&apos;t be lower than your store rate.
                     </p>
                   </div>
 
@@ -1840,7 +1843,7 @@ export default function ProductsPage() {
                       <div>Selling Price: <strong className="text-slate-900 font-bold">{hasVariantRows ? formSummary?.priceText : `₹${productForm.price || '0'}`}</strong></div>
                       <div>MRP: <strong className="text-slate-900 font-bold">{hasVariantRows ? formSummary?.mrpText : `₹${productForm.mrp || productForm.price || '0'}`}</strong></div>
                       <div>Stock: <strong className="text-slate-900 font-bold">{hasVariantRows ? formSummary?.stock : (productForm.stock || 0)} {productForm.unit || 'Pcs'}</strong></div>
-                      <div>Cashback: <strong className="text-emerald-600 font-bold">{productForm.cashbackPercentage || 5}%</strong></div>
+                      <div>Cashback: <strong className="text-emerald-600 font-bold">{Math.max(Number(productForm.cashbackPercentage) || 0, Number(currentVendor?.cashbackRate) || 0)}%</strong></div>
                       {productForm.batchNumber && (
                         <div>Batch: <strong className="text-slate-800 font-mono font-bold">{productForm.batchNumber}</strong></div>
                       )}

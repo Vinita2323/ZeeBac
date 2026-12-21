@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { effectiveCashbackRate } from '../utils/cashbackRate';
 
 const CART_STORAGE_KEY = 'zeebac_customer_cart';
 
@@ -122,9 +123,8 @@ export const useCartStore = create((set, get) => ({
       : Number(product.mrp) || 0;
     const availableStock = chosen ? Number(chosen.stock) || 0 : Number(product.stock) || 0;
 
-    const rawCashback = product.cashbackPercentage ?? product.branding?.cashbackPercentage ?? product.cashbackRate ?? vendor?.cashbackRate ?? 0;
-    const cashbackRate = Math.max(0, Math.min(100, Number(rawCashback) || 0));
     const effectiveVendor = vendor || currentVendor;
+    const cashbackRate = effectiveCashbackRate(product, effectiveVendor);
 
     if (existingIndex > -1) {
       const nextQty = items[existingIndex].quantity + 1;
