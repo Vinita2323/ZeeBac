@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { toast } from 'react-hot-toast';
 import { OrderAPI, getMediaUrl } from '../../../services/api';
 import { getReturnProcessModel } from '../../../utils/returnStatus';
 import { openReturnPickupFeeCheckout } from '../../../utils/razorpayOrderCheckout';
+import { consumeRazorpayReturn } from '../../../utils/razorpayRedirect';
 
 const formatCurrency = (val) => {
   const num = Math.round((Number(val) || 0) * 100) / 100;
@@ -68,6 +69,25 @@ export default function ReturnStatusCard({ returnRequest, order, onRefresh }) {
           )}`
         : ''
       : '';
+
+  // Back from the bank page (Razorpay redirect mode): confirm the pickup fee.
+  useEffect(() => {
+    if (!returnId) return;
+    const ret = consumeRazorpayReturn('return_pickup_fee');
+    if (!ret) return;
+    if (ret.status !== 'success') {
+      toast.error(`Pickup fee payment failed: ${ret.reason || 'Gateway error'}`);
+      return;
+    }
+    OrderAPI.verifyReturnPickupFee(ret.context.returnId || returnId, ret.response)
+      .then((res) => {
+        if (!res?.success) throw new Error(res?.message || 'Verification failed');
+        toast.success('Pickup fee paid! A rider will be assigned shortly.');
+        onRefresh?.();
+      })
+      .catch((err) => toast.error(err.response?.data?.message || err.message || 'Could not confirm the pickup fee yet.'));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [returnId]);
 
   const handlePayPickupFee = async () => {
     if (!returnId || busyAction) return;

@@ -1,4 +1,5 @@
 import { OrderAPI, API_BASE_URL } from '../services/api';
+import { withRazorpayRedirect } from './razorpayRedirect';
 
 const RAZORPAY_SCRIPT_URL = 'https://checkout.razorpay.com/v1/checkout.js';
 
@@ -91,7 +92,9 @@ export async function openReturnPickupFeeCheckout(
   }
 
   const rzpKey = keyId || import.meta.env.VITE_RAZORPAY_KEY_ID;
-  const instance = new window.Razorpay({
+  // Same tab, not a popup: netbanking pages go blank in popup windows. The
+  // ReturnStatusCard finishes verification when the customer comes back.
+  const instance = new window.Razorpay(withRazorpayRedirect({
     key: rzpKey,
     order_id: razorpayOrderId,
     amount: Math.round((Number(amount) || 0) * 100),
@@ -115,7 +118,7 @@ export async function openReturnPickupFeeCheckout(
         if (onPending) onPending(err);
       }
     },
-  });
+  }, 'return_pickup_fee', { returnId }));
 
   instance.on('payment.failed', (resp) => {
     const msg = resp?.error?.description || 'Pickup fee payment failed. You can retry from the return card.';

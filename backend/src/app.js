@@ -1,4 +1,5 @@
 import express from 'express';
+import { razorpayReturn } from './controllers/razorpayReturn.controller.js';
 import cors from 'cors';
 import path from 'path';
 import morgan from 'morgan';
@@ -86,6 +87,8 @@ app.use('/api/b2b', b2bRoutes);
 app.use('/api/delivery', deliveryRoutes);
 app.use('/api/user', userRoutes);
 app.use('/api/orders', orderRoutes);
+// Razorpay redirect-mode return for non-order checkouts (no login token on this POST)
+app.post('/api/payments/razorpay/return', razorpayReturn);
 app.use('/api/returns', returnRoutes);
 app.use('/api/chat', chatRoutes);
 app.use('/api/stories', storyRoutes);

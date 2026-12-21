@@ -8,6 +8,7 @@ import { verifyBiometricCredential } from '../../../utils/biometric.util';
 import LoanComingSoonModal from '../components/LoanComingSoonModal';
 import useLanguageStore from '../../../store/useLanguageStore';
 import QRCode from 'qrcode';
+import { withRazorpayRedirect, consumeRazorpayReturn } from '../../../utils/razorpayRedirect';
 
 export default function WalletScreen() {
   const navigate = useNavigate();
@@ -34,6 +35,27 @@ export default function WalletScreen() {
   // Make the browser/hardware back button close an open subview one step at
   // a time instead of jumping straight past Wallet to the previous route.
   useBackableSubview(subView, setSubView);
+
+  // Back from the bank page (Razorpay redirect mode): confirm the top-up.
+  useEffect(() => {
+    const ret = consumeRazorpayReturn('wallet_topup');
+    if (!ret) return;
+    if (ret.status !== 'success') {
+      alert(`Payment cancelled or failed: ${ret.reason || 'Gateway error'}`);
+      return;
+    }
+    UserAPI.verifyWalletPayment(ret.response)
+      .then((res) => {
+        if (!res.success) throw new Error(res.message || 'Payment verification failed');
+        const newBal = res.data.balance;
+        setBalance(newBal);
+        useAuthStore.getState().updateBalance(newBal);
+        alert(`Payment successful: ₹${ret.context.amount || ''} added to your wallet.`);
+      })
+      .catch((err) =>
+        alert(err.response?.data?.message || err.message || 'We could not confirm the payment yet. If money was deducted it will be added automatically.')
+      );
+  }, []);
 
 
   // Fetch real wallet and activities
@@ -1679,7 +1701,8 @@ function AddFundsSubView({ balance, currentUser, onBack, setBalance, onSuccess }
         },
       };
 
-      const rzp = new window.Razorpay(options);
+      // Same tab, not a popup: netbanking pages go blank in popup windows.
+      const rzp = new window.Razorpay(withRazorpayRedirect(options, 'wallet_topup', { amount: amountNum }));
       rzp.on('payment.failed', function (res) {
         setErrorMsg(`Payment cancelled or failed: ${res.error?.description || 'Gateway error'}`);
         setIsProcessing(false);

@@ -4,6 +4,7 @@ import { VendorAPI } from '../../../services/api';
 import useAuthStore from '../../../store/useAuthStore';
 import useUIStore from '../../../store/useUIStore';
 import { safeNavigateBack } from '../../../utils/navigationUtils';
+import { withRazorpayRedirect, consumeRazorpayReturn } from '../../../utils/razorpayRedirect';
 
 export default function MerchantPaymentPage() {
   const navigate = useNavigate();
@@ -45,6 +46,38 @@ export default function MerchantPaymentPage() {
   // the "pay with wallet is not working" the seller sees. Starts as null so the
   // UI waits for the real figure rather than guessing from the total.
   const [spendableBalance, setSpendableBalance] = useState(null);
+
+  // Back from the bank page (Razorpay redirect mode): confirm the payment.
+  useEffect(() => {
+    const ret = consumeRazorpayReturn('merchant_payment');
+    if (!ret) return;
+    if (ret.status !== 'success') {
+      showSnackbar(`Payment cancelled or failed: ${ret.reason || 'Gateway error'}`, 'error');
+      return;
+    }
+    VendorAPI.verifyMerchantPayment({
+      ...ret.response,
+      recipientZeebacId: ret.context.recipientZeebacId,
+      amount: ret.context.amount,
+    })
+      .then((verifyRes) => {
+        if (!verifyRes.success) throw new Error(verifyRes.message || 'Payment verification failed.');
+        setReceiptData({
+          orderId: verifyRes.data.orderId,
+          transactionId: verifyRes.data.transactionId,
+          recipient: verifyRes.data.recipient,
+          amountPaid: verifyRes.data.amountPaid,
+          cashbackEarned: verifyRes.data.cashbackEarned,
+          newBalance: verifyRes.data.newPayerBalance,
+          paymentMethod: 'Online / Gateway',
+          timestamp: new Date().toISOString(),
+        });
+        setStep('receipt');
+        showSnackbar('Payment verified successfully! Cashback credited to your wallet.', 'success');
+      })
+      .catch((err) => showSnackbar(err.response?.data?.message || err.message || 'Payment verification failed.', 'error'));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [lockedCoins, setLockedCoins] = useState(0);
   const payableBalance = spendableBalance ?? walletBalance;
 
@@ -277,7 +310,13 @@ export default function MerchantPaymentPage() {
         theme: { color: '#6000da' }
       };
 
-      const rzp = new window.Razorpay(options);
+      // Same tab, not a popup: netbanking pages go blank in popup windows.
+      const rzp = new window.Razorpay(
+        withRazorpayRedirect(options, 'merchant_payment', {
+          recipientZeebacId: foundRecipient.zeebacId,
+          amount: purchaseAmount,
+        })
+      );
       rzp.on('payment.failed', (resp) => {
         showSnackbar(`Payment cancelled or failed: ${resp.error?.description || 'Gateway error'}`, 'error');
         setIsProcessing(false);

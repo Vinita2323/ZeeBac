@@ -15,6 +15,8 @@ const extraChargeLabel = (amount, type, t = (s) => s) =>
     ? `${Number(amount || 0)}% ${t('of order value')}`
     : `₹${Number(amount || 0)}`;
 
+import { withRazorpayRedirect, consumeRazorpayReturn } from '../../../utils/razorpayRedirect';
+
 const loadRazorpayScript = () => {
   return new Promise((resolve) => {
     if (window.Razorpay) {
@@ -49,6 +51,32 @@ export default function VendorSubscriptionPage({ standalone = false } = {}) {
 
   // Keep the page behind the payment modal from scrolling
   useScrollLock(Boolean(paymentModalPlan));
+
+  // Back from the bank page (Razorpay redirect mode): finish the plan purchase.
+  useEffect(() => {
+    const ret = consumeRazorpayReturn('vendor_subscription');
+    if (!ret) return;
+    const { planId, planType, planName } = ret.context;
+    if (ret.status !== 'success') {
+      setErrorMessage(ret.reason || 'Razorpay payment failed or was declined.');
+      if (ret.response.razorpay_order_id) {
+        VendorAPI.cancelSubscriptionRazorpayOrder({
+          razorpay_order_id: ret.response.razorpay_order_id,
+          reason: ret.reason || 'Payment failed',
+        }).catch(() => {});
+      }
+      return;
+    }
+    VendorAPI.verifySubscriptionRazorpayPayment({ ...ret.response, planId, planType })
+      .then(async (verifyRes) => {
+        if (!verifyRes.success) throw new Error(verifyRes.message || 'Payment verification failed.');
+        setSuccessMessage(verifyRes.message || `Your ${planName || planType} plan was purchased.`);
+        updateProfile({ subscription: verifyRes.data });
+        await loadData();
+      })
+      .catch((err) => setErrorMessage(err.response?.data?.message || err.message || 'Payment verification failed. Please contact support.'));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const loadData = async () => {
     setLoading(true);
@@ -177,7 +205,14 @@ export default function VendorSubscriptionPage({ standalone = false } = {}) {
         },
       };
 
-      const rzp = new window.Razorpay(options);
+      // Same tab, not a popup: netbanking pages go blank in popup windows.
+      const rzp = new window.Razorpay(
+        withRazorpayRedirect(options, 'vendor_subscription', {
+          planId: paymentModalPlan._id,
+          planType,
+          planName: paymentModalPlan.name,
+        })
+      );
       rzp.on('payment.failed', async function (response) {
         setIsProcessingPayment(false);
         setModalError(response.error?.description || 'Razorpay payment failed or was declined.');
