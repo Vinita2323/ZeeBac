@@ -25,7 +25,7 @@ export const loadRazorpayScript = () =>
  * Opens Razorpay checkout for an order and verifies payment on completion.
  * Webhook remains the source of truth; client verification confirms immediately.
  */
-export async function openOrderRazorpayCheckout(rzp, { onVerified, onPending, onLoadFailed, onPaymentFailed } = {}) {
+export async function openOrderRazorpayCheckout(rzp, { onVerified, onPending, onLoadFailed, onPaymentFailed, onDismiss } = {}) {
   const loaded = await loadRazorpayScript();
   if (!loaded) {
     if (onLoadFailed) onLoadFailed();
@@ -42,6 +42,11 @@ export async function openOrderRazorpayCheckout(rzp, { onVerified, onPending, on
     description: rzp.description,
     prefill: rzp.prefill,
     theme: { color: '#6d28d9' },
+    modal: {
+      ondismiss: () => {
+        if (onDismiss) onDismiss();
+      },
+    },
     handler: async (response) => {
       try {
         const res = await OrderAPI.verifyRazorpayPayment(rzp.orderId, response);

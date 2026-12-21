@@ -1533,7 +1533,21 @@ export const getMyCustomerOrders = async (req, res) => {
         orConditions.push({ customerPhone: `+91${tenDigits}` });
       }
     }
-    const query = { $or: orConditions };
+    // An online order the customer never finished paying for was never placed:
+    // keep it (and its auto-cancelled shell) out of the customer's order list.
+    const query = {
+      $and: [
+        { $or: orConditions },
+        {
+          $nor: [
+            {
+              paymentMethod: { $in: ['ONLINE', 'RAZORPAY'] },
+              paymentStatus: { $in: ['PENDING', 'FAILED'] },
+            },
+          ],
+        },
+      ],
+    };
     if (status) query.orderStatus = status;
 
     const rawOrders = await Order.find(query)
@@ -2568,6 +2582,51 @@ export const getCustomerCancelPreview = async (req, res) => {
   } catch (error) {
     logger.error(`getCustomerCancelPreview error: ${error.message}`);
     res.status(500).json({ success: false, message: 'Server Error' });
+  }
+};
+
+/**
+ * The customer closed or failed the Razorpay sheet before paying. The order
+ * row only existed so Razorpay had something to attach the payment to; drop it
+ * now (no penalty, points refunded) so it never shows as placed.
+ */
+export const abandonOrderPayment = async (req, res) => {
+  try {
+    const { order, error } = await loadCustomerOrder(req);
+    if (error) return res.status(error[0]).json({ success: false, message: error[1] });
+
+    const isOnline = ['ONLINE', 'RAZORPAY'].includes(order.paymentMethod);
+    if (!isOnline || order.paymentStatus === 'PAID' || order.razorpay?.status === 'CAPTURED') {
+      return res.status(409).json({ success: false, code: 'NOT_ABANDONABLE', message: 'This order is already paid.' });
+    }
+    if (order.orderStatus === 'CANCELLED') {
+      return res.json({ success: true, data: { orderId: order.orderId, alreadyCancelled: true } });
+    }
+
+    // A payment may have been captured just now without the webhook landing
+    // yet; ask Razorpay before dropping the order.
+    try {
+      if (order.razorpay?.orderId && process.env.RAZORPAY_KEY_ID) {
+        const { getRazorpayInstance } = await import('../utils/razorpay.util.js');
+        const result = await getRazorpayInstance().orders.fetchPayments(order.razorpay.orderId);
+        const items = result?.items || [];
+        if (items.some((p) => p.status === 'captured' || p.status === 'authorized')) {
+          return res.status(409).json({ success: false, code: 'PAYMENT_IN_PROGRESS', message: 'Your payment is being confirmed.' });
+        }
+      }
+    } catch {
+      // Razorpay lookup unavailable: the webhook still refunds any late capture.
+    }
+
+    await cancelOrder({
+      order,
+      cancelledBy: 'SYSTEM',
+      reason: 'Payment was not completed, so the order was not placed.',
+      chargeCustomer: false,
+    });
+    return res.json({ success: true, data: { orderId: order.orderId } });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message || 'Could not cancel the unpaid order' });
   }
 };
 

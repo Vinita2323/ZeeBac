@@ -34,6 +34,7 @@ import GlobalSnackbar from './components/GlobalSnackbar';
 import { AuthAPI } from './services/api';
 import { requestNotificationPermission, onForegroundMessage, getStoredPushToken } from './utils/notificationUtils';
 import { hasNativeShell } from './services/nativeBridge';
+import { showForegroundPush } from './utils/pushDisplay';
 import { resolveNotificationRoute, notificationChatRoute, panelOf } from './utils/notificationRoute.util';
 import { Toaster, toast } from 'react-hot-toast';
 import ToastLimiter from './components/common/ToastLimiter';
@@ -524,7 +525,7 @@ function App() {
     socket.on('cash_request_sent', handleCashRequestSent);
 
     // Listen for foreground push notifications (when app is open)
-    const unsubscribe = onForegroundMessage((payload) => {
+    const unsubscribe = onForegroundMessage(async (payload) => {
       const notifData = payload.data || {};
       const { title, body } = payload.notification || notifData;
       if (title && body) {
@@ -552,6 +553,13 @@ function App() {
         } else if (notifData.isChat === 'true') {
           playNotificationChime('incoming');
         }
+        // Put the alert in the system tray (Windows Action Center / Android
+        // shade) with the Zeebac logo and the OS sound, just as the service
+        // worker does when the window is minimised. The in-app banner is only
+        // the fallback for when system notifications are not allowed.
+        const shownAsSystem = await showForegroundPush(payload);
+        if (shownAsSystem) return;
+
         showTopMobileNotification({
           title,
           body,

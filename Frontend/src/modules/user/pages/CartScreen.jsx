@@ -1,3 +1,5 @@
+import { toast } from 'react-hot-toast';
+import { openOrderRazorpayCheckout } from '../../../utils/razorpayOrderCheckout';
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { safeNavigateBack } from '../../../utils/navigationUtils';
@@ -952,10 +954,47 @@ export default function CartScreen() {
       // ── CASE 3: ONLINE PAYMENT via Razorpay (collected into ZeeBac admin account) ──
       if ((order.paymentMethod === 'ONLINE' || order.paymentMethod === 'RAZORPAY') && res.data.razorpay) {
         const rzp = { ...res.data.razorpay, orderId: order.orderId };
-        // The cart is kept until the payment is confirmed on the tracking screen,
-        // so an abandoned payment never loses the customer their basket.
-        setIsProcessing(false);
-        navigateToOrderTracking(order, { pendingRazorpay: rzp });
+        // Pay first, on this screen. The order only counts as placed (and the
+        // "order placed" screen only shows) once the payment is confirmed. If
+        // the customer closes the payment sheet, the unpaid order is dropped
+        // and they stay on the cart with their basket intact.
+        let settled = false;
+        const opened = await openOrderRazorpayCheckout(rzp, {
+          onVerified: (paidOrder) => {
+            settled = true;
+            clearCart();
+            setIsProcessing(false);
+            navigateToOrderTracking(paidOrder || order);
+          },
+          onPending: () => {
+            // Paid, but the confirmation is still on its way (webhook decides).
+            settled = true;
+            clearCart();
+            setIsProcessing(false);
+            navigateToOrderTracking(order);
+          },
+          onPaymentFailed: (msg) => {
+            toast.error(msg);
+          },
+          onDismiss: () => {
+            if (settled) return;
+            setIsProcessing(false);
+            OrderAPI.abandonRazorpayPayment(order.orderId)
+              .then(() => toast('Payment not completed. Your order was not placed.', { icon: 'ℹ️' }))
+              .catch((e) => {
+                if (e.response?.data?.code === 'PAYMENT_IN_PROGRESS') {
+                  clearCart();
+                  navigateToOrderTracking(order);
+                }
+              });
+          },
+          onLoadFailed: () => {
+            setIsProcessing(false);
+            OrderAPI.abandonRazorpayPayment(order.orderId).catch(() => {});
+            toast.error('Could not open the payment page. Please check your internet and try again.');
+          },
+        });
+        if (!opened) setIsProcessing(false);
         return;
       }
 

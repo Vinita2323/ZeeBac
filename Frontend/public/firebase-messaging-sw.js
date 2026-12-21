@@ -70,7 +70,7 @@ messaging.onBackgroundMessage((payload) => {
   // Same treatment for a store's new order and a rider's delivery offer: both
   // are time-critical, both are usually missed because the app is closed, and
   // both are acted on by opening the app.
-  const isNewOrder = data.kind === 'NEW_ORDER' || data.kind === 'NEW_DELIVERY_ORDER';
+  const isNewOrder = ['NEW_ORDER', 'NEW_DELIVERY_ORDER', 'RIDER_ORDER_ASSIGNED'].includes(data.kind);
   const isDeliveryOffer = data.kind === 'NEW_DELIVERY_ORDER';
 
   const notificationOptions = {
@@ -83,6 +83,7 @@ messaging.onBackgroundMessage((payload) => {
       : [200, 100, 200, 100, 200],
     tag: data.tag || (isNewOrder && data.orderId ? `zeebac-new-order-${data.orderId}` : `zeebac-${data.notificationId || data.broadcastId || data.updateId || `${title}::${body}`}`),
     renotify: true,
+    // silent:false = the operating system's own sound (Windows default chime).
     // Stays on screen until the seller acts on it, instead of auto-dismissing
     // while the phone is in a pocket.
     requireInteraction: isNewOrder,

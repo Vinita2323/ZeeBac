@@ -1460,6 +1460,7 @@ export const OrderAPI = {
   // The bill for a cart, priced by the server exactly as the order will be.
   getQuote: async (data) => (await apiClient.post('/orders/quote', data, { timeout: 8000 })).data,
   verifyRazorpayPayment: async (orderId, data) => (await apiClient.post(`/orders/${orderId}/razorpay/verify`, data)).data,
+  abandonRazorpayPayment: async (orderId) => (await apiClient.post(`/orders/${orderId}/razorpay/abandon`)).data,
   getRazorpayCheckout: async (orderId) => (await apiClient.get(`/orders/${orderId}/razorpay/checkout`)).data,
   createOrder: async (data) => {
     const res = await apiClient.post('/orders', data);
