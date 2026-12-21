@@ -9,7 +9,7 @@ import { firebaseInitialized } from '../config/firebase.admin.js';
 import { getMessaging } from 'firebase-admin/messaging';
 import { sendNotification } from '../services/notification.service.js';
 import DeliveryPartner from '../models/DeliveryPartner.js';
-import { buildPushMessage, uniqueDeviceTokens } from './pushMessage.util.js';
+import { buildPushMessage, accountPushTokens } from './pushMessage.util.js';
 import logger from './logger.js';
 
 const ICONS = {
@@ -61,7 +61,7 @@ export const pushRiderUpdate = async (update) => {
   const riders = await DeliveryPartner.find(q).select('fcmTokens').lean();
   const owners = [];
   const tokens = [];
-  for (const r of riders) for (const t of uniqueDeviceTokens(r.fcmTokens)) {
+  for (const r of riders) for (const t of accountPushTokens(r.fcmTokens)) {
     tokens.push(t);
     owners.push(r._id);
   }

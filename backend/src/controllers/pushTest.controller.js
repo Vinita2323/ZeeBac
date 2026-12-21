@@ -2,7 +2,7 @@ import { getMessaging } from 'firebase-admin/messaging';
 import { firebaseInitialized } from '../config/firebase.admin.js';
 import Vendor from '../models/Vendor.js';
 import DeliveryPartner from '../models/DeliveryPartner.js';
-import { buildPushMessage, uniqueDeviceTokens } from '../utils/pushMessage.util.js';
+import { buildPushMessage, accountPushTokens } from '../utils/pushMessage.util.js';
 import logger from '../utils/logger.js';
 
 /*
@@ -19,7 +19,7 @@ const makeHandler = (Model, { kind, url, title, message }) => async (req, res) =
       return res.status(503).json({ success: false, code: 'PUSH_OFF', message: 'Push is not configured on the server.' });
     }
     const acc = await Model.findById(req.user.id).select('fcmTokens').lean();
-    const tokens = uniqueDeviceTokens(acc?.fcmTokens || []);
+    const tokens = accountPushTokens(acc?.fcmTokens || []);
     if (!tokens.length) {
       return res.status(200).json({
         success: false,
@@ -32,7 +32,12 @@ const makeHandler = (Model, { kind, url, title, message }) => async (req, res) =
       tokens,
       title,
       body: message,
-      data: { kind, url, tag: `zeebac-push-test-${req.user.id}`, test: 'true' },
+      // A fresh notificationId per tap: the page and the service worker dedup
+      // pushes by it (falling back to title+body, which never changes for a
+      // test), so without it every test after the first was swallowed as a
+      // repeat and nothing rang. The fixed tag still makes a new test replace
+      // the previous one in the tray instead of stacking.
+      data: { kind, url, tag: `zeebac-push-test-${req.user.id}`, notificationId: `push-test-${req.user.id}-${Date.now()}`, test: 'true' },
       android: { icon: 'ic_notification', color: '#1e5d90' },
     }));
     const dead = [];

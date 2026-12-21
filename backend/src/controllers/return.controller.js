@@ -64,6 +64,7 @@ import { initiateOrderRefund, createRazorpayCheckoutOrder } from '../utils/order
 import { getRazorpayInstance, verifyRazorpaySignature } from '../utils/razorpay.util.js';
 import { notifyRider } from '../utils/riderNotify.util.js';
 import { sendNotification } from '../services/notification.service.js';
+import { notifyAdmins } from '../utils/adminNotification.js';
 import { adjustProductStock } from '../utils/variantStock.util.js';
 import logger from '../utils/logger.js';
 
@@ -404,6 +405,16 @@ export const createReturnRequest = async (req, res) => {
 
     await syncOrderSummary(doc);
 
+    // Admins review returns and assign pickup riders, so they hear about every
+    // new request (as a push and in the admin bell). Never blocks the request.
+    notifyAdmins(
+      'RETURN_REQUEST',
+      '↩️ New Return Request',
+      `Return ${doc.returnId} requested for order ${order.orderId || order._id}` +
+        ` (${pickupMode === 'RIDER' ? 'home pickup' : 'store drop-off'}). Reason: ${reasonNote || doc.reason || 'not given'}.`,
+      { referenceId: doc._id, referenceType: 'ReturnRequest', url: '/admin/returns', data: { returnId: doc.returnId } }
+    ).catch((e) => logger.error(`notifyAdmins (return request) failed: ${e.message}`));
+
     // Home pickup is chargeable, so the app needs a checkout to open straight
     // away. The request sits at REQUESTED, invisible to the seller, until paid.
     let pickupFeeCheckout = null;
@@ -604,6 +615,15 @@ export const verifyReturnPickupFee = async (req, res) => {
       note: `Pickup charge of ₹${doc.pickupFee.amount} paid`,
     });
     await doc.save();
+
+    // The paid pickup now needs a rider: tell the admins so they assign one.
+    notifyAdmins(
+      'RETURN_PICKUP_PAID',
+      '🛵 Return pickup paid — assign a rider',
+      `The customer paid ₹${doc.pickupFee.amount} for pickup of return ${doc.returnId}.` +
+        (doc.status === 'APPROVED' ? ' Assign a rider now.' : ' Approve the return, then assign a rider.'),
+      { referenceId: doc._id, referenceType: 'ReturnRequest', url: '/admin/returns', data: { returnId: doc.returnId } }
+    ).catch((e) => logger.error(`notifyAdmins (return pickup paid) failed: ${e.message}`));
 
     res.json({
       success: true,

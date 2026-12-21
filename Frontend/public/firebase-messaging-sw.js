@@ -173,6 +173,8 @@ self.addEventListener('notificationclick', (event) => {
     FRAUD_ALERT: '/admin/fraud',
     HIGH_VALUE_REQUEST: '/admin/fraud',
     SUPPORT_TICKET: '/admin/support',
+    RETURN_REQUEST: '/admin/returns',
+    RETURN_PICKUP_PAID: '/admin/returns',
     PAYOUT_REQUEST: '/admin/payouts',
     INVENTORY_EXPIRY_ALERT: '/admin/supply-chain',
   };

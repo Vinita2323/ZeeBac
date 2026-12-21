@@ -22,7 +22,10 @@ export default function PushTestCard({ role }) {
     try {
       const res = await (isRider ? DeliveryAPI : VendorAPI).pushTest();
       const tip = res?.success
-        ? ' Close the app now and test again — it should still ring.'
+        ? ' Close the app now and test again — it should still ring.' +
+          (/Windows/i.test(navigator.userAgent) && !/Android/i.test(navigator.userAgent)
+            ? ' Nothing popped up? Turn on notifications for your browser in Windows Settings → System → Notifications.'
+            : '')
         : '';
       setState({ busy: false, ok: Boolean(res?.success), message: `${res?.message || ''}${tip}` });
     } catch (err) {

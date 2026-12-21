@@ -4,7 +4,11 @@
  */
 import mongoose from 'mongoose';
 
-const MAX_DEVICES = 10;
+// One push token per account: the device that registered last. Two tokens of
+// the same browser can carry different installation ids (Firebase resets its
+// installation but the browser keeps its push subscription), so they cannot
+// be told apart as one device and every alert arrived twice.
+const MAX_DEVICES = 1;
 
 // A web FCM token is "<installation id>:<secret>". When a browser's token is
 // refreshed the installation id stays, so two tokens sharing it are one phone.
@@ -29,6 +33,16 @@ export const uniqueDeviceTokens = (tokens) => {
   const byDevice = new Map();
   for (const token of tokens || []) if (token && isLikelyFcmToken(token)) byDevice.set(deviceOf(token), token);
   return [...byDevice.values()];
+};
+
+/**
+ * The token(s) to push to for ONE account: only its newest valid token.
+ * Accounts saved before the one-token rule can still hold several; sending to
+ * just the latest keeps them from getting each alert twice.
+ */
+export const accountPushTokens = (tokens) => {
+  const valid = (tokens || []).filter((t) => t && isLikelyFcmToken(t));
+  return valid.length ? [valid[valid.length - 1]] : [];
 };
 
 /**

@@ -29,17 +29,23 @@ describe('one phone, one alert', () => {
     expect(m.android.notification).toMatchObject({ title: 'T', body: 'B' });
   });
 
-  it('a refreshed token replaces the old one, on one account only, capped at 10', async () => {
+  it('an account keeps only the token saved last, and a token lives on one account only', async () => {
     const a = await account(['x:old', 'y:1', 'x:older']);
     const b = await account();
     await saveDeviceToken(User, a, 'x:new');
     await saveDeviceToken(User, a, 'x:new');
-    expect(await tokensOf(a)).toEqual(['y:1', 'x:new']);
-    await saveDeviceToken(User, b, 'x:new');
-    expect(await tokensOf(a)).toEqual(['y:1']);
-    expect(await tokensOf(b)).toEqual(['x:new']);
-    for (let i = 0; i < 15; i += 1) await saveDeviceToken(User, b, `d${i}:1`);
-    expect(await tokensOf(b)).toHaveLength(10);
+    expect(await tokensOf(a)).toEqual(['x:new']);
+    await saveDeviceToken(User, a, 'z:1');
+    expect(await tokensOf(a)).toEqual(['z:1']);
+    await saveDeviceToken(User, b, 'z:1');
+    expect(await tokensOf(a)).toEqual([]);
+    expect(await tokensOf(b)).toEqual(['z:1']);
+  });
+
+  it('pushes go only to the newest token of an account that still holds several', async () => {
+    const { accountPushTokens } = await import('./pushMessage.util.js');
+    expect(accountPushTokens(['a:1', 'b:1', null, 'eyJ.x.y'])).toEqual(['b:1']);
+    expect(accountPushTokens(undefined)).toEqual([]);
   });
 });
 

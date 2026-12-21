@@ -2,7 +2,7 @@ import Notification from '../models/Notification.js';
 import { firebaseInitialized } from '../config/firebase.admin.js';
 import { getMessaging } from 'firebase-admin/messaging';
 import { getIO } from '../socket/socket.js';
-import { buildPushMessage, uniqueDeviceTokens, isRingingPush } from '../utils/pushMessage.util.js';
+import { buildPushMessage, uniqueDeviceTokens, accountPushTokens, isRingingPush } from '../utils/pushMessage.util.js';
 import logger from '../utils/logger.js';
 
 /**
@@ -178,7 +178,7 @@ export const sendNotification = async ({
       );
     }
 
-    const devices = uniqueDeviceTokens(fcmTokens);
+    const devices = accountPushTokens(fcmTokens);
     if (!pushMuted && firebaseInitialized && devices.length > 0) {
       // A new order rings only while the store is switched on. An order that
       // arrives while the seller has paused the store (a scheduled one, say)

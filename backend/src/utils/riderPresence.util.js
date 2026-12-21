@@ -2,6 +2,7 @@ import DeliveryPartner from '../models/DeliveryPartner.js';
 import { getIO } from '../socket/socket.js';
 import logger from './logger.js';
 import { sendPushToTokens } from '../services/notification.service.js';
+import { accountPushTokens } from './pushMessage.util.js';
 
 // Riders with no app activity (orders poll, GPS update or socket connect) for this long
 // are switched OFFLINE automatically — unless they are on an active delivery.
@@ -66,7 +67,7 @@ export const emitNewDeliveryOrderToOnlineRiders = async (payload) => {
     : '';
 
   sendPushToTokens({
-    tokens: riders.flatMap((r) => r.fcmTokens || []),
+    tokens: riders.flatMap((r) => accountPushTokens(r.fcmTokens)),
     title: '🛵 New delivery request!',
     message: `Pickup from ${storeName}${earn}${dist}. Open to accept.`,
     ownerModel: DeliveryPartner,

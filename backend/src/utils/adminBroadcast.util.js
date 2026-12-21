@@ -15,7 +15,7 @@ import User from '../models/User.js';
 import Vendor from '../models/Vendor.js';
 import DeliveryPartner from '../models/DeliveryPartner.js';
 import { getIO } from '../socket/socket.js';
-import { buildPushMessage, uniqueDeviceTokens } from './pushMessage.util.js';
+import { buildPushMessage, accountPushTokens } from './pushMessage.util.js';
 import logger from './logger.js';
 
 const BATCH = 500;
@@ -124,7 +124,7 @@ const runDelivery = async (b) => {
       if (canPush) {
         const tokens = [];
         const owners = [];
-        for (const r of batch) for (const t of uniqueDeviceTokens(r.fcmTokens)) {
+        for (const r of batch) for (const t of accountPushTokens(r.fcmTokens)) {
           tokens.push(t);
           owners.push(r._id);
         }
