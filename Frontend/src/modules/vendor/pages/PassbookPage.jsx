@@ -6,6 +6,13 @@ import { generateCashbackPassbookPDF, generatePassbookPDF } from '../../../utils
 import { safeNavigateBack } from '../../../utils/navigationUtils';
 import useLanguageStore from '../../../store/useLanguageStore';
 import { formatCoins } from '../../../utils/formatCoins';
+import { saveFile } from '../../../utils/fileActions';
+
+// Goes through saveFile like the PDF: a data: link download is refused inside
+// the mobile app ("Download failed"), so the app saves the file itself.
+// The BOM makes Excel read ₹ and Hindi names correctly.
+const saveCsv = (headers, rows, filename) =>
+  saveFile(new Blob(['\uFEFF' + [headers.join(','), ...rows.map((e) => e.join(','))].join('\n')], { type: 'text/csv' }), filename);
 
 const formatDateToInput = (d) => {
   if (!d) return '';
@@ -242,14 +249,7 @@ export default function PassbookPage() {
         s.remainingCapacityAfter || 0,
       ]);
 
-      const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((e) => e.join(','))].join('\n');
-      const encodedUri = encodeURI(csvContent);
-      const link = document.createElement('a');
-      link.setAttribute('href', encodedUri);
-      link.setAttribute('download', `ZeeBac_Cashback_${dateRangeLabel.replace(/[^a-zA-Z0-9_-]/g, '_')}_${Date.now()}.csv`);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
+      saveCsv(headers, rows, `ZeeBac_Cashback_${dateRangeLabel.replace(/[^a-zA-Z0-9_-]/g, '_')}_${Date.now()}.csv`);
     } else {
       const headers = ['Date', 'Time', 'Description', 'Type', 'Points Amount', 'Reference', 'Balance After'];
       const rows = filteredWalletLedger.map((w) => [
@@ -261,14 +261,7 @@ export default function PassbookPage() {
         `"${(w.ref || '').replace(/"/g, '""')}"`,
         w.balance,
       ]);
-      const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((e) => e.join(','))].join('\n');
-      const encodedUri = encodeURI(csvContent);
-      const link = document.createElement('a');
-      link.setAttribute('href', encodedUri);
-      link.setAttribute('download', `ZeeBac_Wallet_Passbook_${Date.now()}.csv`);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
+      saveCsv(headers, rows, `ZeeBac_Wallet_Passbook_${Date.now()}.csv`);
     }
   };
 
@@ -314,7 +307,7 @@ export default function PassbookPage() {
             className="flex items-center gap-1 px-2.5 py-1.5 bg-white border border-outline-variant/20 text-slate-700 hover:text-primary rounded-xl font-bold text-[11.5px] active:scale-[0.97] transition-all shadow-xs cursor-pointer"
           >
             <span className="material-symbols-outlined text-[15px]">table_view</span>
-            <span className="hidden sm:inline">CSV</span>
+            <span>CSV</span>
           </button>
           <button
             type="button"
