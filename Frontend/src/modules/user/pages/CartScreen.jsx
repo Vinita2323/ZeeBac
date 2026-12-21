@@ -43,6 +43,41 @@ const formatCurrency = (val) => {
 
 export default function CartScreen() {
   const navigate = useNavigate();
+
+  // Back from the bank page (Razorpay redirect mode): finish the checkout.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const result = params.get('payment');
+    const returnedOrderId = params.get('order');
+    if (!result || !returnedOrderId) return;
+    window.history.replaceState(null, '', window.location.pathname);
+
+    if (result === 'failed') {
+      OrderAPI.abandonRazorpayPayment(returnedOrderId)
+        .then(() => toast.error('Payment failed. Your order was not placed — please try again.'))
+        .catch((e) => {
+          if (e.response?.data?.code === 'PAYMENT_IN_PROGRESS') {
+            navigate(`/order-placed/${returnedOrderId}`, { replace: true });
+          } else {
+            toast.error('Payment failed. Please try again.');
+          }
+        });
+      return;
+    }
+
+    // success, or pending (paid, confirmation still on its way)
+    clearCart();
+    OrderAPI.getOrderById(returnedOrderId)
+      .then((res) => {
+        const order = res?.data || { orderId: returnedOrderId };
+        navigate(`/order-placed/${order.orderId || returnedOrderId}`, {
+          replace: true,
+          state: { order, trackingState: { initialOrder: order } },
+        });
+      })
+      .catch(() => navigate(`/order-placed/${returnedOrderId}`, { replace: true }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const { t } = useLanguageStore();
 
   const currentUser = useAuthStore((state) => state.currentUser);

@@ -1,4 +1,4 @@
-import { OrderAPI } from '../services/api';
+import { OrderAPI, API_BASE_URL } from '../services/api';
 
 const RAZORPAY_SCRIPT_URL = 'https://checkout.razorpay.com/v1/checkout.js';
 
@@ -42,6 +42,12 @@ export async function openOrderRazorpayCheckout(rzp, { onVerified, onPending, on
     description: rzp.description,
     prefill: rzp.prefill,
     theme: { color: '#6d28d9' },
+    // Redirect mode: netbanking and other bank-page methods run in this same
+    // tab instead of a popup window (which browsers often leave blank), and
+    // Razorpay posts the result to the server, which sends the customer back
+    // to /cart?payment=success|failed|pending&order=<id>.
+    redirect: true,
+    callback_url: `${API_BASE_URL}/orders/${encodeURIComponent(rzp.orderId)}/razorpay/callback?r=${encodeURIComponent(window.location.origin)}`,
     modal: {
       ondismiss: () => {
         if (onDismiss) onDismiss();

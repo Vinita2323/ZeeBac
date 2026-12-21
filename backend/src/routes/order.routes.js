@@ -23,6 +23,7 @@ import {
   getCustomerCancelPreview,
   cancelOrderByCustomer,
   abandonOrderPayment,
+  razorpayOrderCallback,
 } from '../controllers/order.controller.js';
 import { protect, requireRole } from '../middlewares/auth.middleware.js';
 
@@ -35,6 +36,7 @@ router.get('/my-orders', protect, requireRole('customer'), getMyCustomerOrders);
 router.post('/:orderId/feedback', protect, requireRole('customer'), submitOrderFeedback);
 router.post('/:orderId/verify-upi', protect, verifyOrderUpiPayment);
 router.get('/:orderId/razorpay/checkout', protect, requireRole('customer'), getOrderRazorpayCheckout);
+router.post('/:orderId/razorpay/callback', razorpayOrderCallback);
 router.post('/:orderId/razorpay/abandon', protect, requireRole('customer'), abandonOrderPayment);
 router.post('/:orderId/razorpay/verify', protect, requireRole('customer'), verifyOrderRazorpayPayment);
 router.get('/:orderId/cancel-preview', protect, requireRole('customer'), getCustomerCancelPreview);

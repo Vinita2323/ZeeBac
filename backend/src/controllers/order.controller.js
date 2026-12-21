@@ -2510,6 +2510,59 @@ export const verifyOrderRazorpayPayment = async (req, res) => {
   }
 };
 
+// POST /orders/:orderId/razorpay/callback — Razorpay "redirect" mode.
+// Netbanking (and some wallets) run on the bank's own page. In popup mode that
+// page opens in a new window, which many browsers leave blank; in redirect mode
+// the whole tab goes to the bank and Razorpay posts the result back here. There
+// is no login token on this request, so the Razorpay signature is what proves
+// the payment, and the browser is then sent back to the app.
+const PAYMENT_RETURN_ORIGINS = [
+  'https://zeebac.com',
+  'https://www.zeebac.com',
+  'http://localhost:5173',
+  'http://localhost:3000',
+  process.env.CLIENT_URL,
+].filter(Boolean).map((o) => o.replace(/\/+$/, ''));
+
+const paymentReturnOrigin = (raw) => {
+  const wanted = String(raw || '').replace(/\/+$/, '');
+  if (PAYMENT_RETURN_ORIGINS.includes(wanted)) return wanted;
+  return PAYMENT_RETURN_ORIGINS.find((o) => o === (process.env.CLIENT_URL || '').replace(/\/+$/, '')) || 'https://zeebac.com';
+};
+
+export const razorpayOrderCallback = async (req, res) => {
+  const origin = paymentReturnOrigin(req.query.r);
+  const order = await findOrderByAnyId(req.params.orderId).catch(() => null);
+  const orderRef = encodeURIComponent(order?.orderId || req.params.orderId);
+  const back = (status) => res.redirect(303, `${origin}/cart?payment=${status}&order=${orderRef}`);
+
+  try {
+    const body = req.body || {};
+    const rzpOrderId = body.razorpay_order_id;
+    const rzpPaymentId = body.razorpay_payment_id;
+    const signature = body.razorpay_signature;
+    if (!order) return back('failed');
+    if (!rzpOrderId || !rzpPaymentId || !signature) return back('failed');
+    if (order.razorpay?.orderId !== rzpOrderId) return back('failed');
+    if (!verifyRazorpaySignature(rzpOrderId, rzpPaymentId, signature)) return back('failed');
+    if (order.razorpay?.status === 'CAPTURED') return back('success');
+
+    const rzp = getRazorpayInstance();
+    let payment = await rzp.payments.fetch(rzpPaymentId);
+    if (payment.order_id !== rzpOrderId) return back('failed');
+    if (payment.status === 'authorized') {
+      payment = await rzp.payments.capture(rzpPaymentId, payment.amount, payment.currency || 'INR');
+      if (payment.fee == null) payment = await rzp.payments.fetch(rzpPaymentId);
+    }
+    const result = await applyCapturedOrderPayment({ payment, via: 'CLIENT_VERIFY' });
+    return back(result.applied || result.duplicate ? 'success' : 'pending');
+  } catch (error) {
+    logger.error(`razorpayOrderCallback error: ${error.message || error?.error?.description}`);
+    // Money may have moved; the webhook settles it. Show the order as pending.
+    return back('pending');
+  }
+};
+
 // GET /orders/:orderId/razorpay/checkout: lets the customer reopen payment for an unpaid
 // online order. Reuses the same Razorpay order so one order can only be paid once.
 export const getOrderRazorpayCheckout = async (req, res) => {
