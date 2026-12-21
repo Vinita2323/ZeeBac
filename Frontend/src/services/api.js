@@ -1745,6 +1745,7 @@ export const DeliveryAPI = {
     const res = await apiClient.post('/delivery/deposit-cash', data);
     return res.data;
   },
+  getCashDeposits: async () => (await apiClient.get('/delivery/cash-deposits')).data,
   logout: async () => {
     // Pass this device's push token so the server stops sending pushes here after logout
     const fcmToken = localStorage.getItem('zeebac_delivery_fcm_token') || undefined;

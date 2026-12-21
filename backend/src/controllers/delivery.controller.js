@@ -2980,6 +2980,66 @@ export const depositDeliveryCash = async (req, res) => {
 };
 
 // ─────────────────────────────────────────────────────────────
+// 16b. RIDER: OWN CASH DEPOSIT HISTORY (Pocket → Deposits)
+// Every deposit the rider made or that admin recorded for them, newest first,
+// with UTR, status and when it was submitted / accepted / rejected.
+// ─────────────────────────────────────────────────────────────
+const DEPOSIT_METHOD_LABELS = {
+  UPI: 'UPI transfer',
+  EARNINGS_DEDUCTION: 'From pocket earnings',
+  CASH_HUB: 'Cash at hub',
+  ADMIN_CLEARANCE: 'Cleared by admin',
+};
+
+export const getRiderCashDeposits = async (req, res) => {
+  try {
+    const rider = await DeliveryPartner.findById(req.user.id).select('cashDepositHistory cashInHand').lean();
+    if (!rider) return res.status(404).json({ success: false, message: 'Delivery partner not found' });
+
+    const deposits = (rider.cashDepositHistory || [])
+      .map((d) => {
+        const submittedAt = d.submittedAt || d.settledAt || null;
+        const done = d.status === 'COMPLETED' || d.status === 'REJECTED';
+        return {
+          _id: d._id,
+          amount: round2(Number(d.amount || 0)),
+          method: d.method,
+          methodLabel: DEPOSIT_METHOD_LABELS[d.method] || d.method,
+          utr: d.utr || '',
+          reference: d.txnRef || '',
+          status: d.status || 'COMPLETED',
+          submittedAt,
+          // settledAt is set when admin accepts/rejects (or instantly for non-UPI).
+          acceptedAt: d.status === 'COMPLETED' ? d.settledAt || null : null,
+          rejectedAt: d.status === 'REJECTED' ? d.settledAt || null : null,
+          decidedAt: done ? d.settledAt || null : null,
+          verifiedBy: d.verifiedBy || '',
+          note: d.note || '',
+        };
+      })
+      .sort((a, b) => new Date(b.submittedAt || 0) - new Date(a.submittedAt || 0));
+
+    const sum = (st) => round2(deposits.filter((d) => d.status === st).reduce((t, d) => t + d.amount, 0));
+    return res.status(200).json({
+      success: true,
+      data: {
+        deposits,
+        summary: {
+          totalAccepted: sum('COMPLETED'),
+          totalPending: sum('PENDING'),
+          totalRejected: sum('REJECTED'),
+          count: deposits.length,
+          cashInHand: round2(Number(rider.cashInHand || 0)),
+        },
+      },
+    });
+  } catch (error) {
+    logger.error(`[getRiderCashDeposits] Error: ${error.message}`);
+    return res.status(500).json({ success: false, message: 'Server error loading deposit history' });
+  }
+};
+
+// ─────────────────────────────────────────────────────────────
 // 17. ADMIN: SETTLE / CLEAR RIDER CASH-IN-HAND
 // ─────────────────────────────────────────────────────────────
 export const adminSettleRiderCash = async (req, res) => {

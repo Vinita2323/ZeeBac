@@ -339,6 +339,15 @@ export default function DeliveryEarningsScreen() {
               <span className="material-symbols-outlined text-[16px]">payments</span>
               <span>{cashInHand > 0 ? `Deposit ₹${cashInHand.toLocaleString('en-IN')} Cash` : 'No cash to deposit'}</span>
             </button>
+
+            <button
+              onClick={() => navigate('/delivery/deposits')}
+              className="w-full py-2.5 px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 font-display font-black text-xs transition-all active:scale-98 cursor-pointer flex items-center justify-center gap-1.5"
+            >
+              <span className="material-symbols-outlined text-[16px]">receipt_long</span>
+              <span>Deposit history</span>
+              <span className="material-symbols-outlined text-[16px] text-slate-400">chevron_right</span>
+            </button>
           </div>
         </div>
 

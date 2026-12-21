@@ -7,6 +7,7 @@ import Order from '../models/Order.js';
 import AdminUser from '../models/AdminUser.js';
 import Notification from '../models/Notification.js';
 import {
+  getRiderCashDeposits,
   toggleAvailability,
   getDeliveryOrders,
   acceptDeliveryOrder,
@@ -292,5 +293,23 @@ describe('Rider Floating COD Cash-In-Hand & Withdrawal Lock Suite', () => {
     expect(note).toBeTruthy();
     expect(note.message).toContain('₹300');
     expect(note.message).toContain('UTR12345678');
+  });
+
+  it('the rider sees their own deposit history with UTR, status and accepted time', async () => {
+    const accepted = new Date('2026-12-20T10:00:00Z');
+    await DeliveryPartner.updateOne({ _id: rider._id }, { $set: { cashDepositHistory: [
+      { amount: 200, method: 'UPI', utr: 'UTRPEND001', status: 'PENDING', submittedAt: new Date('2026-12-21T09:00:00Z') },
+      { amount: 500, method: 'UPI', utr: 'UTRDONE001', status: 'COMPLETED', submittedAt: new Date('2026-12-20T08:00:00Z'), settledAt: accepted, verifiedBy: 'Ops' },
+      { amount: 50, method: 'UPI', utr: 'UTRREJ0001', status: 'REJECTED', submittedAt: new Date('2026-12-19T08:00:00Z'), settledAt: new Date('2026-12-19T09:00:00Z'), note: 'Rejected: wrong UTR' },
+    ] } });
+    let body;
+    await getRiderCashDeposits({ user: { id: rider._id.toString() } }, { status() { return this; }, json(d) { body = d; return this; } });
+    const list = body.data.deposits;
+    expect(list.map((d) => d.utr)).toEqual(['UTRPEND001', 'UTRDONE001', 'UTRREJ0001']);
+    expect(list[0]).toMatchObject({ status: 'PENDING', acceptedAt: null });
+    expect(new Date(list[1].acceptedAt).toISOString()).toBe(accepted.toISOString());
+    expect(list[1].verifiedBy).toBe('Ops');
+    expect(list[2]).toMatchObject({ status: 'REJECTED', note: 'Rejected: wrong UTR', acceptedAt: null });
+    expect(body.data.summary).toMatchObject({ totalAccepted: 500, totalPending: 200, totalRejected: 50, count: 3 });
   });
 });

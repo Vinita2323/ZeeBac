@@ -20,6 +20,7 @@ import {
   getDeliveryPayoutConfig,
   withdrawDeliveryEarnings,
   depositDeliveryCash,
+  getRiderCashDeposits,
   deliveryLogout,
   getDeliveryZones,
   updateRiderWorkingZone,
@@ -73,6 +74,7 @@ router.get('/history', getDeliveryHistory);
 router.get('/earnings', getDeliveryEarnings);
 router.post('/withdraw', withdrawDeliveryEarnings);
 router.post('/deposit-cash', depositDeliveryCash);
+router.get('/cash-deposits', getRiderCashDeposits);
 router.post('/logout', deliveryLogout);
 
 // Updates page: admin announcements / stories / videos + the rider's own notifications
