@@ -526,7 +526,7 @@ export default function OrderTrackingScreen() {
                   : 'bg-purple-50 text-primary'
               }`}
             >
-              Order #{order.orderId}
+              {isAwaitingPayment ? 'Payment pending' : `Order #${order.orderId}`}
             </span>
             <span className="text-[12px] font-bold text-slate-500">
               {new Date(order.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
@@ -581,7 +581,13 @@ export default function OrderTrackingScreen() {
                 ? 'Order Picked Up Successfully!'
                 : 'Order Delivered Successfully!'
               : isCancelled
-              ? 'Order Cancelled by Store'
+              ? order.cancelledBy === 'VENDOR'
+                ? 'Order Cancelled by Store'
+                : order.cancelledBy === 'CUSTOMER'
+                ? 'You Cancelled This Order'
+                : order.cancelledBy === 'SYSTEM'
+                ? 'Order Not Placed'
+                : 'Order Cancelled'
               : order.orderStatus === 'OUT_FOR_DELIVERY' || order.orderStatus === 'PICKED_UP'
               ? 'Rider is Out for Delivery!'
               : order.orderStatus === 'ARRIVED_AT_CUSTOMER'
@@ -619,7 +625,7 @@ export default function OrderTrackingScreen() {
                 Explore Other Partner Stores
               </button>
             </div>
-          ) : (
+          ) : isAwaitingPayment ? null : (
             <>
               {/* Live Progress Bar */}
               <div className="grid grid-cols-4 gap-2 pt-1 text-center">
@@ -1094,6 +1100,9 @@ export default function OrderTrackingScreen() {
         <div className="space-y-2 pt-2">
           {/* The orders list only summarises an order, so the tax invoice and the
               return flow are offered here, on the order's own page. */}
+          {/* A bill exists only for a delivered order — not while it is being
+              paid, prepared or delivered, and never for a cancelled one. */}
+          {isDelivered && (
           <button
             onClick={() => setShowInvoice(true)}
             className="w-full py-3 rounded-2xl bg-white hover:bg-purple-50 text-purple-700 border border-purple-200 font-bold text-[13px] cursor-pointer active:scale-95 transition-all flex items-center justify-center gap-2"
@@ -1101,6 +1110,7 @@ export default function OrderTrackingScreen() {
             <span className="material-symbols-outlined text-[18px]">receipt_long</span>
             <span>View Tax Invoice / Bill</span>
           </button>
+          )}
           {isDelivered && !hasActiveReturn && (
             <button
               onClick={() => setShowReturn(true)}
@@ -1145,7 +1155,7 @@ export default function OrderTrackingScreen() {
       </main>
 
       {showLiveMap && <LiveOrderTrackingModal order={order} onClose={() => setShowLiveMap(false)} />}
-      {showInvoice && (
+      {showInvoice && isDelivered && (
         <OrderInvoiceModal order={order} customer={currentUser} onClose={() => setShowInvoice(false)} />
       )}
       {showReturn && (

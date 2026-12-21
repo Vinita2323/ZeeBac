@@ -9,6 +9,14 @@ import { OrderAPI } from '../../../../services/api';
 import { toast } from 'react-hot-toast';
 import useAuthStore from '../../../../store/useAuthStore';
 
+/** True when two order payloads are the same order (human id or Mongo _id). */
+const sameOrder = (a, b) => {
+  if (!a || !b) return false;
+  const ids = (o) => [o.orderId, o._id, o.id].filter(Boolean).map(String);
+  const bs = ids(b);
+  return ids(a).some((x) => bs.includes(x));
+};
+
 export default function VendorLayout({ children }) {
   const [isDesktopCollapsed, setIsDesktopCollapsed] = useState(false);
   const [incomingOrderAlert, setIncomingOrderAlert] = useState(null);
@@ -35,6 +43,24 @@ export default function VendorLayout({ children }) {
   const lastAlertedOrderIdRef = useRef(null);
   const incomingOrderAlertRef = useRef(null);
   useEffect(() => { incomingOrderAlertRef.current = incomingOrderAlert; }, [incomingOrderAlert]);
+
+  const dismissIncomingAlert = () => {
+    stopStoreOrderContinuousBell();
+    incomingOrderAlertRef.current = null;
+    setIncomingOrderAlert(null);
+    setShowRejectModal(false);
+  };
+
+  // Same vendor order changed in this tab (order page, dashboard) → same thing.
+  useEffect(() => {
+    const onLocalUpdate = (e) => {
+      const d = e.detail || {};
+      if (String(d.status || d.orderStatus || '').toUpperCase() === 'PLACED') return;
+      if (sameOrder(incomingOrderAlertRef.current, d)) dismissIncomingAlert();
+    };
+    window.addEventListener('vendor:order_updated', onLocalUpdate);
+    return () => window.removeEventListener('vendor:order_updated', onLocalUpdate);
+  }, []);
 
   // Only show the logo top bar on the dashboard home page (like user app's HomeScreen)
   const isDashboard = location.pathname === '/vendor' || location.pathname === '/vendor/';
@@ -116,12 +142,28 @@ export default function VendorLayout({ children }) {
       setSelectedPrepMinutes(order.estimatedPrepTime || 15);
     };
 
+    // The order on screen was accepted, rejected or cancelled somewhere else —
+    // the order page, another device, the customer, admin or the system. Stop
+    // the bell and take the popup down; there is nothing left to accept.
+    const handleOrderMoved = (data) => {
+      const status = String(data?.orderStatus || data?.status || (data?.cancelledBy || data?.reason ? 'CANCELLED' : '')).toUpperCase();
+      if (status === 'PLACED') return;
+      if (!sameOrder(incomingOrderAlertRef.current, data)) return;
+      dismissIncomingAlert();
+    };
+
     socket.on('order:new', handleGlobalNewOrder);
     socket.on('order:paid', handleGlobalNewOrder);
+    socket.on('order:status_update', handleOrderMoved);
+    socket.on('order:status', handleOrderMoved);
+    socket.on('order:cancelled', handleOrderMoved);
 
     return () => {
       socket.off('order:new', handleGlobalNewOrder);
       socket.off('order:paid', handleGlobalNewOrder);
+      socket.off('order:status_update', handleOrderMoved);
+      socket.off('order:status', handleOrderMoved);
+      socket.off('order:cancelled', handleOrderMoved);
       stopStoreOrderContinuousBell();
     };
   }, [vendorToken, vendorId]);
@@ -135,12 +177,18 @@ export default function VendorLayout({ children }) {
     let cancelled = false;
 
     const pickUpPendingOrder = async () => {
-      // Don't interrupt an alert that is already up.
-      if (incomingOrderAlertRef.current) return;
       try {
-        const res = await OrderAPI.getVendorOrders({ status: 'PLACED', limit: 1 });
-        if (cancelled || incomingOrderAlertRef.current) return;
+        const res = await OrderAPI.getVendorOrders({ status: 'PLACED', limit: 20 });
+        if (cancelled) return;
         const list = res?.data?.orders || res?.data || [];
+        // An alert already up: keep it only while that order is still waiting.
+        // A status change missed while offline or in the background would
+        // otherwise leave the bell ringing for an order that is already done.
+        if (incomingOrderAlertRef.current) {
+          const stillWaiting = Array.isArray(list) && list.some((o) => sameOrder(incomingOrderAlertRef.current, o));
+          if (!stillWaiting) dismissIncomingAlert();
+          return;
+        }
         const pending = Array.isArray(list) ? list[0] : null;
         if (!pending) return;
         const status = String(pending.status || pending.orderStatus || '').toUpperCase();

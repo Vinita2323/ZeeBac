@@ -48,9 +48,10 @@ const pickBannerOrder = (orders = [], now = Date.now()) => {
   const payable = orders.find((o) => isLive(o) && isOrderAwaitingPayment(o) && isFresh(o));
   if (payable) return payable;
 
-  // 3. Nothing live — show the most recent order if it only just finished.
+  // 3. Nothing live — show the most recent order if it was just delivered.
+  // A cancelled or failed order is not something to track, so it never shows.
   const latest = orders[0];
-  if (!latest || isOrderAwaitingPayment(latest)) return null;
+  if (!latest || latest.orderStatus !== 'DELIVERED') return null;
   return now - new Date(latest.createdAt).getTime() < RECENT_WINDOW_MS ? latest : null;
 };
 
@@ -113,8 +114,9 @@ export default function HomeScreen() {
     try {
       socket = getSocket();
       if (socket) {
-        const handleStatus = (data) => {
+        const handleStatus = (data, forcedStatus) => {
           if (data?.orderId) {
+            if (forcedStatus) data = { ...data, orderStatus: forcedStatus };
             setActiveOrder((prev) => {
               if (prev && prev.orderId === data.orderId) {
                 return { ...prev, ...data };
@@ -127,13 +129,17 @@ export default function HomeScreen() {
         socket.on('order:rider_assigned', handleStatus);
         socket.on('order:out_for_delivery', handleStatus);
         socket.on('order:delivered', handleStatus);
-        socket.on('order:cancelled', handleStatus);
+        // The cancel payload carries no status of its own.
+        const handleCancelled = (data) => handleStatus(data, 'CANCELLED');
+        socket.on('order:cancelled', handleCancelled);
+        socket.on('order:status', handleStatus);
         return () => {
           socket.off('order:status_update', handleStatus);
           socket.off('order:rider_assigned', handleStatus);
           socket.off('order:out_for_delivery', handleStatus);
           socket.off('order:delivered', handleStatus);
-          socket.off('order:cancelled', handleStatus);
+          socket.off('order:cancelled', handleCancelled);
+          socket.off('order:status', handleStatus);
         };
       }
     } catch (_) {}
@@ -404,7 +410,7 @@ export default function HomeScreen() {
         </div>
 
         {/* Live Order Tracker Banner */}
-        {activeOrder && (
+        {activeOrder && !['CANCELLED', 'FAILED_DELIVERY'].includes(activeOrder.orderStatus) && (
           <div
             onClick={() => navigate(`/orders/${activeOrder.orderId}`)}
             className={`text-white p-3.5 lg:p-5 rounded-2xl lg:rounded-3xl shadow-md border flex items-center justify-between gap-3 cursor-pointer transition-all active:scale-[0.99] ${
