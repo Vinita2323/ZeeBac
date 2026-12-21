@@ -6,6 +6,15 @@ import useLanguageStore from '../../../store/useLanguageStore';
 import { toast } from 'react-hot-toast';
 import { playNotificationChime } from '../../../utils/voiceUtils';
 
+const LOW_STOCK_LIMIT = 10;
+
+/** Each sellable stock line of a product: its live options, or the product itself. */
+const stockSlots = (p) => {
+  const options = (p?.variants || []).filter((v) => v && v.isActive !== false);
+  if (options.length) return options.map((v) => ({ id: v._id, label: v.label, stock: Number(v.stock) || 0 }));
+  return [{ id: null, label: null, stock: Number(p?.stock) || 0 }];
+};
+
 export default function InventoryPage() {
   const navigate = useNavigate();
   const { t } = useLanguageStore();
@@ -158,9 +167,16 @@ export default function InventoryPage() {
 
   // Compute Inventory Metrics dynamically
   const totalStockUnits = products.reduce((sum, p) => sum + (Number(p.stock) || 0), 0);
-  const inStockProducts = products.filter((p) => Number(p.stock) > 10);
-  const lowStockProducts = products.filter((p) => Number(p.stock) > 0 && Number(p.stock) <= 10);
-  const outOfStockProducts = products.filter((p) => !p.stock || Number(p.stock) <= 0);
+  // A product sold in options (sizes, weights…) is judged option by option:
+  // one option at 0 makes the product "out of stock" even while the others,
+  // and so the product's total, still have stock. Hidden options don't count.
+  const inStockProducts = products.filter((p) => stockSlots(p).every((s) => s.stock > LOW_STOCK_LIMIT));
+  const lowStockProducts = products.filter((p) => stockSlots(p).some((s) => s.stock > 0 && s.stock <= LOW_STOCK_LIMIT));
+  const outOfStockProducts = products.filter((p) => stockSlots(p).some((s) => s.stock <= 0));
+  const outOfStockOptionsCount = outOfStockProducts.reduce(
+    (n, p) => n + stockSlots(p).filter((s) => s.stock <= 0).length,
+    0
+  );
 
   // Expiry Metrics
   const expiredProducts = products.filter((p) => getExpiryStatus(p).status === 'expired' && Number(p.stock) > 0);
@@ -222,9 +238,9 @@ export default function InventoryPage() {
 
     const matchesStatus =
       !selectedStockStatus ||
-      (selectedStockStatus === 'in_stock' && Number(p.stock) > 10) ||
-      (selectedStockStatus === 'low_stock' && Number(p.stock) > 0 && Number(p.stock) <= 10) ||
-      (selectedStockStatus === 'out_of_stock' && (!p.stock || Number(p.stock) <= 0)) ||
+      (selectedStockStatus === 'in_stock' && stockSlots(p).every((s) => s.stock > LOW_STOCK_LIMIT)) ||
+      (selectedStockStatus === 'low_stock' && stockSlots(p).some((s) => s.stock > 0 && s.stock <= LOW_STOCK_LIMIT)) ||
+      (selectedStockStatus === 'out_of_stock' && stockSlots(p).some((s) => s.stock <= 0)) ||
       (selectedStockStatus === 'expired' && expInfo.status === 'expired') ||
       (selectedStockStatus === 'critical' && expInfo.status === 'critical') ||
       (selectedStockStatus === 'near_expiry' && ['critical', 'near_expiry'].includes(expInfo.status)) ||
@@ -371,17 +387,17 @@ export default function InventoryPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#f8f9fc] pb-24 text-left">
+    <div className="bg-[#f8f9fc] pb-6 text-left">
       {/* ── TOP HEADER (Screen 3 Design) ── */}
-      <header className="sticky top-0 z-30 bg-white px-4 pt-4 pb-3 border-b border-slate-100 shadow-xs">
-        <div className="w-full flex items-center justify-between">
-          <div>
-            <h1 className="font-display font-black text-[22px] text-slate-900 tracking-tight">
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md -mx-3 sm:-mx-4 md:-mx-6 lg:mx-0 -mt-3 sm:-mt-4 md:-mt-6 lg:mt-0 px-4 sm:px-5 pt-3 pb-3 border-b border-slate-100 shadow-xs lg:rounded-2xl">
+        <div className="w-full flex items-center justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <h1 className="font-display font-black text-[20px] sm:text-[22px] leading-tight text-slate-900 tracking-tight truncate">
               Inventory
             </h1>
-            <p className="text-[11px] text-slate-400 font-medium">Stock Levels, Expiry Alerts & Batch Details</p>
+            <p className="text-[11px] leading-snug text-slate-400 font-medium line-clamp-2">Stock levels, expiry alerts & batch details</p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             {(selectedCategory || selectedStockStatus || searchQuery) && (
               <button
                 onClick={() => {
@@ -416,24 +432,24 @@ export default function InventoryPage() {
       </header>
 
       {/* ── MAIN INVENTORY CONTENT ── */}
-      <main className="w-full px-4 py-4 space-y-4">
+      <main className="w-full py-4 space-y-4">
         {/* Dark Store Putaway Flow Banner */}
-        <div className="bg-gradient-to-r from-purple-900 to-indigo-950 text-white rounded-3xl p-4 shadow-sm border border-purple-800/50 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="bg-gradient-to-r from-purple-900 to-indigo-950 text-white rounded-3xl p-4 shadow-sm border border-purple-800/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0 flex-1">
             <div className="w-11 h-11 rounded-2xl bg-white/10 backdrop-blur-md flex items-center justify-center text-white shrink-0">
               <span className="material-symbols-outlined text-[24px]">shelves</span>
             </div>
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="text-[10px] font-black uppercase tracking-wider bg-emerald-400 text-slate-950 px-2 py-0.2 rounded-full">
+              <div className="flex items-center gap-x-2 gap-y-1 flex-wrap">
+                <span className="text-[10px] font-black uppercase tracking-wider bg-emerald-400 text-slate-950 px-2 py-0.5 rounded-full whitespace-nowrap">
                   Dark Store WMS
                 </span>
                 <span className="text-xs font-bold text-purple-200">Putaway Station</span>
               </div>
-              <h4 className="font-display font-black text-sm text-white truncate mt-0.5">
+              <h4 className="font-display font-black text-sm text-white leading-snug mt-1">
                 Scan & Place Inbound Stock into Racks & Bins
               </h4>
-              <p className="text-[11px] text-slate-300 truncate">
+              <p className="text-[11px] text-slate-300 leading-snug mt-0.5">
                 Barcode inwarding, location verification & printable labels
               </p>
             </div>
@@ -441,7 +457,7 @@ export default function InventoryPage() {
           <button
             type="button"
             onClick={() => navigate('/vendor/putaway')}
-            className="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 text-purple-900 text-xs font-display font-black shrink-0 transition-all active:scale-95 cursor-pointer shadow-sm"
+            className="w-full sm:w-auto px-3.5 py-2.5 sm:py-2 rounded-xl bg-white hover:bg-slate-100 text-purple-900 text-xs font-display font-black shrink-0 whitespace-nowrap transition-all active:scale-95 cursor-pointer shadow-sm"
           >
             Launch Putaway →
           </button>
@@ -573,6 +589,9 @@ export default function InventoryPage() {
             <p className="font-display font-black text-[18px] text-slate-900 leading-tight mt-0.5">
               {outOfStockProducts.length}
             </p>
+            {outOfStockOptionsCount > outOfStockProducts.length && (
+              <p className="text-[10px] font-bold text-rose-600 mt-0.5">{outOfStockOptionsCount} options</p>
+            )}
           </div>
 
           {/* Card 4: Expired & Near Expiry (REQUESTED BY USER) */}
@@ -915,6 +934,15 @@ export default function InventoryPage() {
                           <div className="shrink-0 text-right">
                             <p className="font-mono font-bold text-[13px] text-slate-900">{p.stock ?? 0}</p>
                             <p className="text-[10px] font-bold text-slate-500">total stock</p>
+                            {(() => {
+                              const slots = stockSlots(p);
+                              const out = slots.filter((x) => x.stock <= 0).length;
+                              return out > 0 ? (
+                                <p className="mt-1 text-[10px] font-black text-rose-700 bg-rose-50 border border-rose-200 rounded-md px-1.5 py-0.5 whitespace-nowrap">
+                                  {out} of {slots.length} out of stock
+                                </p>
+                              ) : null;
+                            })()}
                           </div>
                         ) : (
                           <StockStepper value={p.stock ?? 0} onStep={(d) => handleUpdateStock(p, d)} />
@@ -929,6 +957,12 @@ export default function InventoryPage() {
                                 <span className="font-bold">{v.label}</span>
                                 <span className="font-mono text-slate-500"> • ₹{v.price}</span>
                                 {v.isActive === false && <span className="text-slate-400"> • Hidden</span>}
+                                {v.isActive !== false && (Number(v.stock) || 0) <= 0 && (
+                                  <span className="ml-1.5 text-[10px] font-black text-rose-700 bg-rose-50 border border-rose-200 rounded px-1.5 py-0.5">Out of stock</span>
+                                )}
+                                {v.isActive !== false && (Number(v.stock) || 0) > 0 && (Number(v.stock) || 0) <= LOW_STOCK_LIMIT && (
+                                  <span className="ml-1.5 text-[10px] font-black text-amber-800 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5">Low</span>
+                                )}
                               </p>
                               <StockStepper value={v.stock ?? 0} onStep={(d) => handleUpdateStock(p, d, v._id)} />
                             </div>

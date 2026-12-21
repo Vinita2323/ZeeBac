@@ -458,7 +458,7 @@ function App() {
     };
 
     const handleIncomingChatMessage = (data) => {
-      const chatRoute = notificationChatRoute(role);
+      const chatRoute = notificationChatRoute(role, data.conversationId);
 
       // Don't ring if user is already actively looking at THIS exact conversation
       if (window.__ACTIVE_CONVERSATION_ID__ && window.__ACTIVE_CONVERSATION_ID__ === String(data.conversationId)) {

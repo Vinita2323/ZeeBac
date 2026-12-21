@@ -184,6 +184,9 @@ self.addEventListener('notificationclick', (event) => {
     }
   } else if (data.isChat === 'true' || data.conversationId) {
     targetUrl = CHAT[panel];
+    if (data.conversationId && (panel === 'vendor' || panel === 'customer')) {
+      targetUrl += '?c=' + encodeURIComponent(data.conversationId);
+    }
   } else if (data.referenceType === 'transaction' || data.type === 'credit' || data.type === 'cashback_credited') {
     targetUrl = WALLET[panel];
   } else if (panel === 'rider' && (data.type === 'rider_payout' || data.type === 'rider_cash')) {

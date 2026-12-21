@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ChatAPI, API_BASE_URL, getMediaUrl } from '../../../services/api';
 import { connectSocket, disconnectSocket, getSocket } from '../../../services/socket';
 import { shouldReloadConversations, conversationIdSet } from '../../../utils/conversationListSync';
@@ -23,6 +23,20 @@ export default function ChatPage() {
   const [showSearch, setShowSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedChat, setSelectedChat] = useState(null);
+  // A notification links here as ?c=<conversationId> to open that exact chat.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const linkedConversationId = searchParams.get('c');
+  useEffect(() => {
+    if (linkedConversationId) setSelectedChat(linkedConversationId);
+  }, [linkedConversationId]);
+  const closeChat = () => {
+    setSelectedChat(null);
+    if (linkedConversationId) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('c');
+      setSearchParams(next, { replace: true });
+    }
+  };
   const [activeChatData, setActiveChatData] = useState(null);
   const [messages, setMessages] = useState([]);
   const [inputText, setInputText] = useState('');
@@ -324,7 +338,7 @@ export default function ChatPage() {
         {/* Chat Room Header */}
         <header className="shrink-0 z-10 bg-white px-3 sm:px-4 py-2.5 sm:py-3 pt-[max(0.625rem,env(safe-area-inset-top))] border-b border-outline-variant/10 shadow-sm flex items-center gap-2.5 sm:gap-3">
           <button 
-            onClick={() => setSelectedChat(null)} 
+            onClick={closeChat} 
             className="w-9 h-9 rounded-full hover:bg-surface-container flex items-center justify-center text-on-surface-variant active:scale-95 cursor-pointer"
           >
             <span className="material-symbols-outlined text-primary text-[22px]">arrow_back</span>

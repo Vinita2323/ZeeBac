@@ -23,7 +23,17 @@ export function resolveVendorNotificationTarget(notif) {
   const url = notif.data?.url;
   if (typeof url === 'string' && url.startsWith('/')) return url;
 
-  // 2. The order id the server attached alongside the notification.
+  // 2. A chat message: open that conversation. Older chat rows carry no url,
+  //    only the conversation id.
+  const conversationId =
+    notif.data?.conversationId ||
+    (String(notif.referenceType || '').toLowerCase() === 'conversation' ? notif.referenceId : null);
+  if (conversationId) {
+    const id = typeof conversationId === 'object' ? conversationId._id : conversationId;
+    if (id) return `/vendor/chat?c=${encodeURIComponent(String(id))}`;
+  }
+
+  // 3. The order id the server attached alongside the notification.
   if (notif.data?.orderId) return asOrderPath(notif.data.orderId);
 
   const isOrder =

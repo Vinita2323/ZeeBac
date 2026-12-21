@@ -42,6 +42,12 @@ const CHAT = {
   customer: '/chat',
 };
 
+/** The chat screen, opened on one conversation when its id is known. */
+const chatRouteFor = (panel, conversationId) =>
+  conversationId && (panel === 'vendor' || panel === 'customer')
+    ? `${CHAT[panel]}?c=${encodeURIComponent(String(conversationId))}`
+    : CHAT[panel];
+
 const WALLET = {
   admin: '/admin/transactions',
   vendor: '/vendor/wallet',
@@ -62,7 +68,8 @@ export const resolveNotificationRoute = (notif = {}, role) => {
 
   // A destination the server picked explicitly always wins, but only when it
   // belongs to this panel — otherwise it is another panel's link.
-  const explicit = typeof notif.url === 'string' && notif.url.startsWith('/') ? notif.url : null;
+  const explicitRaw = notif.url || notif.data?.url;
+  const explicit = typeof explicitRaw === 'string' && explicitRaw.startsWith('/') ? explicitRaw : null;
   if (explicit) {
     const belongs =
       (panel === 'admin' && explicit.startsWith('/admin')) ||
@@ -81,7 +88,9 @@ export const resolveNotificationRoute = (notif = {}, role) => {
     return ADMIN_TYPE_ROUTES[type] || HOME.admin;
   }
 
-  if (refType === 'conversation' || notif.isChat === 'true' || notif.conversationId) return CHAT[panel];
+  if (refType === 'conversation' || notif.isChat === 'true' || notif.conversationId || notif.data?.conversationId) {
+    return chatRouteFor(panel, notif.conversationId || notif.data?.conversationId || (refType === 'conversation' ? refId : null));
+  }
   if (refType === 'transaction' || type === 'credit' || type === 'cashback_credited') return WALLET[panel];
   if (panel === 'rider' && (type === 'rider_order' || refType === 'Order')) return '/delivery/dashboard';
   if (panel === 'rider' && (type === 'rider_payout' || type === 'rider_cash')) return WALLET.rider;
@@ -90,4 +99,4 @@ export const resolveNotificationRoute = (notif = {}, role) => {
 };
 
 export const notificationHomeRoute = (role) => HOME[panelOf(role)];
-export const notificationChatRoute = (role) => CHAT[panelOf(role)];
+export const notificationChatRoute = (role, conversationId) => chatRouteFor(panelOf(role), conversationId);

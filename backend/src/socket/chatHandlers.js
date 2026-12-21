@@ -145,6 +145,8 @@ export default function registerChatHandlers(io, socket) {
               icon: 'chat',
               referenceId: conversationId,
               referenceType: 'conversation',
+              // Opens this exact conversation from the push, the banner and the list.
+              url: `${recipientType === 'vendor' ? '/vendor/chat' : '/chat'}?c=${conversationId}`,
               data: {
                 conversationId: String(conversationId),
                 isChat: 'true',
