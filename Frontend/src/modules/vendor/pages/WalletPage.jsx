@@ -268,11 +268,9 @@ export default function WalletPage() {
                 setUpiPurchaseData(null);
                 setShowPurchaseModal(true);
               }}
-              onWithdraw={() => {
-                setClaimPoints('');
-                setClaimUpiId(savedUpiId);
-                setShowClaimModal(true);
-              }}
+              // Money from sales is paid out through a withdrawal request to
+              // admin (Settlements), not the coin-claim form.
+              onWithdraw={() => navigate('/vendor/settlements')}
             />
 
             {/* Plain-language primer; dismissible, remembered per browser. */}

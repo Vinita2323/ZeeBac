@@ -91,6 +91,9 @@ const rewardConfigSchema = new mongoose.Schema({
   // since the delivery was actually performed.
   refundDeliveryChargeOnReturn: { type: Boolean, default: false },
   sellerMinPayoutRequest: { type: Number, default: 100, min: 1 },
+  // Zeebac's own UPI ID: receives seller coin purchases and customer wallet
+  // top-ups. Set by admin in Seller Settlements → Settings.
+  adminUpiId: { type: String, trim: true, default: '' },
   // Customer must hold at least this many Zeebac Points before any redemption is allowed
   minRedeemablePoints: { type: Number, default: 100, min: 0 },
   // Free Zeebac coins credited to a vendor when admin approves them (cashback-only, never withdrawable)

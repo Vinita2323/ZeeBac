@@ -746,7 +746,10 @@ const CONFIG_FIELDS = [
   // the item did not match the customer's photos, collecting nothing.
   'riderReturnEarning', 'failedReturnRiderPayment',
   'defaultReturnWindowDays', 'enableReturns', 'refundDeliveryChargeOnReturn',
+  // Zeebac's UPI ID that receives coin purchases / wallet top-ups
+  'adminUpiId',
 ];
+const STRING_CONFIG_FIELDS = new Set(['adminUpiId']);
 const BOOLEAN_CONFIG_FIELDS = new Set(['enableOrderTax', 'enableReturns', 'refundDeliveryChargeOnReturn']);
 // Fields the schema itself caps, so a sloppy value is clamped rather than
 // rejected with a validation error from deep inside mongoose.
@@ -768,6 +771,14 @@ export const adminUpdatePricingConfig = async (req, res) => {
     const before = pickConfig(config);
     for (const k of CONFIG_FIELDS) {
       if (req.body?.[k] === undefined) continue;
+      if (STRING_CONFIG_FIELDS.has(k)) {
+        const v = String(req.body[k] || '').trim();
+        if (v && !/^[\w.\-]{2,256}@[a-zA-Z]{2,64}$/.test(v)) {
+          return res.status(400).json({ success: false, message: 'Enter a valid UPI ID, e.g. zeebac@okhdfcbank' });
+        }
+        config[k] = v;
+        continue;
+      }
       if (BOOLEAN_CONFIG_FIELDS.has(k)) {
         config[k] = Boolean(req.body[k]);
         continue;

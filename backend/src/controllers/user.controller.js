@@ -2962,7 +2962,15 @@ export const getWalletDynamicUpiQr = async (req, res) => {
     if (!customer) return res.status(404).json({ success: false, message: 'Customer not found' });
 
     const refId = `ZBW${Date.now().toString().slice(-6)}${Math.floor(100 + Math.random() * 900)}`;
-    const payeeVpa = process.env.MERCHANT_UPI_ID || process.env.ADMIN_UPI_ID || 'zeebac@upi';
+    const { getAdminUpiId } = await import('../utils/adminUpi.util.js');
+    const payeeVpa = await getAdminUpiId();
+    if (!payeeVpa) {
+      return res.status(503).json({
+        success: false,
+        code: 'UPI_NOT_CONFIGURED',
+        message: 'Adding money over UPI is temporarily unavailable. Please contact Zeebac support.',
+      });
+    }
     const payeeName = 'ZeeBac Rewards';
     const note = `ZeeBac Topup ${customer.zeebacId}`;
 

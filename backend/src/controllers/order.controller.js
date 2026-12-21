@@ -1787,9 +1787,10 @@ export const createVendorCashbackReserveUpiIntent = async (req, res) => {
     // 'zeebac@upi', which every UPI app rejects. The seller saw a working
     // button, lost the payment, and had nothing to show for it. Fail loudly
     // here instead so the problem lands on admin, not the seller.
-    const payeeVpa = process.env.ADMIN_UPI_ID || process.env.MERCHANT_UPI_ID || '';
-    if (!payeeVpa || !/^[\w.\-]{2,256}@[a-zA-Z]{2,64}$/.test(payeeVpa)) {
-      logger.error('[upi-intent] ADMIN_UPI_ID is not configured — cannot generate a payable UPI intent');
+    const { getAdminUpiId } = await import('../utils/adminUpi.util.js');
+    const payeeVpa = await getAdminUpiId();
+    if (!payeeVpa) {
+      logger.error('[upi-intent] Zeebac UPI ID is not set (admin Settlements → Settings, or ADMIN_UPI_ID)');
       return res.status(503).json({
         success: false,
         code: 'UPI_NOT_CONFIGURED',

@@ -325,6 +325,10 @@ describe('Order System & Product-Level Cashback Model', () => {
   it('allows merchant to recharge their Prepaid Cashback Reserve Pool via UPI', async () => {
     const { vendor, vendorWallet } = await setupStoreAndCustomer();
 
+    // Zeebac's receiving UPI ID, set by admin
+    const { default: RewardConfig } = await import('../models/RewardConfig.js');
+    await RewardConfig.updateOne({}, { $set: { adminUpiId: 'zeebac@okhdfcbank' } }, { upsert: true });
+
     // Generate UPI intent for ₹2,000 pool recharge
     const intentReq = {
       user: { id: vendor._id.toString(), role: 'vendor' },

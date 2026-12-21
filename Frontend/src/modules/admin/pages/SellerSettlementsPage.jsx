@@ -824,6 +824,27 @@ function PricingTab() {
           <button disabled={busy} className="w-full py-2.5 rounded-xl bg-[#7c3aed] text-white font-black text-[13px] disabled:opacity-50">{busy ? 'Saving…' : 'Save'}</button>
         </form>
       </Card>
+      <Card title="Zeebac UPI (receives payments)">
+        <form onSubmit={save} className="p-4 space-y-3">
+          <div>
+            <label className="block text-[11.5px] font-bold text-slate-600 mb-1">Zeebac UPI ID</label>
+            <input
+              className={input}
+              type="text"
+              placeholder="e.g. zeebac@okhdfcbank"
+              value={cfg.adminUpiId ?? ''}
+              onChange={(e) => setCfg((c) => ({ ...c, adminUpiId: e.target.value.trim() }))}
+            />
+            <p className="text-[10.5px] text-slate-400 mt-0.5">
+              Sellers pay this UPI ID when they buy Zeebac Points, and customers pay it when they add money to their wallet. Use a UPI ID of Zeebac&apos;s own bank account.
+            </p>
+            {!cfg.adminUpiId && (
+              <p className="text-[11px] text-rose-600 font-bold mt-1">Not set: point purchases and wallet top-ups over UPI are switched off until you add it.</p>
+            )}
+          </div>
+          <button disabled={busy} className="w-full py-2.5 rounded-xl bg-[#7c3aed] text-white font-black text-[13px] disabled:opacity-50">{busy ? 'Saving…' : 'Save'}</button>
+        </form>
+      </Card>
       <Card title="Returns & refunds">
         <form onSubmit={save} className="p-4 space-y-3">
           <label className="flex items-center gap-2 text-[12.5px] font-bold">
