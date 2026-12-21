@@ -16,6 +16,34 @@ firebase.initializeApp({
 
 const messaging = firebase.messaging();
 
+// One alert per notification, however many copies of the push reach this phone.
+// A phone can hold several FCM tokens that share one browser push subscription
+// (Firebase gets a new installation id after its data is reset, the
+// subscription stays), and the server sends to each of them, so the same push
+// arrives two or three times within a second. Remember what was shown, and
+// also check what is still in the notification shade.
+const recentlyShown = new Map();
+const DEDUP_WINDOW_MS = 5 * 60 * 1000;
+
+const dedupKeyOf = (data, title, body) =>
+  data.notificationId ? `n:${data.notificationId}`
+  : data.broadcastId ? `b:${data.broadcastId}`
+  : data.updateId ? `u:${data.updateId}`
+  : `c:${title}::${body}`;
+
+const alreadyShown = async (key, tag) => {
+  const now = Date.now();
+  for (const [k, at] of recentlyShown) if (now - at > DEDUP_WINDOW_MS) recentlyShown.delete(k);
+  if (recentlyShown.has(key)) return true;
+  recentlyShown.set(key, now);
+  try {
+    const open = await self.registration.getNotifications({ tag });
+    return open.some((n) => n.data && n.data.__dedupKey === key);
+  } catch {
+    return false;
+  }
+};
+
 // Handle background messages when app is closed / in background
 messaging.onBackgroundMessage((payload) => {
   console.log('[firebase-messaging-sw.js] Background message received:', payload);
@@ -62,7 +90,12 @@ messaging.onBackgroundMessage((payload) => {
       : undefined,
   };
 
-  return self.registration.showNotification(title, notificationOptions);
+  const dedupKey = dedupKeyOf(data, title, body);
+  notificationOptions.data = { ...data, __dedupKey: dedupKey };
+  return alreadyShown(dedupKey, notificationOptions.tag).then((seen) => {
+    if (seen) return undefined;
+    return self.registration.showNotification(title, notificationOptions);
+  });
 });
 
 // Handle tap on system notification in mobile notification shade / lock screen
