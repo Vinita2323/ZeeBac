@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
+import PushTestCard from '../../../components/common/PushTestCard';
 import { createPortal } from 'react-dom';
 import { useNavigate, useLocation } from 'react-router-dom';
 import useAuthStore from '../../../store/useAuthStore';
@@ -733,6 +734,9 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
             {t('Claim')} &gt;
           </button>
         </div>
+
+        {/* Test that this phone rings for new orders */}
+        <PushTestCard role="vendor" />
 
         {/* ───────────────────────────────────────────────────────────── */}
         {/* 3. COMPACT MENU LIST (Clean, modern single-line rows) */}

@@ -1,4 +1,5 @@
 import express from 'express';
+import { riderPushTest } from '../controllers/pushTest.controller.js';
 import { protect, requireRole } from '../middlewares/auth.middleware.js';
 import { upload } from '../middlewares/multer.middleware.js';
 import {
@@ -80,6 +81,7 @@ router.post('/logout', deliveryLogout);
 // Updates page: admin announcements / stories / videos + the rider's own notifications
 router.get('/updates', getRiderUpdatesFeed);
 router.post('/fcm-token', saveRiderFcmToken);
+router.post('/push-test', riderPushTest);
 router.get('/notifications', getRiderNotifications);
 router.post('/notifications/read-all', markAllRiderNotificationsRead);
 router.patch('/notifications/:id/read', markRiderNotificationRead);

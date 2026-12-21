@@ -24,6 +24,7 @@ const { announcePaidOrder } = await import('./orderPayment.util.js');
 const { notifyRider } = await import('./riderNotify.util.js');
 const { saveDeviceToken, isLikelyFcmToken } = await import('./pushMessage.util.js');
 const { sweepInactiveRiders } = await import('./riderPresence.util.js');
+const { vendorPushTest } = await import('../controllers/pushTest.controller.js');
 
 beforeAll(connectTestDb, 60000);
 afterAll(disconnectTestDb, 60000);
@@ -99,5 +100,22 @@ describe('push for a new order and an assigned order', () => {
     await sweepInactiveRiders(now);
     expect((await DeliveryPartner.collection.findOne({ _id: withPush })).isOnline).toBe(true);
     expect((await DeliveryPartner.collection.findOne({ _id: withoutPush })).isOnline).toBe(false);
+  });
+
+  it('"Test order alert" says when the phone is not registered, and rings it when it is', async () => {
+    const call = (id) => new Promise((resolve) => {
+      vendorPushTest({ user: { id: String(id) } }, { status() { return this; }, json(b) { resolve(b); return this; } });
+    });
+    const bare = new mongoose.Types.ObjectId();
+    await Vendor.collection.insertOne({ _id: bare, zeebacId: 'ZBV-PT1', phone: '9200000001', storeName: 'No Phone', fcmTokens: [] });
+    expect(await call(bare)).toMatchObject({ success: false, code: 'NO_DEVICE' });
+
+    const ready = new mongoose.Types.ObjectId();
+    await Vendor.collection.insertOne({ _id: ready, zeebacId: 'ZBV-PT2', phone: '9200000002', storeName: 'Has Phone', fcmTokens: [VENDOR_TOKEN] });
+    const res = await call(ready);
+    expect(res).toMatchObject({ success: true, code: 'SENT', data: { delivered: 1 } });
+    const msg = sent.at(-1);
+    expect(msg.tokens).toEqual([VENDOR_TOKEN]);
+    expect(msg.android.notification.channelId).toBe('zeebac_new_orders');
   });
 });

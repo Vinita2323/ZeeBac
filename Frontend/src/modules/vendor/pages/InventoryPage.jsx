@@ -780,7 +780,7 @@ export default function InventoryPage() {
 
         {/* 6. Filtered Products List with Batch Number & Expiry Date Management */}
         {(selectedCategory || selectedStockStatus || searchQuery) && (
-          <div className="bg-white rounded-3xl p-4 sm:p-5 border border-slate-100 shadow-xs space-y-3">
+          <div className="bg-slate-50/60 sm:bg-white rounded-3xl p-3 sm:p-5 border border-slate-100 shadow-xs space-y-3">
             <div className="flex items-center justify-between pb-2 border-b border-slate-100">
               <div>
                 <h3 className="font-display font-black text-[14px] text-slate-900">
@@ -836,173 +836,149 @@ export default function InventoryPage() {
                 </p>
               </div>
             ) : (
-              <div className="divide-y divide-slate-100 max-h-[560px] overflow-y-auto pr-1">
+              <div className="space-y-2.5 lg:max-h-[640px] lg:overflow-y-auto lg:pr-1">
                 {filteredProducts.map((p) => {
                   const expInfo = getExpiryStatus(p);
+                  const hasOptions = p.variants?.length > 0;
+                  const stockNum = Number(p.stock) || 0;
+                  const stockTone = stockNum <= 0
+                    ? 'text-rose-700 bg-rose-50 border-rose-200'
+                    : stockNum <= LOW_STOCK_LIMIT
+                    ? 'text-amber-800 bg-amber-50 border-amber-200'
+                    : 'text-emerald-700 bg-emerald-50 border-emerald-200';
+                  const expiryChip = {
+                    expired: ['text-rose-700 bg-rose-50 border-rose-200', 'cancel'],
+                    critical: ['text-red-700 bg-red-50 border-red-200', 'warning'],
+                    near_expiry: ['text-amber-800 bg-amber-50 border-amber-200', 'schedule'],
+                    good: ['text-emerald-700 bg-emerald-50 border-emerald-200', 'event_available'],
+                  }[expInfo.status] || ['text-slate-500 bg-slate-50 border-slate-200', 'event_busy'];
+                  const chip = 'inline-flex items-center gap-1 h-6 px-2 rounded-full border text-[10.5px] font-bold whitespace-nowrap';
                   return (
-                    <div key={p._id} className="py-3.5 space-y-2.5">
-                      <div className="flex items-start sm:items-center justify-between gap-3">
-                        <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                          <div className="w-12 h-12 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-center p-1 shrink-0 overflow-hidden mt-0.5 sm:mt-0">
-                            {p.image ? (
-                              <img src={getMediaUrl(p.image)} alt={p.name} className="w-full h-full object-contain" />
+                    <div key={p._id} className="rounded-2xl border border-slate-100 bg-white shadow-2xs overflow-hidden">
+                      {/* Header: image, name, price, stock */}
+                      <div className="p-3 flex gap-3">
+                        <div className="w-16 h-16 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-center shrink-0 overflow-hidden">
+                          {p.image ? (
+                            <img src={getMediaUrl(p.image)} alt={p.name} className="w-full h-full object-cover" />
+                          ) : (
+                            <span className="material-symbols-outlined text-purple-700 text-[24px]">inventory_2</span>
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="font-bold text-[14px] leading-snug text-slate-900 line-clamp-2">{p.name}</p>
+                            <span className={`${chip} shrink-0 ${stockTone}`}>
+                              {stockNum <= 0 ? 'Out of stock' : `${stockNum} in stock`}
+                            </span>
+                          </div>
+                          <div className="mt-1 flex items-baseline gap-1.5">
+                            {p.discountPrice ? (
+                              <>
+                                <span className="font-black text-[15px] text-emerald-700">₹{p.discountPrice}</span>
+                                <span className="text-[12px] text-slate-400 line-through">₹{p.price}</span>
+                              </>
                             ) : (
-                              <span className="material-symbols-outlined text-purple-700 text-[20px]">
-                                inventory_2
-                              </span>
+                              <span className="font-black text-[15px] text-slate-900">₹{p.price}</span>
                             )}
                           </div>
-                          <div className="min-w-0 flex-1">
-                            <p className="font-bold text-[13.5px] text-slate-900 truncate">{p.name}</p>
-                            <div className="flex items-center gap-2 text-[11px] text-slate-500 font-mono flex-wrap">
-                              <span>
-                                Price:{' '}
-                                {p.discountPrice ? (
-                                  <>
-                                    <span className="line-through text-slate-400">₹{p.price}</span>{' '}
-                                    <span className="font-bold text-emerald-600">₹{p.discountPrice}</span>
-                                  </>
-                                ) : (
-                                  `₹${p.price}`
-                                )}
-                              </span>
-                              <span>•</span>
-                              <span>{p.category}</span>
-                              {expInfo.atRiskValue > 0 && (
-                                <>
-                                  <span>•</span>
-                                  <span className="font-bold text-rose-700">
-                                    Risk Value: ₹{expInfo.atRiskValue.toLocaleString()}
-                                  </span>
-                                </>
-                              )}
-                            </div>
-
-                            {/* Batch & Expiry Badges */}
-                            <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-                              {/* Batch No Badge */}
-                              <span className="text-[10px] font-mono font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md border border-slate-200">
-                                {p.batchNumber ? `Batch: ${p.batchNumber}` : 'No Batch'}
-                              </span>
-
-                              {/* Expiry Badge with Days Remaining */}
-                              {expInfo.status === 'expired' ? (
-                                <span className="text-[10px] font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-300 flex items-center gap-1">
-                                  <span className="material-symbols-outlined text-[13px] text-rose-600">cancel</span>
-                                  <span>{expInfo.label}</span>
-                                </span>
-                              ) : expInfo.status === 'critical' ? (
-                                <span className="text-[10px] font-bold text-red-800 bg-red-100 px-2 py-0.5 rounded-md border border-red-300 flex items-center gap-1 animate-pulse">
-                                  <span className="material-symbols-outlined text-[13px] text-red-600">
-                                    warning
-                                  </span>
-                                  <span>{expInfo.label}</span>
-                                </span>
-                              ) : expInfo.status === 'near_expiry' ? (
-                                <span className="text-[10px] font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-300 flex items-center gap-1">
-                                  <span className="material-symbols-outlined text-[13px] text-amber-600">alarm</span>
-                                  <span>{expInfo.label}</span>
-                                </span>
-                              ) : expInfo.status === 'good' ? (
-                                <span className="text-[10px] font-medium text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
-                                  {expInfo.label}
-                                </span>
-                              ) : (
-                                <span className="text-[10px] text-slate-400 bg-slate-50 px-2 py-0.5 rounded-md border border-slate-100">
-                                  No Expiry Date
-                                </span>
-                              )}
-
-                              {/* Dark Store Shelf / Bin Badge */}
-                              {p.warehouseLocation?.binCode && (
-                                <span
-                                  onClick={() => navigate('/vendor/putaway')}
-                                  className="text-[10px] font-mono font-black text-purple-900 bg-purple-100/90 hover:bg-purple-200 px-2 py-0.5 rounded-md border border-purple-300 flex items-center gap-1 cursor-pointer transition-colors"
-                                  title="Click to open Putaway Station"
-                                >
-                                  <span className="material-symbols-outlined text-[12px] text-purple-700">shelves</span>
-                                  <span>{p.warehouseLocation.binCode}</span>
-                                </span>
-                              )}
-                            </div>
-                          </div>
+                          {p.category && <p className="text-[11.5px] text-slate-500 truncate mt-0.5">{p.category}</p>}
                         </div>
+                      </div>
 
-                        {/* Stock Stepper. Sold in options: only the total here,
-                            each option has its own stepper below. */}
-                        {p.variants?.length > 0 ? (
-                          <div className="shrink-0 text-right">
-                            <p className="font-mono font-bold text-[13px] text-slate-900">{p.stock ?? 0}</p>
-                            <p className="text-[10px] font-bold text-slate-500">total stock</p>
-                            {(() => {
-                              const slots = stockSlots(p);
-                              const out = slots.filter((x) => x.stock <= 0).length;
-                              return out > 0 ? (
-                                <p className="mt-1 text-[10px] font-black text-rose-700 bg-rose-50 border border-rose-200 rounded-md px-1.5 py-0.5 whitespace-nowrap">
-                                  {out} of {slots.length} out of stock
-                                </p>
-                              ) : null;
-                            })()}
-                          </div>
-                        ) : (
-                          <StockStepper value={p.stock ?? 0} onStep={(d) => handleUpdateStock(p, d)} />
+                      {/* Info chips: batch, expiry, shelf, risk */}
+                      <div className="px-3 pb-3 flex flex-wrap gap-1.5">
+                        <span className={`${chip} text-slate-700 bg-slate-50 border-slate-200`}>
+                          <span className="material-symbols-outlined text-[13px]">tag</span>
+                          {p.batchNumber ? `Batch ${p.batchNumber}` : 'No batch'}
+                        </span>
+                        <span className={`${chip} ${expiryChip[0]} ${expInfo.status === 'critical' ? 'animate-pulse' : ''}`}>
+                          <span className="material-symbols-outlined text-[13px]">{expiryChip[1]}</span>
+                          {expInfo.status ? expInfo.label : 'No expiry date'}
+                        </span>
+                        {p.warehouseLocation?.binCode && (
+                          <button
+                            type="button"
+                            onClick={() => navigate('/vendor/putaway')}
+                            className={`${chip} font-mono text-purple-800 bg-purple-50 border-purple-200 cursor-pointer`}
+                            title="Open Putaway Station"
+                          >
+                            <span className="material-symbols-outlined text-[13px]">shelves</span>
+                            {p.warehouseLocation.binCode}
+                          </button>
+                        )}
+                        {expInfo.atRiskValue > 0 && (
+                          <span className={`${chip} text-rose-700 bg-rose-50 border-rose-200`}>
+                            <span className="material-symbols-outlined text-[13px]">trending_down</span>
+                            At risk ₹{expInfo.atRiskValue.toLocaleString('en-IN')}
+                          </span>
                         )}
                       </div>
 
-                      {p.variants?.length > 0 && (
-                        <div className="pl-14 space-y-1.5">
-                          {p.variants.map((v) => (
-                            <div key={v._id} className="flex items-center justify-between gap-3">
-                              <p className="text-[12px] text-slate-700 min-w-0 truncate">
-                                <span className="font-bold">{v.label}</span>
-                                <span className="font-mono text-slate-500"> • ₹{v.price}</span>
-                                {v.isActive === false && <span className="text-slate-400"> • Hidden</span>}
-                                {v.isActive !== false && (Number(v.stock) || 0) <= 0 && (
-                                  <span className="ml-1.5 text-[10px] font-black text-rose-700 bg-rose-50 border border-rose-200 rounded px-1.5 py-0.5">Out of stock</span>
-                                )}
-                                {v.isActive !== false && (Number(v.stock) || 0) > 0 && (Number(v.stock) || 0) <= LOW_STOCK_LIMIT && (
-                                  <span className="ml-1.5 text-[10px] font-black text-amber-800 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5">Low</span>
-                                )}
+                      {/* Stock control */}
+                      {hasOptions ? (
+                        <div className="border-t border-slate-100 divide-y divide-slate-100">
+                          {(() => {
+                            const slots = stockSlots(p);
+                            const out = slots.filter((x) => x.stock <= 0).length;
+                            return out > 0 ? (
+                              <p className="px-3 py-2 text-[11px] font-bold text-rose-700 bg-rose-50/60">
+                                {out} of {slots.length} options out of stock
                               </p>
-                              <StockStepper value={v.stock ?? 0} onStep={(d) => handleUpdateStock(p, d, v._id)} />
-                            </div>
-                          ))}
+                            ) : null;
+                          })()}
+                          {p.variants.map((v) => {
+                            const vs = Number(v.stock) || 0;
+                            return (
+                              <div key={v._id} className="px-3 py-2 flex items-center justify-between gap-3">
+                                <div className="min-w-0">
+                                  <p className="text-[12.5px] font-bold text-slate-800 truncate">{v.label}</p>
+                                  <p className="text-[11px] text-slate-500">
+                                    ₹{v.price}
+                                    {v.isActive === false && ' · Hidden'}
+                                    {v.isActive !== false && vs <= 0 && <span className="text-rose-600 font-bold"> · Out of stock</span>}
+                                    {v.isActive !== false && vs > 0 && vs <= LOW_STOCK_LIMIT && <span className="text-amber-700 font-bold"> · Low</span>}
+                                  </p>
+                                </div>
+                                <StockStepper value={v.stock ?? 0} onStep={(d) => handleUpdateStock(p, d, v._id)} />
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div className="border-t border-slate-100 px-3 py-2 flex items-center justify-between gap-3">
+                          <span className="text-[12px] font-bold text-slate-600">Stock</span>
+                          <StockStepper value={p.stock ?? 0} onStep={(d) => handleUpdateStock(p, d)} />
                         </div>
                       )}
 
-                      {/* Action Bar for Expiry, Clearance & Discard */}
-                      <div className="flex items-center gap-2 pl-14 flex-wrap">
-                        {/* 1. Clearance Sale Discount Button */}
-                        {Number(p.stock) > 0 && (
+                      {/* Actions */}
+                      <div className="border-t border-slate-100 grid grid-flow-col auto-cols-fr divide-x divide-slate-100">
+                        {stockNum > 0 && (
                           <button
                             type="button"
                             onClick={() => handleOpenClearanceModal(p)}
-                            className="text-[11px] font-bold text-amber-800 bg-amber-50 hover:bg-amber-100 px-2.5 py-1 rounded-lg border border-amber-200 flex items-center gap-1 cursor-pointer transition-colors"
+                            className="h-11 flex items-center justify-center gap-1.5 text-[12px] font-bold text-amber-700 active:bg-amber-50 cursor-pointer"
                           >
-                            <span className="material-symbols-outlined text-[14px] text-amber-600">sell</span>
-                            <span>{p.discountPrice ? `Clearance: ₹${p.discountPrice}` : 'Clearance Discount'}</span>
+                            <span className="material-symbols-outlined text-[17px]">sell</span>
+                            <span className="truncate">{p.discountPrice ? `Clearance ₹${p.discountPrice}` : 'Clearance'}</span>
                           </button>
                         )}
-
-                        {/* 2. Quick Edit Batch & Expiry */}
                         <button
                           type="button"
                           onClick={() => handleOpenBatchModal(p)}
-                          className="text-[11px] font-bold text-purple-700 hover:text-purple-900 bg-purple-50 hover:bg-purple-100 px-2.5 py-1 rounded-lg border border-purple-200 flex items-center gap-1 cursor-pointer transition-colors"
+                          className="h-11 flex items-center justify-center gap-1.5 text-[12px] font-bold text-purple-700 active:bg-purple-50 cursor-pointer"
                         >
-                          <span className="material-symbols-outlined text-[14px]">edit_calendar</span>
-                          <span>Edit Batch & Date</span>
+                          <span className="material-symbols-outlined text-[17px]">edit_calendar</span>
+                          <span className="truncate">Batch & expiry</span>
                         </button>
-
-                        {/* 3. Discard Expired Stock Button */}
-                        {expInfo.status === 'expired' && Number(p.stock) > 0 && (
+                        {expInfo.status === 'expired' && stockNum > 0 && (
                           <button
                             type="button"
                             onClick={() => handleOpenDiscardModal(p)}
-                            className="text-[11px] font-bold text-rose-700 hover:text-rose-900 bg-rose-50 hover:bg-rose-100 px-2.5 py-1 rounded-lg border border-rose-200 flex items-center gap-1 cursor-pointer transition-colors"
+                            className="h-11 flex items-center justify-center gap-1.5 text-[12px] font-bold text-rose-700 active:bg-rose-50 cursor-pointer"
                           >
-                            <span className="material-symbols-outlined text-[14px] text-rose-600">delete_sweep</span>
-                            <span>Discard Expired Stock</span>
+                            <span className="material-symbols-outlined text-[17px]">delete_sweep</span>
+                            <span className="truncate">Discard</span>
                           </button>
                         )}
                       </div>
@@ -1383,15 +1359,15 @@ export default function InventoryPage() {
 
 function StockStepper({ value, onStep }) {
   const button =
-    'w-7 h-7 rounded-lg bg-white flex items-center justify-center text-slate-700 hover:bg-slate-200 active:scale-90 font-bold cursor-pointer';
+    'w-8 h-8 rounded-lg bg-white shadow-2xs flex items-center justify-center text-slate-800 active:scale-90 cursor-pointer';
   return (
-    <div className="flex items-center gap-1.5 bg-slate-100 rounded-xl p-1 shrink-0">
-      <button onClick={() => onStep(-1)} className={button} title="Decrease Stock">
-        -
+    <div className="flex items-center gap-1 bg-slate-100 rounded-xl p-1 shrink-0">
+      <button onClick={() => onStep(-1)} className={button} title="Decrease Stock" aria-label="Decrease stock">
+        <span className="material-symbols-outlined text-[18px]">remove</span>
       </button>
-      <span className="w-8 text-center font-mono font-bold text-[13px]">{value}</span>
-      <button onClick={() => onStep(1)} className={button} title="Increase Stock">
-        +
+      <span className="min-w-[2.5rem] px-1 text-center font-bold text-[14px] tabular-nums">{value}</span>
+      <button onClick={() => onStep(1)} className={button} title="Increase Stock" aria-label="Increase stock">
+        <span className="material-symbols-outlined text-[18px]">add</span>
       </button>
     </div>
   );

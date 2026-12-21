@@ -736,6 +736,7 @@ export const AdminAPI = {
 
 // ── Vendor Service ──
 export const VendorAPI = {
+  pushTest: async () => (await apiClient.post('/vendor/push-test')).data,
   // ── Settlement balance owed by ZeeBac (online + COD orders) ──
   getSettlement: async (params = {}) => (await apiClient.get('/vendor/settlement', { params })).data,
   requestSettlementPayout: async (amount, note) => (await apiClient.post('/vendor/settlement/withdraw', { amount, note })).data,
@@ -1662,6 +1663,7 @@ export const B2BAPI = {
 
 // ─── Delivery Partner (Rider) API ───
 export const DeliveryAPI = {
+  pushTest: async () => (await apiClient.post('/delivery/push-test')).data,
   // Updates page: admin announcements / stories / videos + rider notifications
   getUpdatesFeed: async () => (await apiClient.get('/delivery/updates')).data,
   getNotifications: async (page = 1) => (await apiClient.get('/delivery/notifications', { params: { page } })).data,

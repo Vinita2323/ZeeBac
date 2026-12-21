@@ -77,6 +77,12 @@ export const requestNotificationPermission = (role = 'customer') => {
 
 const registrations = {};
 
+// Why the last push sign-up on this device failed, in words a store owner or
+// rider can act on. Read by the "Test order alert" button.
+let lastPushProblem = '';
+const fail = (msg) => { lastPushProblem = msg; return null; };
+export const getLastPushProblem = () => lastPushProblem;
+
 
 // Register a push token (browser or native) with the server for one role.
 const saveTokenForRole = async (role, token) => {
@@ -92,9 +98,11 @@ const saveTokenForRole = async (role, token) => {
     return token;
   }
 
-  // Save token to backend API (mobile save endpoint + role endpoint)
+  // The role's own endpoint is the one that matters, so it goes first and its
+  // failure counts. The generic /v1 save used to run first: if it failed, the
+  // store/customer endpoint was never called and the device stayed unregistered
+  // with only a console warning.
   try {
-    await apiClient.post('/v1/fcm-tokens/mobile/save', { token, role, deviceType: 'mobile' });
     if (role === 'admin') {
       await AdminAPI.saveAdminFcmToken(token);
     } else if (role === 'vendor') {
@@ -106,10 +114,11 @@ const saveTokenForRole = async (role, token) => {
     // to the server to be unregistered. Without it the account kept receiving
     // pushes -- new orders included -- long after signing out.
     localStorage.setItem(pushTokenKey(role), token);
-    console.log(`FCM token successfully registered at /v1/fcm-tokens/mobile/save for role: ${role}`);
   } catch (saveErr) {
     console.warn(`Could not save FCM token to backend for role ${role}:`, saveErr?.response?.data?.message || saveErr.message);
+    return null;
   }
+  apiClient.post('/v1/fcm-tokens/mobile/save', { token, role, deviceType: 'mobile' }).catch(() => {});
 
   return token;
 };
@@ -134,27 +143,36 @@ if (typeof window !== 'undefined') {
 }
 
 const registerForPush = async (role) => {
+  lastPushProblem = '';
   try {
     if (hasNativeShell()) {
       const nativeToken = await getNativePushToken();
-      if (nativeToken) return await saveTokenForRole(role, nativeToken);
+      if (nativeToken) {
+        const saved = await saveTokenForRole(role, nativeToken);
+        return saved || fail('The phone gave a notification token but the server did not save it. Check your internet and try again.');
+      }
       // No native push in this build of the wrapper: fall through to the web path.
+      if (typeof window === 'undefined' || !('Notification' in window)) {
+        return fail('This version of the Zeebac app cannot receive notifications. Please install the latest app update, then allow notifications when asked.');
+      }
     }
 
     if (typeof window === 'undefined' || !('Notification' in window)) {
       console.log('This browser does not support web notifications');
-      return null;
+      return fail('This browser cannot show notifications. Open Zeebac in Chrome or install the Zeebac app.');
     }
 
     const permission = await Notification.requestPermission();
     if (permission !== 'granted') {
       console.log('Notification permission was not granted:', permission);
-      return null;
+      return fail(permission === 'denied'
+        ? 'Notifications are blocked for Zeebac. Turn them on in your phone/browser settings for this site, then try again.'
+        : 'Notifications were not allowed. Tap the button again and choose Allow.');
     }
 
     if (!messaging) {
       console.log('Firebase Messaging is not initialized');
-      return null;
+      return fail('Notifications are not available in this browser.');
     }
 
     let registration = null;
@@ -177,7 +195,7 @@ const registerForPush = async (role) => {
     const token = await getToken(messaging, tokenOptions);
     if (!token) {
       console.log('No FCM token obtained from Firebase');
-      return null;
+      return fail('Could not get a notification token from Firebase. Try again in a minute.');
     }
 
     console.log('🔑 FCM Token obtained successfully:', token);
@@ -185,7 +203,7 @@ const registerForPush = async (role) => {
     return await saveTokenForRole(role, token);
   } catch (error) {
     console.error('Error requesting FCM notification permission:', error);
-    return null;
+    return fail(`Could not set up notifications: ${error?.message || 'unknown error'}`);
   }
 };
 

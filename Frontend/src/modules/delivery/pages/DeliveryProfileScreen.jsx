@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import PushTestCard from '../../../components/common/PushTestCard';
 import { useNavigate } from 'react-router-dom';
 import { DeliveryAPI } from '../../../services/api';
 import useDeliveryStore from '../../../store/useDeliveryStore';
@@ -335,6 +336,9 @@ export default function DeliveryProfileScreen() {
             </div>
           )}
         </div>
+
+        {/* Test that this phone rings for delivery requests */}
+        <PushTestCard role="delivery" />
 
         {/* ─── 5. APP SETTINGS & SOUND ─── */}
         <div className="bg-white rounded-3xl p-4 border border-slate-100 shadow-2xs space-y-3">

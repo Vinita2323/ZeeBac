@@ -1,4 +1,5 @@
 import express from 'express';
+import { vendorPushTest } from '../controllers/pushTest.controller.js';
 import {
   getProfile,
   updateProfile,
@@ -224,6 +225,7 @@ router.get('/support', getUserTickets);
 
 // FCM Token — open regardless of approval status (needed to receive the approval push)
 router.post('/fcm-token', saveVendorFcmToken);
+router.post('/push-test', vendorPushTest);
 
 // ── Centralized settlement: admin owes seller for online/COD orders ──
 router.get('/settlement', vendorGetSettlement);
