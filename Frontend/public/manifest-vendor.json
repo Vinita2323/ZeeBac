@@ -1,0 +1,20 @@
+{
+  "name": "Zeebac Partner",
+  "short_name": "Zeebac Partner",
+  "description": "Manage your Zeebac store and orders.",
+  "start_url": "/vendor",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#ffffff",
+  "theme_color": "#7c3aed",
+  "icons": [
+    {
+      "src": "/Logo (6).png",
+      "sizes": "521x479",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ],
+  "id": "/vendor"
+}

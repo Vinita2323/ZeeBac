@@ -87,6 +87,26 @@ const GIG_SLOTS = [
   { id: 'slot_4', time: '09:00 PM - 12:00 AM', label: 'Late Night Express', bonus: '+₹30 extra per order', isHot: true },
 ];
 
+// One 45s offer window per order, kept across app close / reopen.
+const OFFER_SECONDS = 45;
+const OFFER_KEY = 'zeebac_rider_offer_deadlines';
+const readOfferDeadlines = () => {
+  try { return JSON.parse(localStorage.getItem(OFFER_KEY) || '{}') || {}; } catch { return {}; }
+};
+const getOfferDeadline = (orderId) => {
+  const all = readOfferDeadlines();
+  const now = Date.now();
+  for (const k of Object.keys(all)) if (all[k] < now - 3600000) delete all[k];
+  if (!all[orderId]) all[orderId] = now + OFFER_SECONDS * 1000;
+  try { localStorage.setItem(OFFER_KEY, JSON.stringify(all)); } catch { /* ignore */ }
+  return all[orderId];
+};
+const clearOfferDeadline = (orderId) => {
+  const all = readOfferDeadlines();
+  delete all[orderId];
+  try { localStorage.setItem(OFFER_KEY, JSON.stringify(all)); } catch { /* ignore */ }
+};
+
 export default function DeliveryDashboardScreen() {
   const navigate = useNavigate();
   const rider = useDeliveryStore((state) => state.rider);
@@ -267,6 +287,21 @@ export default function DeliveryDashboardScreen() {
   const pickupOtpRefs = [useRef(null), useRef(null), useRef(null), useRef(null)];
   const deliveryOtpRefs = [useRef(null), useRef(null), useRef(null), useRef(null)];
 
+  // Pass an offer: tell the server so it goes to the next partner and drops
+  // out of this rider's list for good.
+  const passOrder = useCallback(async (orderId, reason = 'Passed by rider') => {
+    stopRiderOrderContinuousAlarm();
+    setRingingOrderAlert(null);
+    if (!orderId) return;
+    setAvailableOrders((prev) => prev.filter((o) => String(o._id) !== String(orderId)));
+    try {
+      await DeliveryAPI.rejectOrder(orderId, reason);
+    } catch (err) {
+      console.error('Failed to pass order', err);
+    }
+    clearOfferDeadline(orderId);
+  }, []);
+
   // Zomato 45s countdown timer & continuous loud ringing chime
   useEffect(() => {
     if (!ringingOrderAlert) {
@@ -275,28 +310,33 @@ export default function DeliveryDashboardScreen() {
       return;
     }
 
-    setOrderCountdown(45);
+    const alertId = String(ringingOrderAlert._id || ringingOrderAlert.orderId || '');
+    const deadline = getOfferDeadline(alertId);
+    const left = () => Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+    if (left() <= 0) {
+      passOrder(alertId, 'Offer timed out');
+      return;
+    }
+    setOrderCountdown(left());
     const storeName = ringingOrderAlert.vendor?.storeName || ringingOrderAlert.storeName || 'Store';
     const payout = ringingOrderAlert.deliveryPayout || ringingOrderAlert.payout || 40;
     startRiderOrderContinuousAlarm({ storeName, payout });
 
     const timer = setInterval(() => {
-      setOrderCountdown((prev) => {
-        if (prev <= 1) {
-          clearInterval(timer);
-          stopRiderOrderContinuousAlarm();
-          setRingingOrderAlert(null);
-          return 45;
-        }
-        return prev - 1;
-      });
+      const remaining = left();
+      setOrderCountdown(remaining);
+      if (remaining <= 0) {
+        clearInterval(timer);
+        stopRiderOrderContinuousAlarm();
+        passOrder(alertId, 'Offer timed out');
+      }
     }, 1000);
 
     return () => {
       clearInterval(timer);
       stopRiderOrderContinuousAlarm();
     };
-  }, [ringingOrderAlert]);
+  }, [ringingOrderAlert, passOrder]);
 
   // Check auth and approval status
   useEffect(() => {
@@ -2059,6 +2099,17 @@ export default function DeliveryDashboardScreen() {
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
+                          passOrder(ord._id);
+                        }}
+                        disabled={actionLoadingId === ord._id}
+                        className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 font-black text-xs active:scale-95 cursor-pointer"
+                      >
+                        Pass
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
                           handleAcceptOrder(ord._id);
                         }}
                         disabled={actionLoadingId === ord._id}
@@ -2141,10 +2192,7 @@ export default function DeliveryDashboardScreen() {
 
                   <button
                     type="button"
-                    onClick={() => {
-                      stopRiderOrderContinuousAlarm();
-                      setRingingOrderAlert(null);
-                    }}
+                    onClick={() => passOrder(String(ringingOrderAlert._id || ringingOrderAlert.orderId || ''))}
                     className="px-2.5 py-1 rounded-full bg-white/20 hover:bg-white/30 text-white text-[11px] font-bold active:scale-95 transition-all cursor-pointer"
                   >
                     ✕ Pass
@@ -2272,10 +2320,7 @@ export default function DeliveryDashboardScreen() {
 
                 <button
                   type="button"
-                  onClick={() => {
-                    stopRiderOrderContinuousAlarm();
-                    setRingingOrderAlert(null);
-                  }}
+                  onClick={() => passOrder(String(ringingOrderAlert._id || ringingOrderAlert.orderId || ''))}
                   className="w-full py-1 text-center text-xs font-bold text-slate-500 hover:text-slate-800 cursor-pointer"
                 >
                   Pass this order (Offer to next partner)

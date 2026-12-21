@@ -16,7 +16,8 @@
     <meta name="author" content="Zeebac" />
     <meta name="application-name" content="Zeebac" />
     <link rel="canonical" href="https://zeebac.com/" />
-    <link rel="manifest" href="/manifest.json" />
+    <link rel="manifest" id="app-manifest" href="/manifest.json" />
+    <script>(function(){var p=location.pathname,m=document.getElementById("app-manifest");if(/^\/vendor/.test(p))m.href="/manifest-vendor.json";else if(/^\/delivery/.test(p))m.href="/manifest-rider.json";})();</script>
 
     <!-- Open Graph (WhatsApp, Facebook, LinkedIn previews) -->
     <meta property="og:type" content="website" />

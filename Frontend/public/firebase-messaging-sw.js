@@ -37,8 +37,13 @@ const alreadyShown = async (key, tag) => {
   if (recentlyShown.has(key)) return true;
   recentlyShown.set(key, now);
   try {
-    const open = await self.registration.getNotifications({ tag });
-    return open.some((n) => n.data && n.data.__dedupKey === key);
+    // Look at everything in the shade, not only this tag: a copy shown under
+    // another tag (older app version, other worker) is still the same alert.
+    const open = await self.registration.getNotifications();
+    const copies = open.filter((n) => n.data && n.data.__dedupKey === key);
+    const sameTag = copies.some((n) => n.tag === tag);
+    copies.filter((n) => n.tag !== tag).forEach((n) => n.close());
+    return sameTag;
   } catch {
     return false;
   }
@@ -76,7 +81,7 @@ messaging.onBackgroundMessage((payload) => {
     vibrate: isNewOrder
       ? [400, 150, 400, 150, 400, 150, 400]
       : [200, 100, 200, 100, 200],
-    tag: data.tag || (isNewOrder && data.orderId ? `zeebac-new-order-${data.orderId}` : `zeebac-${data.notificationId || data.broadcastId || data.updateId || Date.now()}`),
+    tag: data.tag || (isNewOrder && data.orderId ? `zeebac-new-order-${data.orderId}` : `zeebac-${data.notificationId || data.broadcastId || data.updateId || `${title}::${body}`}`),
     renotify: true,
     // Stays on screen until the seller acts on it, instead of auto-dismissing
     // while the phone is in a pocket.

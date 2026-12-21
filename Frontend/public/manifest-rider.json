@@ -1,0 +1,20 @@
+{
+  "name": "Zeebac Rider",
+  "short_name": "Zeebac Rider",
+  "description": "Zeebac delivery partner app.",
+  "start_url": "/delivery",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#ffffff",
+  "theme_color": "#7c3aed",
+  "icons": [
+    {
+      "src": "/Logo (6).png",
+      "sizes": "521x479",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ],
+  "id": "/delivery"
+}

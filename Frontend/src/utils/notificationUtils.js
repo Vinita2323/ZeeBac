@@ -179,6 +179,15 @@ const registerForPush = async (role) => {
     if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
       try {
         registration = await navigator.serviceWorker.register('/firebase-messaging-sw.js');
+        // Exactly one push worker per phone. An older build let Firebase add
+        // its own registration (scope /firebase-cloud-messaging-push-scope)
+        // next to ours; each one showed every push, so alerts came in twice.
+        try {
+          const all = await navigator.serviceWorker.getRegistrations();
+          await Promise.all(all
+            .filter((r) => r.scope !== registration.scope && /firebase|messaging|push/i.test(r.scope + (r.active?.scriptURL || '')))
+            .map((r) => r.unregister()));
+        } catch { /* best effort */ }
         console.log('Firebase Service Worker registered successfully:', registration.scope);
         // getToken() fails with "no active Service Worker" if called before the worker activates
         // (always the case the very first time someone allows notifications).
