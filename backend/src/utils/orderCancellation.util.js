@@ -4,7 +4,7 @@
  *   1. late-cancellation points penalty (COD + Out for Delivery only, see pointsPolicy.util.js)
  *   2. refund of points the customer redeemed on this order
  *   3. status change + rider released
- * Then (outside the transaction) a Razorpay refund for captured online payments.
+ * An online payment is refunded in full to the customer's Zeebac wallet.
  */
 import Order from '../models/Order.js';
 import User from '../models/User.js';
@@ -14,7 +14,7 @@ import { creditWallet } from './wallet.util.js';
 import { applyLateCancellationPenalty } from './pointsPolicy.util.js';
 import { restoreOrderStock } from './orderStock.util.js';
 import { runInTransaction } from './sellerSettlement.util.js';
-import { initiateOrderRefund } from './orderPayment.util.js';
+import { sendNotification } from '../services/notification.service.js';
 import logger from './logger.js';
 import { notifyRider } from './riderNotify.util.js';
 
@@ -47,6 +47,7 @@ export const cancelOrder = async ({ order, cancelledBy, reason, chargeCustomer, 
   const vendor = await Vendor.findById(order.vendorId).select('category subCategory storeName');
   let penalty = { applied: false, amount: 0 };
   let pointsRefunded = 0;
+  let walletRefunded = 0;
 
   await runInTransaction(async (session) => {
     // Re-read inside the transaction so two concurrent cancels can't both pass.
@@ -113,19 +114,59 @@ export const cancelOrder = async ({ order, cancelledBy, reason, chargeCustomer, 
       }
     }
 
+    // Online-paid order → the full amount paid goes back to the customer's
+    // Zeebac wallet straight away (₹1 = 1 point), unless it was forfeited.
+    if (isOnlinePaid && refundOnline) {
+      const paid = Number(fresh.razorpay.amountPaid || fresh.finalPayableAmount || 0);
+      const alreadyRefunded =
+        Number(fresh.refundedAmount || 0) +
+        (fresh.refunds || []).filter((r) => r.status === 'PENDING').reduce((sum, r) => sum + Number(r.amount || 0), 0);
+      const amount = Math.round((paid - alreadyRefunded) * 100) / 100;
+      if (amount > 0) {
+        const customer = await User.findById(fresh.customerId).select('zeebacId').session(session || null);
+        await creditWallet({
+          session,
+          ownerId: fresh.customerId,
+          ownerType: 'User',
+          ownerZeebacId: customer?.zeebacId,
+          amount,
+          category: 'refund',
+          description: `Refund of ₹${amount} to wallet for cancelled Order ${fresh.orderId}`,
+          referenceId: fresh._id,
+          referenceType: 'Order',
+          idempotencyKey: `order-cancel-refund:${fresh._id}`,
+        });
+        fresh.refunds = fresh.refunds || [];
+        fresh.refunds.push({
+          refundId: `WALLET-${fresh.orderId}`,
+          amount,
+          status: 'PROCESSED',
+          reason: `Order cancelled: ${fresh.cancellationReason}`,
+          initiatedBy: actorId || undefined,
+          processedAt: new Date(),
+        });
+        fresh.refundedAmount = Math.round((Number(fresh.refundedAmount || 0) + amount) * 100) / 100;
+        fresh.paymentStatus = 'REFUNDED';
+        await fresh.save(session ? { session } : {});
+        walletRefunded = amount;
+      }
+    }
+
     // Copy the committed state onto the caller's document.
     order.set(fresh.toObject());
   });
 
-  // Online-paid order → refund the customer in full, unless the payment was forfeited.
-  if (refundOnline && order.razorpay?.status === 'CAPTURED' && order.paymentStatus === 'PAID') {
-    try {
-      await initiateOrderRefund({ order, reason: `Order cancelled: ${order.cancellationReason}`, actorId });
-      await order.save();
-    } catch (err) {
-      logger.error(`[Cancel] Auto-refund failed for order ${order.orderId}: ${err.message}`);
-    }
+  if (walletRefunded > 0) {
+    sendNotification({
+      recipientId: order.customerId,
+      recipientType: 'user',
+      type: 'credit',
+      title: 'Refund added to your wallet',
+      message: `₹${walletRefunded} for cancelled order #${order.orderId} is now in your Zeebac wallet.`,
+      referenceId: order._id,
+      referenceType: 'transaction',
+    }).catch((err) => logger.warn(`[Cancel] refund notification failed: ${err.message}`));
   }
 
-  return { order, penalty, pointsRefunded };
+  return { order, penalty, pointsRefunded, walletRefunded };
 };

@@ -382,3 +382,35 @@ describe('Seller withdrawals & admin payouts', () => {
     expect(sum.body.data.sellers.find((s) => String(s.vendorId) === String(sellerB._id)).available).toBe(200);
   });
 });
+
+describe('COD: rider cash handed in releases store money', () => {
+  it('releases the older order once the rider deposits its cash, keeps the newer one on hold', async () => {
+    const { releaseCodCreditsForRider } = await import('../utils/sellerSettlement.util.js');
+    const riderId = new mongoose.Types.ObjectId();
+    const before = await getSellerBalance(vendor._id);
+    const older = await makeOrder({ riderDetails: { deliveryOtp: '4321', riderId, deliveredAt: new Date(Date.now() - 60000) } });
+    const newer = await makeOrder({ riderDetails: { deliveryOtp: '4321', riderId, deliveredAt: new Date() } });
+    for (const o of [older, newer]) {
+      const fresh = await Order.findById(o._id);
+      fresh.orderStatus = 'DELIVERED';
+      await creditSellerForDeliveredOrder(fresh);
+      await fresh.save();
+    }
+    let bal = await getSellerBalance(vendor._id);
+    expect(r(bal.onHold - before.onHold)).toBe(1020);
+
+    // Rider collected 1220, deposited 610 → 610 still in hand (the newer order)
+    const res1 = await releaseCodCreditsForRider({ riderId, cashInHand: 610 });
+    expect(res1.released.map((x) => x.orderId)).toEqual([older.orderId]);
+    bal = await getSellerBalance(vendor._id);
+    expect(r(bal.available - before.available)).toBe(510);
+
+    // Rider deposits the rest → everything released
+    const res2 = await releaseCodCreditsForRider({ riderId, cashInHand: 0 });
+    expect(res2.released.map((x) => x.orderId)).toEqual([newer.orderId]);
+    bal = await getSellerBalance(vendor._id);
+    expect(r(bal.available - before.available)).toBe(1020);
+    expect(r(bal.onHold - before.onHold)).toBe(0);
+  });
+});
+const r = (n) => Math.round(n * 100) / 100;

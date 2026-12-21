@@ -618,6 +618,12 @@ export default function OrderTrackingScreen() {
                   <span>₹{order.pointsRedeemed} Zeebac Points refunded to your wallet.</span>
                 </div>
               )}
+              {Number(order.refundedAmount) > 0 && (
+                <div className="bg-emerald-50 rounded-xl p-2.5 border border-emerald-200 text-[11.5px] text-emerald-800 font-bold flex items-center gap-1.5">
+                  <span className="material-symbols-outlined text-[16px] text-emerald-600">account_balance_wallet</span>
+                  <span>₹{order.refundedAmount} you paid has been refunded to your Zeebac wallet.</span>
+                </div>
+              )}
               <button
                 onClick={() => navigate('/explore')}
                 className="w-full mt-2 py-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-[12.5px] cursor-pointer shadow-xs active:scale-95 transition-all text-center"

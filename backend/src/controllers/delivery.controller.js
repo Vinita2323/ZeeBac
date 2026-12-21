@@ -22,7 +22,13 @@ import {
 import { sendNotification } from '../services/notification.service.js';
 import { notifyOrderStatusChange } from '../utils/orderStatusNotify.util.js';
 import { notifyRider } from '../utils/riderNotify.util.js';
-import { creditSellerForDeliveredOrder, writeAudit } from '../utils/sellerSettlement.util.js';
+import { creditSellerForDeliveredOrder, writeAudit, releaseCodCreditsForRider } from '../utils/sellerSettlement.util.js';
+
+// Cash reached Zeebac: make the matching stores' earnings withdrawable.
+const releaseStoreCashCredits = (rider, adminId = null) =>
+  releaseCodCreditsForRider({ riderId: rider._id, cashInHand: rider.cashInHand, adminId }).catch((err) =>
+    logger.error(`[cod-release] rider ${rider._id}: ${err.message}`)
+  );
 import { recordCompletedOrderUsage } from '../utils/orderUsage.util.js';
 import { cancelOrder, CancellationError } from '../utils/orderCancellation.util.js';
 import { settleDeliveredOrderCoins } from '../utils/coinFlows.util.js';
@@ -2877,6 +2883,7 @@ export const depositDeliveryCash = async (req, res) => {
       updated.totalEarnings = round2(updated.totalEarnings);
       updated.cashInHand = Math.max(0, round2(updated.cashInHand));
       await updated.save();
+      await releaseStoreCashCredits(updated);
 
       logger.info(`[DeliveryPartner] Cash-in-hand settled from earnings: ₹${depositAmt} by rider ${updated.name} (${updated.phone})`);
 
@@ -3077,6 +3084,7 @@ export const adminSettleRiderCash = async (req, res) => {
     });
 
     await rider.save();
+    await releaseStoreCashCredits(rider, req.user?.id);
 
     notifyRider({ riderId: rider._id, type: 'rider_cash', title: `₹${settleAmt} cash cleared by admin`, message: `Remaining cash in hand: ₹${rider.cashInHand}.` });
     safeSocketEmit(`rider_${rider._id}`, 'delivery:cash_cleared', {
@@ -3261,6 +3269,7 @@ export const adminVerifyRiderCashDeposit = async (req, res) => {
     if (!updated) return res.status(409).json({ success: false, message: 'Deposit already processed or cash balance changed. Refresh and retry.' });
     updated.cashInHand = Math.max(0, round2(updated.cashInHand));
     await updated.save();
+    await releaseStoreCashCredits(updated, req.user?.id);
 
     notifyRider({ riderId: updated._id, type: 'rider_cash', title: `Cash deposit verified: ₹${clearAmt}`, message: `Remaining cash in hand: ₹${updated.cashInHand}.` });
     safeSocketEmit(`rider_${updated._id}`, 'delivery:cash_cleared', {

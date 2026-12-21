@@ -121,6 +121,36 @@ export const creditSellerForDeliveredOrder = async (order, { session = null } = 
   }
 };
 
+/**
+ * A rider has handed cash over to Zeebac (UPI deposit approved, settled from
+ * pocket earnings, or cleared by admin). Every cash order whose money is no
+ * longer in the rider's hand is now with Zeebac, so the store's credit for it
+ * becomes withdrawable. Deposits are not tied to orders, so the cash the rider
+ * still holds is matched to their newest orders and everything older is
+ * released (oldest cash is handed in first).
+ */
+export const releaseCodCreditsForRider = async ({ riderId, cashInHand, adminId = null }) => {
+  const Order = mongoose.model('Order');
+  const held = await Order.find({
+    'riderDetails.riderId': riderId,
+    'financials.settlementStatus': 'ON_HOLD',
+  })
+    .sort({ 'riderDetails.deliveredAt': -1, createdAt: -1 })
+    .select('_id orderId finalPayableAmount')
+    .lean();
+  let stillWithRider = r2(Math.max(0, Number(cashInHand) || 0));
+  const toRelease = [];
+  for (const o of held) {
+    if (stillWithRider > 0) {
+      stillWithRider = r2(stillWithRider - Number(o.finalPayableAmount || 0));
+    } else {
+      toRelease.push(String(o._id));
+    }
+  }
+  if (!toRelease.length) return { released: [], skipped: [] };
+  return releaseCodCredits({ orderIds: toRelease, adminId });
+};
+
 /** Admin confirms COD cash was collected → release on-hold credits. */
 export const releaseCodCredits = async ({ orderIds, adminId, session = null }) => {
   const Order = mongoose.model('Order');

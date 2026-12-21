@@ -2702,7 +2702,7 @@ export const cancelOrderByCustomer = async (req, res) => {
       });
     }
     const reason = String(req.body?.reason || 'Cancelled by customer').trim().slice(0, 300);
-    const { penalty, pointsRefunded } = await cancelOrder({
+    const { penalty, pointsRefunded, walletRefunded } = await cancelOrder({
       order,
       cancelledBy: 'CUSTOMER',
       reason,
@@ -2740,7 +2740,7 @@ export const cancelOrderByCustomer = async (req, res) => {
       message: penalty.applied
         ? `Order cancelled. ${penalty.amount} Zeebac Points were deducted because the order was already out for delivery.`
         : 'Order cancelled successfully',
-      data: { order, pointsDeducted: penalty.applied ? penalty.amount : 0, pointsRefunded, balanceAfter: penalty.balanceAfter },
+      data: { order, pointsDeducted: penalty.applied ? penalty.amount : 0, pointsRefunded, walletRefunded, balanceAfter: penalty.balanceAfter },
     });
   } catch (error) {
     if (error instanceof CancellationError) {
