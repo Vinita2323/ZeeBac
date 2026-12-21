@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import useShopTypeMinRates from '../../../hooks/useShopTypeMinRates';
 import { useParams, useNavigate } from 'react-router-dom';
 import { createPortal } from 'react-dom';
 import { AdminAPI, API_BASE_URL, getMediaUrl } from '../../../services/api';
@@ -85,6 +86,7 @@ function DocPreview({ label, doc }) {
 }
 
 export default function VendorApplicationDetailPage() {
+  const { label: minLabel } = useShopTypeMinRates();
   const { id } = useParams();
   const navigate = useNavigate();
   const [vendor, setVendor] = useState(null);
@@ -314,12 +316,12 @@ export default function VendorApplicationDetailPage() {
               <div>
                 <p className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">Proposed Customer Cashback</p>
                 <div className="flex items-center gap-2 mt-0.5">
-                  <span className="text-[20px] font-black text-purple-700">{vendor.cashbackRate ? `${vendor.cashbackRate}%` : '5%'}</span>
+                  <span className="text-[20px] font-black text-purple-700">{vendor.cashbackRate != null ? `${vendor.cashbackRate}%` : (minLabel(vendor.shopType || 'Independent Store') || '—')}</span>
                   <span className="text-[12px] font-semibold text-gray-600">offered on purchases</span>
                 </div>
               </div>
               <span className="self-start sm:self-auto px-3 py-1 bg-white rounded-full text-[11px] font-black text-purple-700 border border-purple-200 shadow-sm">
-                Min Required: {vendor.shopType === 'Chain & Brand' ? '5%' : '2%'}
+                Min Required: {minLabel(vendor.shopType || 'Independent Store') || '—'}
               </span>
             </div>
             <div className="col-span-2 min-w-0"><Row label="Description" value={vendor.description} /></div>

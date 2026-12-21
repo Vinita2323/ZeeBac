@@ -49,6 +49,7 @@ const ADMIN_TYPE_STYLES = {
   RIDER_KYC: { icon: 'two_wheeler', color: '#7c3aed' },
   NEW_USER: { icon: 'person_add', color: '#0891b2' },
   PAYOUT_REQUEST: { icon: 'payments', color: '#d97706' },
+  RIDER_CASH_DEPOSIT: { icon: 'account_balance_wallet', color: '#059669' },
 };
 
 export default function NotificationItemCard({ notif, onMarkAsRead, onCardClick, to }) {

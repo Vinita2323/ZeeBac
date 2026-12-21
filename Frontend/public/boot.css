@@ -45,3 +45,6 @@ html, body { background-color: #fcfaff; }
   #boot-splash { transition: none; }
 }
     
+
+/* Vendor, rider and admin sections: no splash with the customer logo. */
+html.no-boot-splash #boot-splash { display: none; }

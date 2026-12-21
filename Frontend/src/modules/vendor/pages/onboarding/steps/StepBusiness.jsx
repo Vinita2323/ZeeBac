@@ -225,8 +225,8 @@ export default function StepBusiness({ data, update, errors, minRates = {} }) {
                   : isWholesaler
                   ? t('Bulk trade & distributor • B2B Wholesale Network')
                   : isChain
-                  ? t('Chain Retail Outlets • Min 5% Cashback • GST Required')
-                  : t('Direct-to-consumer store • Min 2% Cashback')}
+                  ? `${t('Brand with more than one shop')} • ${t('Register each shop separately')} • ${t('Min')} ${currentMin}% ${t('Cashback')} • ${t('GST Required')}`
+                  : `${t('Direct-to-consumer store')} • ${t('Min')} ${currentMin}% ${t('Cashback')}`}
               </p>
             </div>
           </div>
@@ -313,7 +313,7 @@ export default function StepBusiness({ data, update, errors, minRates = {} }) {
                     {t('Independent Store')}
                   </p>
                   <span className="text-[10.5px] font-bold text-emerald-600 mt-0.5">
-                    {t('Min')} {minRates['Independent Store'] ?? 2}% {t('Cashback')} · {t('Single Outlet')}
+                    {t('Min')} {minRates['Independent Store'] ?? 2}% {t('Cashback')} · {t('One shop')}
                   </span>
                 </button>
                 <button
@@ -332,10 +332,10 @@ export default function StepBusiness({ data, update, errors, minRates = {} }) {
                   )}
                   <span className="text-3xl mb-1">🏢</span>
                   <p className={`text-[13.5px] font-black ${isChain ? 'text-blue-800' : 'text-gray-800'}`}>
-                    {t('Chain Brand')}
+                    {t('Chain / Brand')}
                   </p>
                   <span className="text-[10.5px] font-bold text-blue-600 mt-0.5">
-                    {t('Chain Retail Outlets')} · {t('GST Required')}
+                    {t('More than one shop')} · {t('GST Required')}
                   </span>
                 </button>
               </div>

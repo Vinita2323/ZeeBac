@@ -44,14 +44,14 @@ export default function RiderAlertsPrompt({ title, text, dismissKey, className =
   if (!show) return null;
   return (
     <div className={`fixed inset-x-0 z-50 px-3 pb-[env(safe-area-inset-bottom)] ${className}`}>
-      <div className="max-w-[480px] mx-auto bg-slate-900 text-white rounded-2xl p-3 flex items-center gap-3 shadow-xl">
-        <span className="material-symbols-outlined text-[22px] text-amber-300">notifications_active</span>
+      <div className="max-w-[480px] mx-auto bg-white text-slate-900 border border-slate-200 rounded-2xl p-3 flex items-center gap-3 shadow-lg">
+        <span className="w-9 h-9 rounded-full bg-amber-50 border border-amber-200 flex items-center justify-center shrink-0"><span className="material-symbols-outlined text-[20px] text-amber-600">notifications_active</span></span>
         <div className="flex-1 min-w-0">
           <p className="text-xs font-black">{title}</p>
-          <p className="text-[10.5px] text-slate-300 leading-snug">{text}</p>
+          <p className="text-[10.5px] text-slate-500 leading-snug">{text}</p>
         </div>
-        <button onClick={dismiss} className="text-[11px] font-bold text-slate-300 px-1 cursor-pointer">Later</button>
-        <button onClick={enable} disabled={enabling} className="px-3 py-1.5 rounded-xl bg-white text-slate-900 text-[11px] font-black cursor-pointer disabled:opacity-60">
+        <button onClick={dismiss} className="text-[11px] font-bold text-slate-500 hover:text-slate-800 px-1 cursor-pointer">Later</button>
+        <button onClick={enable} disabled={enabling} className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black cursor-pointer disabled:opacity-60">
           {enabling ? '…' : 'Turn on'}
         </button>
       </div>

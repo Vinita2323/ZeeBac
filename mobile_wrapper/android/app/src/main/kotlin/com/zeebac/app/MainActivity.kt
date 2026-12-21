@@ -8,12 +8,28 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import io.flutter.embedding.android.FlutterFragmentActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
 
 /**
  * MainActivity extends FlutterFragmentActivity.
  * Required by `local_auth` to display the AndroidX BiometricPrompt dialog.
  */
 class MainActivity : FlutterFragmentActivity() {
+
+    /**
+     * Tells the Dart layer which store app this is (BuildConfig.ZEEBAC_ROLE,
+     * set per flavor), so each app opens its own section of the web app
+     * directly instead of going through the customer app's splash screen.
+     */
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "zeebac/app")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "role") result.success(BuildConfig.ZEEBAC_ROLE)
+                else result.notImplemented()
+            }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

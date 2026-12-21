@@ -3,6 +3,7 @@ import Vendor from '../models/Vendor.js';
 import Referral from '../models/Referral.js';
 import CashbackRule from '../models/CashbackRule.js';
 import { SHOP_TYPE_MIN_RATES } from '../utils/cashback.util.js';
+import { getShopTypeMinRates } from '../utils/cashbackRules.util.js';
 import { verifyOtpOnly } from './auth.controller.js';
 import { notifyAdmins, notifyAdminsOfNewUser } from '../utils/adminNotification.js';
 import { listActiveCategoryNames } from '../utils/category.util.js';
@@ -348,13 +349,7 @@ export const getVendorCategories = async (req, res) => {
 export const getPublicCashbackRules = async (req, res) => {
   try {
     const rules = await CashbackRule.find({ isActive: true }).sort({ priority: -1, createdAt: -1 });
-    const independentRule = rules.find(r => r.shopType === 'Independent Store');
-    const chainRule = rules.find(r => r.shopType === 'Chain & Brand');
-
-    const minRates = {
-      'Independent Store': independentRule ? independentRule.minCashback : (SHOP_TYPE_MIN_RATES['Independent Store'] ?? 2),
-      'Chain & Brand': chainRule ? chainRule.minCashback : (SHOP_TYPE_MIN_RATES['Chain & Brand'] ?? 5),
-    };
+    const minRates = await getShopTypeMinRates();
 
     res.status(200).json({
       success: true,

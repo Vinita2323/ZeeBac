@@ -35,6 +35,7 @@ import { requestNotificationPermission, onForegroundMessage, getStoredPushToken 
 import { hasNativeShell } from './services/nativeBridge';
 import { resolveNotificationRoute, notificationChatRoute, panelOf } from './utils/notificationRoute.util';
 import { Toaster, toast } from 'react-hot-toast';
+import ToastLimiter from './components/common/ToastLimiter';
 import { CallProvider } from './context/CallContext';
 import IncomingCallModal from './components/common/IncomingCallModal';
 import MaskedCallModal from './components/common/MaskedCallModal';
@@ -584,6 +585,7 @@ function App() {
 
         {/* Global UI Overlays */}
         <Toaster position="top-center" reverseOrder={false} />
+        <ToastLimiter />
         <GlobalAlertDialog />
         <GlobalSnackbar />
         <IncomingCallModal />

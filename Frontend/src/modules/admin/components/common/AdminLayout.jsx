@@ -1,9 +1,19 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
+import { useLocation } from 'react-router-dom';
 import AdminSidebar from './AdminSidebar';
 import AdminTopBar from './AdminTopBar';
 
 export default function AdminLayout({ children }) {
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+
+  // Pages scroll inside <main>, not the window, so the app-wide ScrollToTop
+  // never reached them. Jump to the top on every page change.
+  const { pathname } = useLocation();
+  const mainScrollRef = useRef(null);
+  useEffect(() => {
+    mainScrollRef.current?.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+    window.scrollTo(0, 0);
+  }, [pathname]);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
 
   useEffect(() => {
@@ -43,7 +53,7 @@ export default function AdminLayout({ children }) {
         <AdminTopBar onMenuClick={() => setIsMobileSidebarOpen(true)} />
 
         {/* Page Content */}
-        <main className="flex-1 overflow-y-auto scroll-smooth">
+        <main ref={mainScrollRef} className="flex-1 overflow-y-auto scroll-smooth">
           <div className="p-4 md:p-6">
             <div className="max-w-7xl mx-auto space-y-6">
               {children}

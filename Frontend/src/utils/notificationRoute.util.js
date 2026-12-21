@@ -17,6 +17,7 @@ const ADMIN_TYPE_ROUTES = {
   HIGH_VALUE_REQUEST: '/admin/fraud',
   SUPPORT_TICKET: '/admin/support',
   PAYOUT_REQUEST: '/admin/payouts',
+  RIDER_CASH_DEPOSIT: '/admin/rider-settlements',
   INVENTORY_EXPIRY_ALERT: '/admin/supply-chain',
 };
 

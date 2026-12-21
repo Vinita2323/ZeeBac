@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { getActiveRuleFor, getMinRateFor } from '../utils/cashbackRules.util.js';
 import Vendor from '../models/Vendor.js';
 import OrderUsage from '../models/OrderUsage.js';
 import Product from '../models/Product.js';
@@ -142,6 +143,14 @@ const DOCUMENT_FIELDS = ['aadhaarPan', 'gstCertificate', 'shopLicense', 'cancell
 // Applies whatever Step 2/3 fields & files are present in the request onto the
 // vendor doc (in-memory only — caller must .save()). Shared by draft/submit/resubmit
 // so all three accept the same payload shape.
+/** Retailer with no cashback rate yet → the admin's current minimum for its store type. */
+const fillDefaultCashbackRate = async (vendor) => {
+  if (isManufacturerOrWholesaler(vendor.businessType)) return;
+  if (vendor.cashbackRate === undefined || vendor.cashbackRate === null) {
+    vendor.cashbackRate = await getMinRateFor(vendor.shopType);
+  }
+};
+
 export const applyApplicationFields = (vendor, body = {}, files = {}) => {
   const {
     storeName, shopType, businessType, retailerSubtype, category, subCategory, description,
@@ -203,9 +212,9 @@ export const applyApplicationFields = (vendor, body = {}, files = {}) => {
     if (vendor.cashbackRate === undefined || vendor.cashbackRate === null) {
       vendor.cashbackRate = 0;
     }
-  } else if (vendor.cashbackRate === undefined || vendor.cashbackRate === null) {
-    vendor.cashbackRate = vendor.shopType === 'Chain & Brand' ? 5 : 2;
   }
+  // A retailer with no rate yet gets the admin's minimum for its store type,
+  // filled in by the caller (fillDefaultCashbackRate) — it needs a DB read.
 
   if (address !== undefined) {
     let addressObj = address;
@@ -323,6 +332,7 @@ export const saveApplicationDraft = async (req, res) => {
     const docNumErrors = getVendorDocNumberErrors(req.body);
     if (Object.keys(docNumErrors).length) return sendVendorDocErrors(res, docNumErrors);
     applyApplicationFields(vendor, req.body, req.files);
+    await fillDefaultCashbackRate(vendor);
     await vendor.save();
 
     res.status(200).json({ success: true, message: 'Draft saved', data: vendor });
@@ -345,6 +355,7 @@ export const submitApplication = async (req, res) => {
     const docNumErrors = getVendorDocNumberErrors(req.body);
     if (Object.keys(docNumErrors).length) return sendVendorDocErrors(res, docNumErrors);
     applyApplicationFields(vendor, req.body, req.files);
+    await fillDefaultCashbackRate(vendor);
 
     const missing = validateApplicationComplete(vendor);
     if (missing.length > 0) {
@@ -353,8 +364,8 @@ export const submitApplication = async (req, res) => {
 
     const isB2B = isManufacturerOrWholesaler(vendor.businessType);
     if (!isB2B) {
-      const activeRule = await CashbackRule.findOne({ shopType: vendor.shopType, isActive: true });
-      const minRequired = activeRule?.minCashback ?? (vendor.shopType === 'Chain & Brand' ? 5 : 2);
+      const activeRule = await getActiveRuleFor(vendor.shopType);
+      const minRequired = await getMinRateFor(vendor.shopType);
       if (vendor.cashbackRate === undefined || vendor.cashbackRate === null || Number(vendor.cashbackRate) < minRequired) {
         vendor.cashbackRate = minRequired;
       }
@@ -410,6 +421,7 @@ export const resubmitApplication = async (req, res) => {
     const docNumErrors = getVendorDocNumberErrors(req.body);
     if (Object.keys(docNumErrors).length) return sendVendorDocErrors(res, docNumErrors);
     applyApplicationFields(vendor, req.body, req.files);
+    await fillDefaultCashbackRate(vendor);
 
     const missing = validateApplicationComplete(vendor);
     if (missing.length > 0) {
@@ -418,8 +430,8 @@ export const resubmitApplication = async (req, res) => {
 
     const isB2B = isManufacturerOrWholesaler(vendor.businessType);
     if (!isB2B) {
-      const activeRule = await CashbackRule.findOne({ shopType: vendor.shopType, isActive: true });
-      const minRequired = activeRule?.minCashback ?? (vendor.shopType === 'Chain & Brand' ? 5 : 2);
+      const activeRule = await getActiveRuleFor(vendor.shopType);
+      const minRequired = await getMinRateFor(vendor.shopType);
       if (vendor.cashbackRate === undefined || vendor.cashbackRate === null || Number(vendor.cashbackRate) < minRequired) {
         vendor.cashbackRate = minRequired;
       }
@@ -569,7 +581,7 @@ export const updateProfile = async (req, res) => {
     if (cashbackRate !== undefined && cashbackRate !== null) {
       const isB2B = isManufacturerOrWholesaler(vendor.businessType);
       if (!isB2B) {
-        const activeRule = await CashbackRule.findOne({ shopType: vendor.shopType, isActive: true });
+        const activeRule = await getActiveRuleFor(vendor.shopType);
         const validation = validateVendorCashbackRate(cashbackRate, vendor.shopType, activeRule?.minCashback);
         if (!validation.valid) {
           return res.status(400).json({

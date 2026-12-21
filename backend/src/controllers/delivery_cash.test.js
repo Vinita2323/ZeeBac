@@ -4,6 +4,8 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 import DeliveryPartner from '../models/DeliveryPartner.js';
 import DeliveryPayoutConfig from '../models/DeliveryPayoutConfig.js';
 import Order from '../models/Order.js';
+import AdminUser from '../models/AdminUser.js';
+import Notification from '../models/Notification.js';
 import {
   toggleAvailability,
   getDeliveryOrders,
@@ -267,5 +269,28 @@ describe('Rider Floating COD Cash-In-Hand & Withdrawal Lock Suite', () => {
     expect(earnData.data.cashInHand).toBe(0);
     expect(earnData.data.canWithdraw).toBe(true);
     expect(earnData.data.isCashLimitReached).toBe(false);
+  });
+
+  it('a UPI deposit waiting for approval notifies the admins', async () => {
+    const adminId = new mongoose.Types.ObjectId();
+    await AdminUser.collection.insertOne({ _id: adminId, email: 'ops@test.local', isActive: true, fcmTokens: [] });
+    await DeliveryPartner.updateOne({ _id: rider._id }, { $set: { cashInHand: 300 } });
+
+    let code; let body;
+    await depositDeliveryCash(
+      { user: { id: rider._id.toString() }, body: { amount: 300, method: 'UPI', utr: 'UTR12345678' } },
+      { status(c) { code = c; return this; }, json(d) { body = d; return this; } }
+    );
+    expect(code).toBe(200);
+    expect(body.data.status).toBe('PENDING');
+
+    let note = null;
+    for (let i = 0; i < 40 && !note; i += 1) {
+      note = await Notification.findOne({ recipientId: adminId, type: 'RIDER_CASH_DEPOSIT' }).lean();
+      if (!note) await new Promise((r) => setTimeout(r, 50));
+    }
+    expect(note).toBeTruthy();
+    expect(note.message).toContain('₹300');
+    expect(note.message).toContain('UTR12345678');
   });
 });

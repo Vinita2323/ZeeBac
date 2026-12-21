@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { getMinRateFor } from '../utils/cashbackRules.util.js';
 import User from '../models/User.js';
 import Vendor from '../models/Vendor.js';
 import CashbackRule from '../models/CashbackRule.js';
@@ -540,7 +541,7 @@ export const approveVendor = async (req, res) => {
     if (cashbackRate !== undefined && cashbackRate !== null && cashbackRate !== '') {
       cashbackRate = Number(cashbackRate);
     } else {
-      cashbackRate = vendor.cashbackRate ?? 5;
+      cashbackRate = vendor.cashbackRate ?? (await getMinRateFor(vendor.shopType));
     }
 
     const now = new Date();

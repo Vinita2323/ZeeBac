@@ -32,6 +32,16 @@ export default function VendorLayout({ children }) {
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
 
   const location = useLocation();
+
+  // Pages scroll inside <main>, not the window, so the app-wide ScrollToTop
+  // never reached them: a new page opened at the old page's scroll position.
+  // Jump (not smooth-scroll) to the top on every page change.
+  const mainScrollRef = useRef(null);
+  useEffect(() => {
+    const el = mainScrollRef.current;
+    if (el) el.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+    window.scrollTo(0, 0);
+  }, [location.pathname]);
   const navigate = useNavigate();
 
   // The vendor session drives every alert below: no token, no popup, no bell.
@@ -570,7 +580,7 @@ export default function VendorLayout({ children }) {
         </div>
 
         {/* Page Content */}
-        <main className="flex-1 overflow-y-auto scroll-smooth bg-[#f8f9fc] print:overflow-visible print:bg-white">
+        <main ref={mainScrollRef} className="flex-1 overflow-y-auto scroll-smooth bg-[#f8f9fc] print:overflow-visible print:bg-white">
           <div className="w-full max-w-full sm:max-w-none lg:max-w-7xl 2xl:max-w-[1600px] mx-auto px-3 sm:px-4 md:px-6 lg:px-8 py-3 sm:py-4 md:py-6 lg:py-8 pb-28 lg:pb-8 space-y-4 md:space-y-6 print:p-0 print:max-w-none">
             {children}
           </div>

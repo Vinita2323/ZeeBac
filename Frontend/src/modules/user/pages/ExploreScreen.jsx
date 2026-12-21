@@ -310,7 +310,7 @@ export default function ExploreScreen() {
               right edge with everything else -- exactly the problem it exists
               to solve. Pinned here it is always on screen. */}
           <div className="flex items-center gap-2">
-          <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-hide flex-1 min-w-0">
+          <div className="flex items-center gap-2 overflow-x-auto scrollbar-hide flex-1 min-w-0 py-0.5">
             {categories.map((cat) => {
               const isSelected = activeSlug === cat.slug;
               return (
@@ -318,14 +318,14 @@ export default function ExploreScreen() {
                   key={cat.slug}
                   onClick={() => setActiveSlug(cat.slug)}
                   title={cat.special ? undefined : `${cat.storeCount} ${cat.storeCount === 1 ? 'store' : 'stores'}`}
-                  className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[13px] whitespace-nowrap cursor-pointer transition-all ${
+                  className={`shrink-0 h-9 flex items-center gap-1.5 px-3.5 rounded-full text-[13px] leading-none whitespace-nowrap cursor-pointer transition-all ${
                     isSelected
                       ? 'btn-primary-gradient text-white font-bold shadow-md shadow-primary/20'
                       : 'bg-[#F3F4F6] text-on-surface-variant hover:bg-slate-200 font-semibold'
                   }`}
                 >
-                  <span className="material-symbols-outlined text-[16px]">{cat.icon || 'category'}</span>
-                  {cat.special ? cat.name : t(cat.name)}
+                  <span className="material-symbols-outlined text-[16px] leading-none">{cat.icon || 'category'}</span>
+                  <span>{cat.special ? cat.name : t(cat.name)}</span>
                 </button>
               );
             })}
@@ -343,9 +343,9 @@ export default function ExploreScreen() {
             <button
               onClick={() => setShowAllCategories(true)}
               title={t('All Categories')}
-              className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[13px] whitespace-nowrap cursor-pointer font-semibold bg-white border border-primary/30 text-primary hover:bg-primary/5 transition-all"
+              className="shrink-0 h-9 flex items-center gap-1.5 px-3.5 rounded-full text-[13px] leading-none whitespace-nowrap cursor-pointer font-semibold bg-white border border-primary/30 text-primary hover:bg-primary/5 transition-all"
             >
-              <span className="material-symbols-outlined text-[16px]">apps</span>
+              <span className="material-symbols-outlined text-[16px] leading-none">apps</span>
               <span>{t('All')}</span>
             </button>
           )}

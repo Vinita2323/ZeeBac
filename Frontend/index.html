@@ -66,6 +66,14 @@
          until then the page had no background and flashed white (black inside
          the Android webview) before the React splash screen mounted. -->
     <link rel="stylesheet" href="/boot.css" />
+    <!-- The boot splash carries the customer app's logo, so the vendor, rider
+         and admin sections skip it entirely (only the plain background shows
+         until the page paints). Runs before <body> is parsed: no flash. -->
+    <script>
+      if (/^\/(vendor|vendor-app|delivery|admin)(\/|$)/.test(location.pathname)) {
+        document.documentElement.classList.add('no-boot-splash');
+      }
+    </script>
 
     <!-- Warm up the font origins before the stylesheets are requested. Without
          these, a slow network pays DNS + TLS to two Google hosts *before* any

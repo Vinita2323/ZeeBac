@@ -158,9 +158,9 @@ export default function StepAccount({
       return { emoji: '📦', title: 'Wholesaler Registration', desc: 'Bulk trade & distributor' };
     }
     if (retailerSubtype === 'chain_brand' || shopType === 'Chain & Brand') {
-      return { emoji: '🏢', title: 'Retailer — Chain Brand', desc: 'Multi-outlet retail chain' };
+      return { emoji: '🏢', title: 'Retailer — Chain / Brand', desc: 'Brand with more than one shop. Register each shop separately.' };
     }
-    return { emoji: '🏪', title: 'Retailer — Independent Store', desc: 'Single-outlet standalone shop' };
+    return { emoji: '🏪', title: 'Retailer — Independent Store', desc: 'You have only one shop' };
   };
 
   const badgeInfo = getBadgeInfo();

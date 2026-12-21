@@ -57,7 +57,12 @@ export default function DeliveryBottomNav() {
       dismissKey="zeebac_rider_alerts_prompt_dismissed_at"
     />
     <nav className="fixed bottom-0 inset-x-0 z-50 bg-white border-t border-slate-200/90 shadow-[0_-4px_20px_rgba(0,0,0,0.05)]">
-      <div className="max-w-[480px] mx-auto flex items-center justify-around h-14 px-2 pb-[env(safe-area-inset-bottom)]">
+      <div
+        className="max-w-[480px] mx-auto flex items-center justify-around px-2 pt-2"
+        // Same breathing room above the items as below them; on phones with a
+        // gesture bar the safe area is added on top of that, never eaten from it.
+        style={{ paddingBottom: 'calc(0.5rem + env(safe-area-inset-bottom))' }}
+      >
         {navItems.map((item) => {
           const isActive =
             location.pathname === item.path ||

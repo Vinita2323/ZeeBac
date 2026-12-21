@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import useShopTypeMinRates from '../../../../hooks/useShopTypeMinRates';
 import { useNavigate } from 'react-router-dom';
 import { VendorAPI, AuthAPI } from '../../../../services/api';
 import useAuthStore from '../../../../store/useAuthStore';
@@ -170,18 +171,9 @@ export default function VendorOnboardingWizard({ mode = 'register' }) {
   const [isSaving, setIsSaving] = useState(false);
   const [isLoadingResume, setIsLoadingResume] = useState(isResuming);
   const [previousSnapshotVendor, setPreviousSnapshotVendor] = useState(null);
-  const [minRates, setMinRates] = useState({
-    'Independent Store': 2,
-    'Chain & Brand': 5,
-  });
-
-  useEffect(() => {
-    AuthAPI.getCashbackRules().then((res) => {
-      if (res.success && res.data?.minRates) {
-        setMinRates(res.data.minRates);
-      }
-    }).catch(() => {});
-  }, []);
+  // The admin's current minimums (Cashback Rules). Same source as every other screen.
+  const { rates: liveMinRates } = useShopTypeMinRates();
+  const minRates = liveMinRates;
 
   useEffect(() => {
     if (!isLoadingResume) return;

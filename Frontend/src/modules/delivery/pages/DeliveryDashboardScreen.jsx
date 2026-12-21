@@ -2114,14 +2114,14 @@ export default function DeliveryDashboardScreen() {
         const isPrepaid = ringingOrderAlert.paymentStatus === 'PAID' || (ringingOrderAlert.paymentMethod && ringingOrderAlert.paymentMethod !== 'CASH' && ringingOrderAlert.paymentMethod !== 'COD');
 
         return (
-          <div className="fixed inset-0 z-[100] bg-black/85 backdrop-blur-md flex flex-col justify-end sm:justify-center items-center p-0 sm:p-4 overflow-hidden animate-in fade-in">
-            <div className="w-full max-w-md bg-[#111827] text-white rounded-t-[32px] sm:rounded-[32px] shadow-[0_-12px_45px_rgba(0,0,0,0.6)] border border-slate-700/60 flex flex-col max-h-[92vh] sm:max-h-[88vh] overflow-hidden animate-in slide-in-from-bottom duration-300">
+          <div className="fixed inset-0 z-[100] bg-slate-900/50 backdrop-blur-sm flex flex-col justify-end sm:justify-center items-center p-0 sm:p-4 overflow-hidden animate-in fade-in">
+            <div className="w-full max-w-md bg-white text-slate-900 rounded-t-[28px] sm:rounded-[28px] shadow-[0_-12px_40px_rgba(15,23,42,0.18)] border border-slate-200 flex flex-col max-h-[92vh] sm:max-h-[88vh] overflow-hidden animate-in slide-in-from-bottom duration-300">
               {/* Header Ribbon */}
-              <div className="bg-gradient-to-r from-red-600 via-rose-600 to-red-700 text-white px-4 py-3 flex items-center justify-between shrink-0 shadow-md">
+              <div className="bg-gradient-to-r from-emerald-600 to-green-600 text-white px-4 py-3 flex items-center justify-between shrink-0 shadow-md">
                 <div className="flex items-center gap-2">
                   <span className="relative flex h-3 w-3">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                    <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-400" />
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white opacity-75" />
+                    <span className="relative inline-flex rounded-full h-3 w-3 bg-white" />
                   </span>
                   <div>
                     <span className="font-display font-black text-xs uppercase tracking-wider block leading-tight">
@@ -2134,9 +2134,9 @@ export default function DeliveryDashboardScreen() {
                 </div>
 
                 <div className="flex items-center gap-2">
-                  <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/40 border border-white/25 text-white font-mono font-bold text-xs">
-                    <span className="material-symbols-outlined text-[15px] text-amber-300 animate-spin">timelapse</span>
-                    <span className="text-amber-300 font-black">{orderCountdown}s</span>
+                  <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/20 border border-white/30 text-white font-mono font-bold text-xs">
+                    <span className="material-symbols-outlined text-[15px] text-white animate-spin">timelapse</span>
+                    <span className="text-white font-black">{orderCountdown}s</span>
                   </div>
 
                   <button
@@ -2153,69 +2153,69 @@ export default function DeliveryDashboardScreen() {
               </div>
 
               {/* Earnings & Distance Overview */}
-              <div className="p-4 sm:p-5 bg-gradient-to-b from-[#1f2937] to-[#111827] border-b border-slate-800 shrink-0">
+              <div className="p-4 sm:p-5 bg-gradient-to-b from-emerald-50 to-white border-b border-slate-100 shrink-0">
                 <div className="flex items-baseline justify-between">
                   <div>
-                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 block">
                       GUARANTEED TRIP PAYOUT
                     </span>
                     <div className="flex items-baseline gap-1.5 mt-0.5">
-                      <span className="text-4xl sm:text-5xl font-display font-black text-emerald-400 tracking-tight">
+                      <span className="text-4xl sm:text-5xl font-display font-black text-emerald-600 tracking-tight">
                         ₹{payoutAmount}
                       </span>
-                      <span className="text-xs font-bold text-emerald-400/80 uppercase">
+                      <span className="text-xs font-bold text-emerald-700/80 uppercase">
                         Net Earnings
                       </span>
                     </div>
                   </div>
 
                   <div className="text-right">
-                    <span className="text-xs font-mono font-bold text-slate-400 block">
+                    <span className="text-xs font-mono font-bold text-slate-500 block">
                       #{String(ringingOrderAlert.orderId || ringingOrderAlert._id).slice(-6)}
                     </span>
-                    <span className="px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[10px] font-black uppercase mt-1 inline-block">
+                    <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-700 border border-emerald-200 text-[10px] font-black uppercase mt-1 inline-block">
                       {itemCount} {itemCount === 1 ? 'Item' : 'Items'} • ₹{orderTotal}
                     </span>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2 mt-3 pt-3 border-t border-slate-800 text-center">
-                  <div className="bg-slate-800/70 rounded-xl p-2 border border-slate-700/60">
-                    <span className="text-[9.5px] text-slate-400 font-bold block uppercase">Pickup</span>
-                    <span className="text-xs font-black text-white">{pickupDist} km</span>
+                <div className="grid grid-cols-3 gap-2 mt-3 pt-3 border-t border-slate-100 text-center">
+                  <div className="bg-white rounded-xl p-2 border border-slate-200 shadow-2xs">
+                    <span className="text-[9.5px] text-slate-500 font-bold block uppercase">Pickup</span>
+                    <span className="text-xs font-black text-slate-900">{pickupDist} km</span>
                   </div>
-                  <div className="bg-slate-800/70 rounded-xl p-2 border border-slate-700/60">
-                    <span className="text-[9.5px] text-slate-400 font-bold block uppercase">Drop Leg</span>
-                    <span className="text-xs font-black text-white">{dropDist} km</span>
+                  <div className="bg-white rounded-xl p-2 border border-slate-200 shadow-2xs">
+                    <span className="text-[9.5px] text-slate-500 font-bold block uppercase">Drop Leg</span>
+                    <span className="text-xs font-black text-slate-900">{dropDist} km</span>
                   </div>
-                  <div className="bg-slate-800/70 rounded-xl p-2 border border-slate-700/60">
-                    <span className="text-[9.5px] text-slate-400 font-bold block uppercase">Total Trip</span>
-                    <span className="text-xs font-black text-amber-300">{totalTripKm} km</span>
+                  <div className="bg-white rounded-xl p-2 border border-slate-200 shadow-2xs">
+                    <span className="text-[9.5px] text-slate-500 font-bold block uppercase">Total Trip</span>
+                    <span className="text-xs font-black text-emerald-700">{totalTripKm} km</span>
                   </div>
                 </div>
               </div>
 
               {/* Route Timeline: STORE REVEALED, CUSTOMER PROTECTED */}
-              <div className="overflow-y-auto px-4 sm:px-5 py-3.5 space-y-3.5 flex-1 divide-y divide-slate-800/60">
+              <div className="overflow-y-auto px-4 sm:px-5 py-3.5 space-y-3.5 flex-1 divide-y divide-slate-100">
                 {/* Node 1: Pickup Store (Fully Shown) */}
                 <div className="flex gap-3 items-start pt-1">
                   <div className="flex flex-col items-center">
-                    <div className="w-8 h-8 rounded-full bg-emerald-500 text-slate-950 flex items-center justify-center font-black shrink-0">
+                    <div className="w-8 h-8 rounded-full bg-emerald-500 text-white flex items-center justify-center font-black shrink-0">
                       <span className="material-symbols-outlined text-[18px]">storefront</span>
                     </div>
-                    <div className="w-0.5 h-10 border-l-2 border-dashed border-slate-600 my-1" />
+                    <div className="w-0.5 h-10 border-l-2 border-dashed border-slate-300 my-1" />
                   </div>
 
-                  <div className="flex-1 min-w-0 bg-slate-800/60 rounded-2xl p-3 border border-slate-700">
+                  <div className="flex-1 min-w-0 bg-slate-50 rounded-2xl p-3 border border-slate-200">
                     <div className="flex items-center justify-between">
-                      <span className="text-[10px] font-black uppercase tracking-wider text-emerald-400">
+                      <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700">
                         PICKUP STORE • {pickupDist} km away
                       </span>
                     </div>
-                    <h4 className="font-display font-black text-sm text-white mt-0.5 truncate">
+                    <h4 className="font-display font-black text-sm text-slate-900 mt-0.5 truncate">
                       {storeName}
                     </h4>
-                    <p className="text-[11.5px] text-slate-300 font-medium leading-relaxed mt-0.5">
+                    <p className="text-[11.5px] text-slate-600 font-medium leading-relaxed mt-0.5">
                       {storeAddress}
                     </p>
                   </div>
@@ -2223,24 +2223,24 @@ export default function DeliveryDashboardScreen() {
 
                 {/* Node 2: Customer Drop (Masked Locality Only) */}
                 <div className="flex gap-3 items-start pt-3">
-                  <div className="w-8 h-8 rounded-full bg-slate-700 text-slate-300 flex items-center justify-center font-black shrink-0">
+                  <div className="w-8 h-8 rounded-full bg-slate-200 text-slate-600 flex items-center justify-center font-black shrink-0">
                     <span className="material-symbols-outlined text-[18px]">lock</span>
                   </div>
 
-                  <div className="flex-1 min-w-0 bg-slate-800/40 rounded-2xl p-3 border border-slate-700/60 space-y-1.5">
+                  <div className="flex-1 min-w-0 bg-slate-50 rounded-2xl p-3 border border-slate-200 space-y-1.5">
                     <div className="flex items-center justify-between">
-                      <span className="text-[10px] font-black uppercase tracking-wider text-rose-400">
+                      <span className="text-[10px] font-black uppercase tracking-wider text-rose-600">
                         CUSTOMER DROP • {dropDist} km leg
                       </span>
-                      <span className="text-[9.5px] font-bold text-amber-300 bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20">
+                      <span className="text-[9.5px] font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
                         🔒 Address Protected
                       </span>
                     </div>
 
-                    <h4 className="font-display font-bold text-sm text-slate-200">
+                    <h4 className="font-display font-bold text-sm text-slate-800">
                       Drop Area: {dropLocality}
                     </h4>
-                    <p className="text-[11px] text-slate-400 font-medium leading-tight">
+                    <p className="text-[11px] text-slate-500 font-medium leading-tight">
                       Customer name, contact number, and exact house address will be displayed once you accept this order.
                     </p>
                   </div>
@@ -2248,10 +2248,10 @@ export default function DeliveryDashboardScreen() {
               </div>
 
               {/* Action Footer */}
-              <div className="p-4 pt-3 bg-[#111827] border-t border-slate-800 shrink-0 space-y-2">
-                <div className="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden">
+              <div className="p-4 pt-3 bg-white border-t border-slate-100 shrink-0 space-y-2">
+                <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
                   <div
-                    className="bg-emerald-400 h-full transition-all duration-1000 ease-linear rounded-full"
+                    className="bg-emerald-500 h-full transition-all duration-1000 ease-linear rounded-full"
                     style={{ width: `${Math.max(0, Math.min(100, (orderCountdown / 45) * 100))}%` }}
                   />
                 </div>
@@ -2260,9 +2260,9 @@ export default function DeliveryDashboardScreen() {
                   type="button"
                   onClick={() => handleAcceptOrder(orderIdToAccept)}
                   disabled={actionLoadingId === orderIdToAccept}
-                  className="w-full py-4 rounded-2xl bg-gradient-to-r from-emerald-500 via-green-500 to-emerald-600 hover:from-emerald-600 hover:to-green-600 text-white font-display font-black text-base sm:text-lg shadow-xl shadow-emerald-500/30 transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center gap-3"
+                  className="w-full py-4 rounded-2xl bg-gradient-to-r from-emerald-500 via-green-500 to-emerald-600 hover:from-emerald-600 hover:to-green-600 text-white font-display font-black text-base sm:text-lg shadow-lg shadow-emerald-500/25 transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center gap-3"
                 >
-                  <div className="w-8 h-8 rounded-full bg-black/25 text-white flex items-center justify-center shrink-0">
+                  <div className="w-8 h-8 rounded-full bg-white/25 text-white flex items-center justify-center shrink-0">
                     <span className="material-symbols-outlined text-[20px] animate-pulse">arrow_forward</span>
                   </div>
                   <span className="tracking-wide">
@@ -2276,7 +2276,7 @@ export default function DeliveryDashboardScreen() {
                     stopRiderOrderContinuousAlarm();
                     setRingingOrderAlert(null);
                   }}
-                  className="w-full py-1 text-center text-xs font-bold text-slate-400 hover:text-slate-200 cursor-pointer"
+                  className="w-full py-1 text-center text-xs font-bold text-slate-500 hover:text-slate-800 cursor-pointer"
                 >
                   Pass this order (Offer to next partner)
                 </button>

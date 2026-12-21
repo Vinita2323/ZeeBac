@@ -2945,6 +2945,21 @@ export const depositDeliveryCash = async (req, res) => {
 
     logger.info(`[DeliveryPartner] UPI cash deposit ₹${depositAmt} PENDING verification for rider ${updated.name} (UTR ${effectiveUtr})`);
 
+    // The rider's cash stays on their account until an admin checks the UTR,
+    // so tell the admins straight away (in-app + push). Never blocks the rider.
+    const depositId = updated.cashDepositHistory[0]?._id;
+    notifyAdmins(
+      'RIDER_CASH_DEPOSIT',
+      'Rider cash deposit waiting for approval',
+      `${updated.name || 'A delivery partner'} (${updated.phone || '—'}) deposited ₹${depositAmt} by UPI (UTR ${effectiveUtr}). Verify it to clear their cash in hand.`,
+      {
+        referenceId: updated._id,
+        referenceType: 'DeliveryPartner',
+        url: '/admin/rider-settlements',
+        data: { riderId: String(updated._id), depositId: depositId ? String(depositId) : '', amount: String(depositAmt), utr: effectiveUtr },
+      }
+    ).catch((e) => logger.error(`notifyAdmins (rider cash deposit) failed: ${e.message}`));
+
     return res.status(200).json({
       success: true,
       message: `UPI deposit of ₹${depositAmt} submitted. Your Cash-in-Hand will be cleared after admin verifies the UTR.`,

@@ -1,32 +1,40 @@
 import useLanguageStore from '../../../../../store/useLanguageStore';
+import useShopTypeMinRates from '../../../../../hooks/useShopTypeMinRates';
 
-const RETAILER_SUBTYPE_OPTIONS = [
+// Plain wording only: Zeebac has no multi-outlet management, so nothing here
+// may suggest a store can add or manage branches from one account.
+// Cashback minimums come from the admin's Cashback Rules (see useShopTypeMinRates).
+const buildOptions = (min) => [
   {
     id: 'independent_store',
     shopType: 'Independent Store',
     emoji: '🏪',
     icon: 'storefront',
     title: 'Independent Store',
-    subtitle: 'Single outlet or local standalone shop',
-    description: 'Perfect for neighborhood retailers and single-outlet stores. Fast onboarding with min 2% customer cashback.',
-    badge: 'Min 2% Cashback',
-    features: ['Single retail location', 'Standard KYC & shop license', 'Customer cashback from 2%'],
+    subtitle: 'You have only one shop',
+    description: min('Independent Store')
+      ? `Choose this if you run a single shop. Customer cashback starts from ${min('Independent Store')}.`
+      : 'Choose this if you run a single shop.',
+    badge: min('Independent Store') ? `Min ${min('Independent Store')} Cashback` : '',
+    features: ['One shop', 'Shop licence & KYC', ...(min('Independent Store') ? [`Customer cashback from ${min('Independent Store')}`] : [])],
   },
   {
     id: 'chain_brand',
     shopType: 'Chain & Brand',
     emoji: '🏢',
     icon: 'corporate_fare',
-    title: 'Chain Brand',
-    subtitle: 'Multi-outlet retail brand or recognized chain',
-    description: 'Designed for retail brand chains with multiple branches or high retail volume. Verified badge and premium visibility.',
-    badge: 'Min 5% Cashback · GST Required',
-    features: ['Multi-outlet / brand scale', 'GST certificate required', 'Customer cashback from 5%'],
+    title: 'Chain / Brand',
+    subtitle: 'Your brand has more than one shop',
+    description: 'Choose this if your brand or business runs more than one shop. Each shop registers separately with its own phone number and has its own login, products, orders and wallet. GST is required.',
+    badge: min('Chain & Brand') ? `Min ${min('Chain & Brand')} Cashback · GST Required` : 'GST Required',
+    features: ['More than one shop', 'Register each shop separately', 'GST certificate required', ...(min('Chain & Brand') ? [`Customer cashback from ${min('Chain & Brand')}`] : [])],
   },
 ];
 
 export default function StepRetailerSubtype({ selectedSubtype, onSelect, onContinue, onBack }) {
   const { t } = useLanguageStore();
+  const { label } = useShopTypeMinRates();
+  const RETAILER_SUBTYPE_OPTIONS = buildOptions(label);
 
   return (
     <div className="w-full box-border bg-white/90 backdrop-blur-xl border border-white/90 rounded-3xl p-4 sm:p-7 shadow-xl flex flex-col gap-5 animate-reveal">
@@ -84,7 +92,7 @@ export default function StepRetailerSubtype({ selectedSubtype, onSelect, onConti
                   <h3 className={`text-[16px] font-black leading-tight ${isSelected ? 'text-[#7c3aed]' : 'text-gray-900'}`}>
                     {t(opt.title)}
                   </h3>
-                  <span
+                  {opt.badge && <span
                     className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
                       opt.id === 'chain_brand'
                         ? 'text-blue-700 bg-blue-50 border-blue-200'
@@ -92,7 +100,7 @@ export default function StepRetailerSubtype({ selectedSubtype, onSelect, onConti
                     }`}
                   >
                     {t(opt.badge)}
-                  </span>
+                  </span>}
                 </div>
                 <p className="text-[12px] font-bold text-gray-700 mb-1.5">
                   {t(opt.subtitle)}

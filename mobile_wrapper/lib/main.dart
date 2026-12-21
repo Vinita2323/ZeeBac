@@ -67,10 +67,35 @@ class _ZeeBacWebViewScreenState extends State<ZeeBacWebViewScreen>
     defaultValue: 'https://zeebac.com',
   );
 
+  // Each store app opens its own section: the customer app the site root, the
+  // vendor app /vendor, the rider app /delivery. Going through the root sent
+  // the vendor and rider apps through the customer app's splash screen and
+  // logo (and then to the customer login). Null until the role is known.
+  static const MethodChannel _appChannel = MethodChannel('zeebac/app');
+  static const Map<String, String> _rolePaths = {
+    'vendor': '/vendor',
+    'delivery': '/delivery',
+  };
+  String? _startUrl;
+
+  Future<void> _resolveStartUrl() async {
+    String role = 'customer';
+    try {
+      role = (await _appChannel.invokeMethod<String>('role')) ?? 'customer';
+    } catch (_) {
+      // No channel (e.g. iOS build without flavors): behave as the customer app.
+    }
+    final base = _initialUrl.replaceAll(RegExp(r'/+$'), '');
+    final path = _rolePaths[role];
+    if (!mounted) return;
+    setState(() => _startUrl = path == null ? _initialUrl : '$base$path');
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _resolveStartUrl();
   }
 
   @override
@@ -119,9 +144,10 @@ class _ZeeBacWebViewScreenState extends State<ZeeBacWebViewScreen>
         body: SafeArea(
           child: Stack(
             children: [
+              if (_startUrl != null)
               InAppWebView(
                 initialUrlRequest: URLRequest(
-                  url: WebUri(_initialUrl),
+                  url: WebUri(_startUrl!),
                 ),
                 initialSettings: InAppWebViewSettings(
                   useShouldOverrideUrlLoading: true,
