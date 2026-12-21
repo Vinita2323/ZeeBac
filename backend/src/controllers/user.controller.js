@@ -2160,16 +2160,25 @@ const loadRewardConfig = async () => {
   return { isActive: c?.isActive !== false, milestoneInterval: interval, minScratchReward: min, maxScratchReward: max };
 };
 
+// A delivered order is a payment too: app orders never create a Transaction,
+// so without this an order-only customer was stuck at "0 payments". Only
+// DELIVERED counts — a cancelled, failed or still-unpaid order is not one.
+const rewardOrderMatch = (customerId) => ({ customerId: new mongoose.Types.ObjectId(String(customerId)), orderStatus: 'DELIVERED' });
+
 const dayKey = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: REWARD_TZ }).format(d); // YYYY-MM-DD
 
 /** Consecutive days (India time) with at least one counted payment, ending today or yesterday. */
 const computePaymentStreak = async (customerId, now = new Date()) => {
   const since = new Date(now.getTime() - 400 * 24 * 3600 * 1000);
-  const days = await Transaction.aggregate([
-    { $match: { customerId: new mongoose.Types.ObjectId(String(customerId)), status: { $in: REWARD_PAYMENT_STATUSES }, createdAt: { $gte: since } } },
-    { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt', timezone: REWARD_TZ } } } },
+  const byDay = { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt', timezone: REWARD_TZ } } } };
+  const [txDays, orderDays] = await Promise.all([
+    Transaction.aggregate([
+      { $match: { customerId: new mongoose.Types.ObjectId(String(customerId)), status: { $in: REWARD_PAYMENT_STATUSES }, createdAt: { $gte: since } } },
+      byDay,
+    ]),
+    Order.aggregate([{ $match: { ...rewardOrderMatch(customerId), createdAt: { $gte: since } } }, byDay]),
   ]);
-  const set = new Set(days.map((d) => d._id));
+  const set = new Set([...txDays, ...orderDays].map((d) => d._id));
   const today = dayKey(now);
   const yesterday = dayKey(new Date(now.getTime() - 24 * 3600 * 1000));
   // A streak is still alive until the end of the day after the last payment.
@@ -2184,10 +2193,12 @@ const computePaymentStreak = async (customerId, now = new Date()) => {
 
 export const getRewardProgress = async (userId, config) => {
   const cfg = config || (await loadRewardConfig());
-  const [user, paymentsCount] = await Promise.all([
+  const [user, txCount, orderCount] = await Promise.all([
     User.findById(userId).select('scratchCardsClaimed').lean(),
     Transaction.countDocuments({ customerId: userId, status: { $in: REWARD_PAYMENT_STATUSES } }),
+    Order.countDocuments(rewardOrderMatch(userId)),
   ]);
+  const paymentsCount = txCount + orderCount;
   const claimed = Math.max(0, Number(user?.scratchCardsClaimed) || 0);
   const unlocked = Math.floor(paymentsCount / cfg.milestoneInterval);
   const inCycle = paymentsCount % cfg.milestoneInterval;

@@ -6,6 +6,7 @@ import Vendor from '../models/Vendor.js';
 import Transaction from '../models/Transaction.js';
 import RewardConfig from '../models/RewardConfig.js';
 import Wallet from '../models/Wallet.js';
+import Order from '../models/Order.js';
 import WalletTransaction from '../models/WalletTransaction.js';
 import { claimScratchCard, getRewardData } from './user.controller.js';
 
@@ -39,6 +40,22 @@ const setup = async (cfg = {}) => {
 };
 
 describe('scratch cards', () => {
+  it('a delivered app order counts as a payment; cancelled and unpaid ones do not', async () => {
+    const { customer, vendor } = await setup();
+    const base = { customerId: customer._id, vendorId: vendor._id, createdAt: new Date(), updatedAt: new Date() };
+    await Order.collection.insertMany([
+      { ...base, orderId: 'ZBC-RW1', orderStatus: 'DELIVERED', paymentStatus: 'PAID' },
+      { ...base, orderId: 'ZBC-RW2', orderStatus: 'CANCELLED', paymentStatus: 'PAID' },
+      { ...base, orderId: 'ZBC-RW3', orderStatus: 'PLACED', paymentStatus: 'PENDING' },
+    ]);
+    let r = await call(getRewardData, customer._id);
+    expect(r.body.data.progress).toMatchObject({ paymentsCount: 1, availableCards: 0 });
+    expect(r.body.data.streak.days).toBe(1);
+    await Order.collection.insertOne({ ...base, orderId: 'ZBC-RW4', orderStatus: 'DELIVERED', paymentStatus: 'PAID' });
+    r = await call(getRewardData, customer._id);
+    expect(r.body.data.progress).toMatchObject({ paymentsCount: 2, availableCards: 1 });
+  });
+
   it('only approved payments count, and the server reports progress', async () => {
     const { customer, vendor } = await setup();
     await pay(customer, vendor);
