@@ -2531,7 +2531,7 @@ export const adminAssignDeliveryOrder = async (req, res) => {
       safeSocketEmit(room, 'delivery:assigned', { orderId: order.orderId, message: `Admin assigned you order #${order.orderId} from ${order.storeName}` });
     }
 
-    notifyRider({ riderId: rider._id, type: 'rider_order', title: `New order assigned: #${order.orderId}`, message: `Pick up from ${order.storeName || 'the store'}${order.deliveryAddress?.city ? ` and deliver in ${order.deliveryAddress.city}` : ''}. Open the dashboard to start.`, referenceId: order._id, referenceType: 'Order', data: { orderId: order.orderId } });
+    notifyRider({ riderId: rider._id, type: 'rider_order', title: `New order assigned: #${order.orderId}`, message: `Pick up from ${order.storeName || 'the store'}${order.deliveryAddress?.city ? ` and deliver in ${order.deliveryAddress.city}` : ''}. Open the dashboard to start.`, referenceId: order._id, referenceType: 'Order', data: { orderId: order.orderId, kind: 'RIDER_ORDER_ASSIGNED', tag: `zeebac-delivery-order-${order.orderId}` } });
     logger.info(`[Admin] Order ${order.orderId} manually assigned to ${rider.name}`);
 
     return res.status(200).json({

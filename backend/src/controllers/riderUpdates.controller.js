@@ -202,7 +202,9 @@ export const saveRiderFcmToken = async (req, res) => {
   try {
     const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
     if (!token || token.length < 20 || token.length > 4096) return res.status(400).json({ success: false, message: 'Invalid device token' });
-    await saveDeviceToken(DeliveryPartner, req.user.id, token);
+    if (!(await saveDeviceToken(DeliveryPartner, req.user.id, token))) {
+      return res.status(400).json({ success: false, message: 'Invalid device token' });
+    }
     res.json({ success: true, message: 'Push notifications enabled on this device' });
   } catch (err) {
     logger.error(`saveRiderFcmToken: ${err.message}`);

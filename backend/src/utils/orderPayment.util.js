@@ -70,15 +70,29 @@ export const announcePaidOrder = async (order) => {
   } catch (err) {
     logger.warn(`[OrderPayment] socket announce skipped: ${err.message}`);
   }
-  sendNotification({
-    recipientId: order.vendorId,
-    recipientType: 'vendor',
-    type: 'credit',
-    title: 'New Paid Order Received! 🔔',
-    message: `Order #${order.orderId} paid online (₹${order.finalPayableAmount}). Please accept and prepare.`,
-    referenceId: order._id,
-    referenceType: 'Order',
-  }).catch(() => {});
+  // Razorpay-paid orders sent this with no device tokens and no ring kind, so
+  // a store with the app closed never got a push for them — only the in-app
+  // bell. sendNotification does not look the tokens up itself.
+  Vendor.findById(order.vendorId).select('fcmTokens').lean()
+    .then((payee) => sendNotification({
+      recipientId: order.vendorId,
+      recipientType: 'vendor',
+      fcmTokens: payee?.fcmTokens || [],
+      type: 'credit',
+      title: 'New Paid Order Received! 🔔',
+      message: `Order #${order.orderId} paid online (₹${order.finalPayableAmount}). Please accept and prepare.`,
+      referenceId: order._id,
+      referenceType: 'Order',
+      url: `/vendor/orders/${order.orderId}`,
+      data: {
+        orderId: String(order.orderId),
+        role: 'vendor',
+        kind: 'NEW_ORDER',
+        amount: String(order.finalPayableAmount || ''),
+        tag: `zeebac-new-order-${order.orderId}`,
+      },
+    }))
+    .catch(() => {});
 };
 
 /**

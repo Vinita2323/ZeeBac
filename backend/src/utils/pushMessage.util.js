@@ -10,10 +10,24 @@ const MAX_DEVICES = 10;
 // refreshed the installation id stays, so two tokens sharing it are one phone.
 const deviceOf = (token) => String(token).split(':')[0];
 
+/**
+ * Shape check for an FCM registration token ("<installation id>:<secret>").
+ * The app once saved its login JWT (eyJ…) in place of a device token; that can
+ * never receive a push and made Firebase reject the request as invalid.
+ */
+export const isLikelyFcmToken = (raw) => {
+  const t = typeof raw === 'string' ? raw.trim() : '';
+  if (!t || t.length > 4096) return false;
+  // A JWT (login token) is "eyJ…" in three dot-separated parts. FCM tokens
+  // never contain dots.
+  if (/^eyJ/.test(t) || t.includes('.')) return false;
+  return true;
+};
+
 /** Drop repeated tokens and older tokens of the same device (newest is last). */
 export const uniqueDeviceTokens = (tokens) => {
   const byDevice = new Map();
-  for (const token of tokens || []) if (token) byDevice.set(deviceOf(token), token);
+  for (const token of tokens || []) if (token && isLikelyFcmToken(token)) byDevice.set(deviceOf(token), token);
   return [...byDevice.values()];
 };
 
@@ -34,7 +48,8 @@ export const uniqueDeviceTokens = (tokens) => {
  */
 export const RING_CHANNEL_ID = 'zeebac_new_orders';
 export const RING_SOUND = 'order_ring';
-const RINGING_KINDS = new Set(['NEW_ORDER', 'NEW_DELIVERY_ORDER']);
+// RIDER_ORDER_ASSIGNED: an admin handed this rider an order — they must act on it.
+const RINGING_KINDS = new Set(['NEW_ORDER', 'NEW_DELIVERY_ORDER', 'RIDER_ORDER_ASSIGNED']);
 export const isRingingPush = (data = {}) => RINGING_KINDS.has(data.kind);
 
 export const buildPushMessage = ({ tokens, title, body, data = {}, android = {}, ring = isRingingPush(data) }) => ({
@@ -79,6 +94,7 @@ export const buildPushMessage = ({ tokens, title, body, data = {}, android = {},
  */
 export const saveDeviceToken = async (Model, accountId, rawToken) => {
   const token = String(rawToken).trim();
+  if (!isLikelyFcmToken(token)) return false;
   const _id = new mongoose.Types.ObjectId(String(accountId));
   const now = { $ifNull: ['$fcmTokens', []] };
   await Model.collection.updateMany({ _id: { $ne: _id }, fcmTokens: token }, { $pull: { fcmTokens: token } });
@@ -100,4 +116,5 @@ export const saveDeviceToken = async (Model, accountId, rawToken) => {
       },
     },
   }]);
+  return true;
 };

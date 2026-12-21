@@ -7,6 +7,11 @@ import { sendPushToTokens } from '../services/notification.service.js';
 // are switched OFFLINE automatically — unless they are on an active delivery.
 export const RIDER_INACTIVE_MS = Number(process.env.RIDER_INACTIVE_MINUTES || 10) * 60 * 1000;
 const SWEEP_INTERVAL_MS = 2 * 60 * 1000;
+// A rider who has push turned on can still be reached with the app closed —
+// the order offer rings their phone. Taking them offline after 10 minutes of
+// no app activity meant a closed app stopped getting order pushes almost at
+// once. They stay online this long instead (or until they go offline).
+export const RIDER_PUSH_INACTIVE_MS = Number(process.env.RIDER_PUSH_INACTIVE_HOURS || 12) * 60 * 60 * 1000;
 
 /** Cheap heartbeat — records that the rider app is alive. Never throws. */
 export const touchRiderLastSeen = (riderId) =>
@@ -83,17 +88,24 @@ export const emitNewDeliveryOrderToOnlineRiders = async (payload) => {
 
 /** Switch inactive riders offline. Returns number of riders updated. */
 export const sweepInactiveRiders = async (now = new Date()) => {
-  const cutoff = new Date(now.getTime() - RIDER_INACTIVE_MS);
+  const idleSince = (cutoff) => ({
+    $or: [
+      { lastSeenAt: { $lt: cutoff } },
+      // Riders who were online before lastSeenAt existed: fall back to last document update
+      { lastSeenAt: { $exists: false }, updatedAt: { $lt: cutoff } },
+      { lastSeenAt: null, updatedAt: { $lt: cutoff } },
+    ],
+  });
+  const hasPush = { 'fcmTokens.0': { $exists: true } };
+  const noPush = { 'fcmTokens.0': { $exists: false } };
   const filter = {
     isOnline: true,
     $and: [
       { $or: [{ activeOrderId: null }, { activeOrderId: { $exists: false } }] },
       {
         $or: [
-          { lastSeenAt: { $lt: cutoff } },
-          // Riders who were online before lastSeenAt existed: fall back to last document update
-          { lastSeenAt: { $exists: false }, updatedAt: { $lt: cutoff } },
-          { lastSeenAt: null, updatedAt: { $lt: cutoff } },
+          { $and: [noPush, idleSince(new Date(now.getTime() - RIDER_INACTIVE_MS))] },
+          { $and: [hasPush, idleSince(new Date(now.getTime() - RIDER_PUSH_INACTIVE_MS))] },
         ],
       },
     ],
