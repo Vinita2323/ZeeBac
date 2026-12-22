@@ -1,4 +1,5 @@
 import Referral from '../models/Referral.js';
+import { recordReferralSignup } from '../utils/referral.util.js';
 import { generateZeebacId } from './signup.controller.js';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
@@ -225,19 +226,9 @@ export const customerLogin = async (req, res) => {
       });
 
       if (referrerDoc) {
-        try {
-          await Referral.create({
-            referrerId: referrerDoc._id,
-            referrerCode: cleanReferralCode,
-            referrerName: referrerDoc.name,
-            referredUserId: user._id,
-            referredPhone: user.phone,
-            status: 'Signed Up'
-          });
-          logger.info(`[customerLogin] Referral created for ${user.phone} by ${referrerDoc.phone}`);
-        } catch (refErr) {
-          logger.warn(`[customerLogin] Referral tracking error: ${refErr.message}`);
-        }
+        // Honours the admin's on/off switch and per-person limit; never throws.
+        const ref = await recordReferralSignup({ referrerDoc, referralCode: cleanReferralCode, user });
+        if (ref) logger.info(`[customerLogin] Referral created for ${user.phone} by ${referrerDoc.phone}`);
       }
       logger.info(`[customerLogin] Account created for new customer: ${phone} (${zeebacId})`);
 

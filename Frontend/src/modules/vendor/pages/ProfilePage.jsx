@@ -18,11 +18,6 @@ import { isFoodSector, isManufacturerOrWholesaler } from '../../../utils/vendorS
 import StoreStoriesModal from '../components/StoreStoriesModal';
 import VendorLoanModal from '../components/VendorLoanModal';
 import VendorPayLaterModal from '../components/VendorPayLaterModal';
-import {
-  getBiometricSupportStatus,
-  describeBiometricUnsupportedReason,
-  registerBiometricCredential,
-} from '../../../utils/biometric.util';
 import { playNotificationChime, speakVoice } from '../../../utils/voiceUtils';
 
 import useSupportConfig, { toTelHref, toWhatsAppHref } from '../../../hooks/useSupportConfig';
@@ -120,10 +115,7 @@ export default function ProfilePage({ openDocs = false }) {
   const [showLoanModal, setShowLoanModal] = useState(false);
   const [showPayLaterModal, setShowPayLaterModal] = useState(false);
 
-  // Biometrics & PIN States
-  const [biometrics, setBiometrics] = useState(currentUser?.security?.biometricEnabled || false);
-  const [biometricSupport, setBiometricSupport] = useState({ checked: false, supported: true });
-  const [securityToast, setSecurityToast] = useState('');
+  // Security PIN state
   const [pinInput, setPinInput] = useState('');
   const [isSavingPin, setIsSavingPin] = useState(false);
 
@@ -269,11 +261,6 @@ export default function ProfilePage({ openDocs = false }) {
     };
 
     loadProfileData();
-
-    // Check biometric device capabilities
-    getBiometricSupportStatus().then((status) => {
-      if (isMounted) setBiometricSupport({ checked: true, ...status });
-    });
 
     return () => {
       isMounted = false;
@@ -519,56 +506,6 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
     playNotificationChime('incoming');
     speakVoice('Zeebac order notification test sound');
     toast.success('Playing test order alert!');
-  };
-
-  // Biometric Enrollment
-  const handleToggleBiometrics = async (e) => {
-    const shouldEnable = e.target.checked;
-    setSecurityToast('');
-
-    if (shouldEnable) {
-      try {
-        const status = await getBiometricSupportStatus();
-        if (!status.supported) {
-          setBiometrics(false);
-          toast.error(`⚠️ ${describeBiometricUnsupportedReason(status.reason, status.detail)}`);
-          return;
-        }
-
-        const bioRes = await registerBiometricCredential(currentUser);
-        if (bioRes.success) {
-          await VendorAPI.toggleBiometricSecurity(true, bioRes.credentialId);
-          updateProfileStore({
-            security: {
-              ...useAuthStore.getState().currentUser?.security,
-              biometricEnabled: true,
-              biometricCredentialId: bioRes.credentialId,
-            },
-          });
-          setBiometrics(true);
-          toast.success('Fingerprint / Biometric lock enabled!');
-        } else {
-          toast.error(bioRes.error || 'Biometric setup cancelled');
-          setBiometrics(false);
-        }
-      } catch (err) {
-        toast.error('Failed to setup biometrics');
-        setBiometrics(false);
-      }
-    } else {
-      try {
-        const res = await VendorAPI.toggleBiometricSecurity(false);
-        if (res.success) {
-          updateProfileStore({
-            security: { ...useAuthStore.getState().currentUser?.security, biometricEnabled: false },
-          });
-          setBiometrics(false);
-          toast.success('Biometric lock disabled');
-        }
-      } catch (err) {
-        toast.error('Failed to disable biometrics');
-      }
-    }
   };
 
   // Save 4-Digit Security PIN
@@ -906,7 +843,7 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
             </span>
           </button>
 
-          {/* 7. Security & Biometrics */}
+          {/* 7. Security PIN */}
           <button
             type="button"
             onClick={() => setShowSecurityModal(true)}
@@ -917,7 +854,7 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
                 <span className="material-symbols-outlined text-[18px]">security</span>
               </div>
               <span className="text-[13px] font-bold text-slate-800 group-hover:text-purple-700 transition-colors truncate">
-                {t('Security & Biometrics')}
+                {t('Security & App Lock')}
               </span>
             </div>
             <span className="material-symbols-outlined text-[18px] text-slate-400 group-hover:translate-x-0.5 transition-transform">
@@ -1502,7 +1439,7 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
           <div className="bg-white rounded-3xl max-w-sm w-full p-5 shadow-2xl space-y-4 text-left max-h-[90dvh] overflow-y-auto overscroll-contain">
             <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
               <div className="flex items-center gap-2">
-                <span className="material-symbols-outlined text-violet-600 text-[22px]">fingerprint</span>
+                <span className="material-symbols-outlined text-violet-600 text-[22px]">lock</span>
                 <h3 className="font-display font-black text-[15px] text-slate-900">
                   Security & App Lock
                 </h3>
@@ -1515,20 +1452,7 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
               </button>
             </div>
 
-            <label className="flex items-center justify-between p-3.5 rounded-2xl bg-violet-50/70 border border-violet-200/80 cursor-pointer">
-              <div className="pr-2">
-                <p className="text-[12.5px] font-bold text-slate-900">Biometric / Fingerprint</p>
-                <p className="text-[10.5px] text-slate-500">Fast authentication for payouts & refunds</p>
-              </div>
-              <input
-                type="checkbox"
-                checked={biometrics}
-                onChange={handleToggleBiometrics}
-                className="w-5 h-5 accent-primary cursor-pointer"
-              />
-            </label>
-
-            <form onSubmit={handleSavePin} className="space-y-3 pt-1 border-t border-slate-100">
+            <form onSubmit={handleSavePin} className="space-y-3 pt-1">
               <div>
                 <label className="text-[11px] font-bold text-slate-700 block mb-1">Set 4-Digit Security PIN</label>
                 <input

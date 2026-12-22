@@ -1,6 +1,110 @@
 import { useState, useEffect } from 'react';
 import { AdminAPI } from '../../../services/api';
 
+const FIELDS = [
+  { key: 'referralReward', label: 'Referrer reward (₹)', hint: 'Paid to the person who shared their code.' },
+  { key: 'refereeReward', label: 'New user (referee) reward (₹)', hint: 'Paid to the friend who joined with the code.' },
+  { key: 'referralMinOrderAmount', label: 'Minimum order value (₹)', hint: "The friend's qualifying order must be at least this. 0 = any amount." },
+  { key: 'referralMaxPerReferrer', label: 'Max rewarded referrals per person', hint: '0 = no limit.' },
+];
+
+/** Refer & earn settings: saved to the reward config and used live by signups and payouts. */
+function ReferralSettingsCard() {
+  const [form, setForm] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState('');
+
+  useEffect(() => {
+    AdminAPI.getRewardConfig()
+      .then((res) => {
+        const c = res?.data || {};
+        setForm({
+          referralEnabled: c.referralEnabled !== false,
+          referralReward: c.referralReward ?? 150,
+          refereeReward: c.refereeReward ?? 0,
+          referralMinOrderAmount: c.referralMinOrderAmount ?? 0,
+          referralMaxPerReferrer: c.referralMaxPerReferrer ?? 0,
+        });
+      })
+      .catch(() => setMessage('Could not load referral settings.'));
+  }, []);
+
+  const save = async () => {
+    const bad = FIELDS.find((f) => !(Number(form[f.key]) >= 0));
+    if (bad) return setMessage(`${bad.label} must be 0 or more.`);
+    setSaving(true);
+    setMessage('');
+    try {
+      const res = await AdminAPI.updateRewardConfig({
+        referralEnabled: form.referralEnabled,
+        ...Object.fromEntries(FIELDS.map((f) => [f.key, Number(form[f.key])])),
+      });
+      setMessage(res?.success ? 'Referral settings saved.' : res?.message || 'Could not save.');
+    } catch (err) {
+      setMessage(err.response?.data?.message || 'Could not save.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (!form) {
+    return (
+      <div className="bg-white border border-outline-variant/10 rounded-2xl p-5 shadow-sm text-[13px] text-on-surface-variant">
+        {message || 'Loading referral settings…'}
+      </div>
+    );
+  }
+
+  return (
+    <div className="bg-white border border-outline-variant/10 rounded-2xl p-5 shadow-sm space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="font-display text-[17px] font-black text-on-surface">Referral Settings</h2>
+          <p className="text-[12px] text-on-surface-variant mt-0.5">
+            Both rewards are paid from the admin wallet once the friend&apos;s first qualifying order is delivered and its
+            return window has closed (or on their first qualifying store bill).
+          </p>
+        </div>
+        <label className="flex items-center gap-2 text-[13px] font-bold text-on-surface cursor-pointer">
+          <input
+            type="checkbox"
+            checked={form.referralEnabled}
+            onChange={(e) => setForm({ ...form, referralEnabled: e.target.checked })}
+            className="w-4 h-4 accent-primary"
+          />
+          Referral programme {form.referralEnabled ? 'on' : 'off'}
+        </label>
+      </div>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {FIELDS.map((f) => (
+          <label key={f.key} className="block">
+            <span className="text-[12px] font-bold text-on-surface">{f.label}</span>
+            <input
+              type="number"
+              min="0"
+              value={form[f.key]}
+              onChange={(e) => setForm({ ...form, [f.key]: e.target.value })}
+              className="mt-1 w-full h-10 px-3 rounded-xl border border-outline-variant/30 bg-surface text-[14px] font-semibold outline-none focus:border-primary"
+            />
+            <span className="text-[11px] text-on-surface-variant">{f.hint}</span>
+          </label>
+        ))}
+      </div>
+      <div className="flex items-center gap-3">
+        <button
+          type="button"
+          onClick={save}
+          disabled={saving}
+          className="px-5 h-10 rounded-xl bg-primary text-white text-[13px] font-black disabled:opacity-50 cursor-pointer"
+        >
+          {saving ? 'Saving…' : 'Save Settings'}
+        </button>
+        {message && <span className="text-[12px] font-semibold text-on-surface-variant">{message}</span>}
+      </div>
+    </div>
+  );
+}
+
 export default function ReferralAnalyticsPage() {
   const [stats, setStats] = useState({
     totalReferrals: 0,
@@ -49,6 +153,8 @@ export default function ReferralAnalyticsPage() {
           <p className="text-body-md text-on-surface-variant mt-1">Track virality and referral program costs.</p>
         </div>
       </div>
+
+      <ReferralSettingsCard />
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="bg-white border border-outline-variant/10 rounded-2xl p-5 shadow-sm">

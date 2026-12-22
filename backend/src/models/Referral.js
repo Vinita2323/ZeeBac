@@ -23,9 +23,15 @@ const referralSchema = new mongoose.Schema(
       type: String,
       required: true,
     },
+    // What the referrer was paid. Set at payout from the admin setting; never
+    // defaulted, because a stored default used to override the admin's amount.
     rewardAmount: {
       type: Number,
-      default: 150,
+    },
+    // What the referred friend was paid at the same moment.
+    refereeRewardAmount: {
+      type: Number,
+      default: 0,
     },
     rewardStatus: {
       type: String,

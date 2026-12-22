@@ -31,7 +31,8 @@ export const getMyReferrals = async (req, res) => {
 
     // Fetch dynamic reward amount from Admin RewardConfig
     const config = await RewardConfig.findOne();
-    const activeRewardAmount = config?.referralReward || 150;
+    // ?? not ||: an admin-set ₹0 must stay ₹0.
+    const activeRewardAmount = Number(config?.referralReward ?? 150);
 
     // Fetch all referrals made by this user
     const referrals = await Referral.find({ referrerId: userId })
@@ -88,6 +89,10 @@ export const getMyReferrals = async (req, res) => {
       data: {
         referralCode,
         rewardAmount: activeRewardAmount,
+        // What the invited friend gets, and the rules, for the share screen.
+        refereeReward: Number(config?.refereeReward || 0),
+        referralEnabled: config?.referralEnabled !== false,
+        minOrderAmount: Number(config?.referralMinOrderAmount || 0),
         referredBy,
         stats: {
           totalInvited,

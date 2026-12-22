@@ -8,6 +8,8 @@ import Referral from '../models/Referral.js';
 import ReturnRequest from '../models/ReturnRequest.js';
 import User from '../models/User.js';
 import Wallet from '../models/Wallet.js';
+import RewardConfig from '../models/RewardConfig.js';
+import { recordReferralSignup } from './referral.util.js';
 import { REFERRAL_ORDERS_FROM, runReferralOrderSweep } from './referralOrderSweep.util.js';
 
 vi.mock('../services/notification.service.js', () => ({ sendNotification: vi.fn().mockResolvedValue(true) }));
@@ -34,8 +36,9 @@ const setup = async ({ orderStatus = 'DELIVERED', placedAt = REFERRAL_ORDERS_FRO
     riderDetails: { deliveredAt }, createdAt: placedAt, updatedAt: deliveredAt,
   });
   const balance = async () => (await Wallet.findOne({ ownerId: referrer._id, ownerType: 'User' }))?.balance || 0;
+  const friendBalance = async () => (await Wallet.findOne({ ownerId: friend._id, ownerType: 'User' }))?.balance || 0;
   const addReturn = (status) => ReturnRequest.collection.insertOne({ returnId: 'RET-1', orderId, status });
-  return { balance, addReturn };
+  return { balance, friendBalance, addReturn, referrer };
 };
 
 describe('Referral bonus on cart orders', () => {
@@ -76,5 +79,48 @@ describe('Referral bonus on cart orders', () => {
     const b = await setup({ placedAt: new Date(REFERRAL_ORDERS_FROM.getTime() - DAY) });
     await runReferralOrderSweep(after(30));
     expect(await b.balance()).toBe(0);
+  });
+});
+
+describe('Admin referral settings', () => {
+  it('pays the admin amounts to both the referrer and the new user', async () => {
+    await RewardConfig.create({ referralReward: 80, refereeReward: 40 });
+    const { balance, friendBalance } = await setup();
+    expect(await runReferralOrderSweep(after(8))).toBe(1);
+    expect(await balance()).toBe(80);
+    expect(await friendBalance()).toBe(40);
+    expect(await Referral.findOne()).toMatchObject({ rewardAmount: 80, refereeRewardAmount: 40, status: 'Converted' });
+  });
+
+  it('skips orders under the minimum order value', async () => {
+    await RewardConfig.create({ referralMinOrderAmount: 500 });
+    const { balance } = await setup();
+    await Order.collection.updateOne({}, { $set: { finalPayableAmount: 100 } });
+    await runReferralOrderSweep(after(8));
+    expect(await balance()).toBe(0);
+    await Order.collection.updateOne({}, { $set: { finalPayableAmount: 600 } });
+    await runReferralOrderSweep(after(8));
+    expect(await balance()).toBe(150);
+  });
+
+  it('pays nothing while the programme is switched off', async () => {
+    await RewardConfig.create({ referralEnabled: false });
+    const { balance } = await setup();
+    await runReferralOrderSweep(after(8));
+    expect(await balance()).toBe(0);
+  });
+
+  it('stops recording referrals once a person reaches the limit, or when switched off', async () => {
+    const cfg = await RewardConfig.create({ referralMaxPerReferrer: 1 });
+    const { referrer } = await setup(); // already has one referral
+    const next = await User.create({ zeebacId: 'ZBC-3', name: 'Nisha', phone: '8600000003', status: 'Active' });
+    expect(await recordReferralSignup({ referrerDoc: referrer, referralCode: 'RAHU1', user: next })).toBeNull();
+    cfg.referralMaxPerReferrer = 0;
+    await cfg.save();
+    expect(await recordReferralSignup({ referrerDoc: referrer, referralCode: 'RAHU1', user: next })).toBeTruthy();
+    cfg.referralEnabled = false;
+    await cfg.save();
+    const another = await User.create({ zeebacId: 'ZBC-4', name: 'Ravi', phone: '8600000004', status: 'Active' });
+    expect(await recordReferralSignup({ referrerDoc: referrer, referralCode: 'RAHU1', user: another })).toBeNull();
   });
 });

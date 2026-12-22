@@ -1630,6 +1630,11 @@ export const updateRewardConfig = async (req, res) => {
     if (minScratchReward !== undefined) config.minScratchReward = Number(minScratchReward);
     if (maxScratchReward !== undefined) config.maxScratchReward = Number(maxScratchReward);
     if (referralReward !== undefined) config.referralReward = Number(referralReward);
+    // Refer & earn settings (admin Referrals page). Amounts never below zero.
+    if (req.body.referralEnabled !== undefined) config.referralEnabled = Boolean(req.body.referralEnabled);
+    if (req.body.refereeReward !== undefined) config.refereeReward = Math.max(0, Number(req.body.refereeReward) || 0);
+    if (req.body.referralMinOrderAmount !== undefined) config.referralMinOrderAmount = Math.max(0, Number(req.body.referralMinOrderAmount) || 0);
+    if (req.body.referralMaxPerReferrer !== undefined) config.referralMaxPerReferrer = Math.max(0, Math.floor(Number(req.body.referralMaxPerReferrer) || 0));
     if (userMinWithdrawalAmount !== undefined) config.userMinWithdrawalAmount = Number(userMinWithdrawalAmount);
     if (userMaxWithdrawalAmount !== undefined) config.userMaxWithdrawalAmount = Number(userMaxWithdrawalAmount);
     if (userWithdrawalCommissionPercent !== undefined) config.userWithdrawalCommissionPercent = Number(userWithdrawalCommissionPercent);

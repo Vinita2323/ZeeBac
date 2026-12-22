@@ -48,16 +48,20 @@ export const runReferralOrderSweep = async (now = new Date()) => {
       paymentStatus: { $nin: ['FAILED', 'REFUNDED'] },
       createdAt: { $gte: REFERRAL_ORDERS_FROM },
     })
-      .select('orderId customerId orderStatus items riderDetails.deliveredAt updatedAt')
+      .select('orderId customerId orderStatus items riderDetails.deliveredAt updatedAt finalPayableAmount')
       .sort({ createdAt: 1 })
       .lean(),
     RewardConfig.findOne(),
   ]);
 
   const paidFor = new Set();
+  if (rewardConfig?.referralEnabled === false) return 0;
+  const minOrder = Number(rewardConfig?.referralMinOrderAmount || 0);
   for (const order of orders) {
     const customerKey = String(order.customerId);
     if (paidFor.has(customerKey)) continue;
+    // Below the admin's minimum order value: this one does not qualify.
+    if (minOrder > 0 && Number(order.finalPayableAmount || 0) < minOrder) continue;
     try {
       if (!(await isOrderFinalForReferral(order, { rewardConfig, now }))) continue;
       const customer = await User.findById(order.customerId);
@@ -77,6 +81,19 @@ export const runReferralOrderSweep = async (now = new Date()) => {
         referenceId: award.referralId,
         referenceType: 'Referral',
       });
+      if (award.refereeReward > 0) {
+        await sendNotification({
+          recipientId: award.refereeId,
+          recipientType: 'customer',
+          fcmTokens: customer.fcmTokens || [],
+          type: 'referral',
+          title: 'Welcome Bonus Credited!',
+          message: `₹${award.refereeReward} has been added to your wallet for joining ZeeBac with a friend's referral code.`,
+          icon: 'redeem',
+          referenceId: award.referralId,
+          referenceType: 'Referral',
+        });
+      }
     } catch (e) {
       logger.error(`[referralOrderSweep] ${order.orderId}: ${e.message}`);
     }

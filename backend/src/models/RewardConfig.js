@@ -19,10 +19,22 @@ const rewardConfigSchema = new mongoose.Schema({
   maxUnpaidOrderDues: { type: Number, default: 300, min: 0 },
   // Set once the default subscription tiers have been created; admins own the list after that
   subscriptionPlansSeeded: { type: Boolean, default: false },
+  // ── Refer & earn (admin Referrals page) ──
+  // Switch the whole programme on or off. Off: no new referral is recorded and
+  // no bonus is paid.
+  referralEnabled: { type: Boolean, default: true },
+  // Paid to the person who shared their code (the referrer).
   referralReward: {
     type: Number,
     default: 150,
+    min: 0,
   },
+  // Paid to the friend who signed up with the code (the referee), at the same moment.
+  refereeReward: { type: Number, default: 0, min: 0 },
+  // The friend's qualifying order / bill must be at least this much (0 = any amount).
+  referralMinOrderAmount: { type: Number, default: 0, min: 0 },
+  // Most friends one person can earn a bonus for (0 = no limit).
+  referralMaxPerReferrer: { type: Number, default: 0, min: 0 },
   userMinWithdrawalAmount: {
     type: Number,
     default: 250,

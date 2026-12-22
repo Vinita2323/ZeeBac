@@ -13,10 +13,52 @@ import logger from './logger.js';
 export const claimFirstPurchaseReferralBonus = async ({ session, customer }) => {
   if (!customer?.referredBy) return null;
 
-  const txnCount = await Transaction.countDocuments({ customerId: customer._id }).session(session || null);
-  if (txnCount !== 1) return null;
+  // The first transaction that meets the admin's minimum amount earns it. With
+  // no minimum, that is simply the first transaction.
+  const config = await RewardConfig.findOne().session(session || null);
+  const min = Number(config?.referralMinOrderAmount || 0);
+  const filter = { customerId: customer._id, ...(min > 0 ? { amount: { $gte: min } } : {}) };
+  const qualifying = await Transaction.countDocuments(filter).session(session || null);
+  if (qualifying !== 1) return null;
+  if (min > 0) {
+    // ...and it must be the one just recorded, not an older one.
+    const latest = await Transaction.findOne({ customerId: customer._id }).sort({ createdAt: -1 }).select('amount').session(session || null);
+    if (!(Number(latest?.amount) >= min)) return null;
+  }
 
   return payReferralBonus({ session, customer });
+};
+
+/**
+ * Record that `user` signed up with `referrerDoc`'s code, if the programme is
+ * on and the referrer still has room under the admin's per-person limit.
+ * Never throws: a referral problem must not fail a signup.
+ */
+export const recordReferralSignup = async ({ referrerDoc, referralCode, user }) => {
+  if (!referrerDoc || !user) return null;
+  try {
+    const config = await RewardConfig.findOne();
+    if (config?.referralEnabled === false) return null;
+    const max = Number(config?.referralMaxPerReferrer || 0);
+    if (max > 0) {
+      const used = await Referral.countDocuments({ referrerId: referrerDoc._id, status: { $in: ['Signed Up', 'Converted'] } });
+      if (used >= max) {
+        logger.info(`[referral] ${referrerDoc._id} reached the limit of ${max} referrals; ${user.phone} not counted`);
+        return null;
+      }
+    }
+    return await Referral.create({
+      referrerId: referrerDoc._id,
+      referrerCode: referralCode,
+      referrerName: referrerDoc.name,
+      referredUserId: user._id,
+      referredPhone: user.phone,
+      status: 'Signed Up',
+    });
+  } catch (err) {
+    logger.warn(`[referral] tracking error for ${user.phone}: ${err.message}`);
+    return null;
+  }
 };
 
 // Pays the bonus for inviting `customer`, at most once however many callers try.
@@ -46,17 +88,22 @@ export const payReferralBonus = async ({ session, customer }) => {
   }
 
   const config = await RewardConfig.findOne().session(session || null);
-  const rewardAmount = pending.rewardAmount || config?.referralReward || 150;
+  // The programme can be switched off by admin; nothing is paid while it is.
+  if (config?.referralEnabled === false) return null;
+  // Amounts come from the admin's current settings at the moment it is earned.
+  const rewardAmount = Math.max(0, Number(config?.referralReward ?? 150));
+  const refereeReward = Math.max(0, Number(config?.refereeReward || 0));
 
   // ── Atomic status claim: only ONE caller can move 'Signed Up' -> 'Converted' ──
   const referral = await Referral.findOneAndUpdate(
     { _id: pending._id, status: 'Signed Up', rewardStatus: { $ne: 'Credited' } },
-    { $set: { status: 'Converted', rewardStatus: 'Credited', rewardCreditedAt: new Date(), rewardAmount } },
+    { $set: { status: 'Converted', rewardStatus: 'Credited', rewardCreditedAt: new Date(), rewardAmount, refereeRewardAmount: refereeReward } },
     { session: session || undefined, new: true }
   );
   if (!referral) return null; // another request already claimed it
 
   try {
+    if (rewardAmount > 0) {
     // 1. Debit Admin Platform Wallet (errors propagate so the session aborts — no one-sided entries)
     await debitWallet({
       session,
@@ -83,6 +130,34 @@ export const payReferralBonus = async ({ session, customer }) => {
       referenceType: 'Referral',
       idempotencyKey: `referral_bonus_${referral._id}`,
     });
+    }
+
+    // 3. The referred friend's own bonus, also funded by the admin wallet.
+    if (refereeReward > 0) {
+      await debitWallet({
+        session,
+        ownerId: adminUser._id,
+        ownerType: 'Admin',
+        amount: refereeReward,
+        category: 'referral_bonus',
+        description: `Referral welcome bonus to ${customer.name || 'Customer'} (joined with ${referrer.name || 'a friend'}'s code)`,
+        referenceId: referral._id,
+        referenceType: 'Referral',
+        allowNegativeBalance: true,
+      });
+      await creditWallet({
+        session,
+        ownerId: customer._id,
+        ownerType: 'User',
+        ownerZeebacId: customer.zeebacId,
+        amount: refereeReward,
+        category: 'referral_bonus',
+        description: `Welcome bonus for joining with ${referrer.name || 'a friend'}'s referral code`,
+        referenceId: referral._id,
+        referenceType: 'Referral',
+        idempotencyKey: `referee_bonus_${referral._id}`,
+      });
+    }
   } catch (err) {
     logger.error(`[Referral Payout] Payout failed for referral ${referral._id}: ${err.message}`);
     if (!session) {
@@ -102,6 +177,8 @@ export const payReferralBonus = async ({ session, customer }) => {
     referrerId: referrer._id,
     referrerFcmTokens: referrer.fcmTokens || [],
     rewardAmount,
+    refereeReward,
+    refereeId: customer._id,
     customerName: customer.name,
   };
 };

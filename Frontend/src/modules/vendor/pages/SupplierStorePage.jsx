@@ -127,7 +127,7 @@ export default function SupplierStorePage() {
     }
     setIsConfirming(true);
     try {
-      const res = await B2BAPI.verifyAndTransfer(placedOrder.invoice._id, {
+      const res = await B2BAPI.verifyAndTransferStock(placedOrder.invoice._id, {
         paymentMethod: 'UPI_INTENT',
         utr: clean,
       });

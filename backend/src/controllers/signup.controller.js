@@ -1,4 +1,5 @@
 import User from '../models/User.js';
+import { recordReferralSignup } from '../utils/referral.util.js';
 import Vendor from '../models/Vendor.js';
 import Referral from '../models/Referral.js';
 import CashbackRule from '../models/CashbackRule.js';
@@ -97,15 +98,9 @@ export const customerSignup = async (req, res) => {
 
     // 4.5 Create Referral Document if referred
     if (referrerDoc) {
-      await Referral.create({
-        referrerId: referrerDoc._id,
-        referrerCode: cleanReferralCode,
-        referrerName: referrerDoc.name,
-        referredUserId: user._id,
-        referredPhone: user.phone,
-        status: 'Signed Up'
-      });
-      logger.info(`[customerSignup] Referral created for ${user.phone} by ${referrerDoc.phone}`);
+      // Honours the admin's on/off switch and per-person limit; never throws.
+      const ref = await recordReferralSignup({ referrerDoc, referralCode: cleanReferralCode, user });
+      if (ref) logger.info(`[customerSignup] Referral created for ${user.phone} by ${referrerDoc.phone}`);
     }
 
     // 5. Generate tokens
