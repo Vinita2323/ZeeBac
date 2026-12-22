@@ -44,9 +44,12 @@ const playErrorBuzz = () => {
   } catch (_) {}
 };
 
-export default function DarkStorePickerModal({ isOpen, onClose, order, onOrderUpdated }) {
-  if (!isOpen || !order) return null;
+export default function DarkStorePickerModal(props) {
+  if (!props.isOpen || !props.order) return null;
+  return <DarkStorePickerModalContent key={props.order._id || props.order.orderId} {...props} />;
+}
 
+function DarkStorePickerModalContent({ onClose, order, onOrderUpdated }) {
   // Tote / Bag ID
   const [toteNumber, setToteNumber] = useState(
     order.toteNumber || `TOTE-${String(order.orderId || '').replace(/\D/g, '').slice(-3) || '01'}`
@@ -85,7 +88,6 @@ export default function DarkStorePickerModal({ isOpen, onClose, order, onOrderUp
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isFinishing, setIsFinishing] = useState(false);
-  const [showCompletionCelebration, setShowCompletionCelebration] = useState(false);
 
   // Start picking session on mount if not already started
   useEffect(() => {
@@ -176,9 +178,6 @@ export default function DarkStorePickerModal({ isOpen, onClose, order, onOrderUp
         const nextUnpickedIndex = updatedList.findIndex((i) => !i.picked);
         if (nextUnpickedIndex >= 0) {
           setActiveItemIndex(nextUnpickedIndex);
-        } else {
-          // All items picked!
-          setShowCompletionCelebration(true);
         }
       } else {
         playErrorBuzz();
@@ -218,45 +217,52 @@ export default function DarkStorePickerModal({ isOpen, onClose, order, onOrderUp
   };
 
   return createPortal(
-    <div className="fixed inset-0 z-[200] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-2 sm:p-4 animate-fade-in text-left">
-      <div className="bg-white rounded-3xl max-w-lg w-full max-h-[92vh] flex flex-col shadow-2xl border border-slate-100 overflow-hidden">
+    <div className="fixed inset-0 z-[200] bg-slate-950/75 sm:backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in text-left">
+      <div className="bg-[#f6f7fb] sm:bg-white w-full h-[100dvh] sm:h-auto sm:max-h-[92vh] sm:max-w-lg rounded-none sm:rounded-3xl flex flex-col shadow-2xl sm:border sm:border-slate-200/80 overflow-hidden">
         {/* ── TOP HEADER (Dark Store WMS Picker Station Bar) ── */}
-        <div className="bg-gradient-to-r from-purple-900 via-indigo-950 to-purple-900 text-white p-4 shrink-0 shadow-sm">
-          <div className="flex items-center justify-between pb-2 border-b border-white/10">
-            <div className="flex items-center gap-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping"></span>
-              <span className="text-[11px] font-black uppercase tracking-wider text-emerald-300">
+        <div className="bg-gradient-to-br from-[#2e1065] via-[#3b0764] to-[#1e1b4b] text-white px-4 pt-3.5 pb-3.5 shrink-0 shadow-md">
+          {/* Row 1: Mode Status + Close */}
+          <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-white/10">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="relative flex h-2 w-2 shrink-0">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-400"></span>
+              </span>
+              <span className="text-[10.5px] font-black uppercase tracking-[0.12em] text-emerald-300 whitespace-nowrap truncate">
                 Dark Store Picker Mode
               </span>
             </div>
             <button
               type="button"
               onClick={onClose}
-              className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer transition-colors"
+              aria-label="Close picker"
+              className="w-8 h-8 rounded-full bg-white/12 hover:bg-white/22 text-white flex items-center justify-center cursor-pointer active:scale-95 transition-all shrink-0"
             >
               <span className="material-symbols-outlined text-[18px]">close</span>
             </button>
           </div>
 
-          <div className="flex items-center justify-between pt-3">
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="font-display font-black text-lg text-white">Order #{order.orderId}</h3>
-                <span className="text-[10px] bg-white/20 px-2 py-0.5 rounded-full font-bold">
-                  {totalCount} Items
-                </span>
-              </div>
-              <p className="text-[11px] text-purple-200">
-                Customer: <span className="font-semibold text-white">{order.customerName}</span>
+          {/* Row 2: Order Info + Pick Timer */}
+          <div className="flex items-center justify-between gap-3 pt-3">
+            <div className="min-w-0 flex-1">
+              <h3 className="font-display font-black text-[17px] sm:text-lg leading-tight tracking-tight text-white truncate">
+                Order #{order.orderId}
+              </h3>
+              <p className="text-[12px] text-purple-200 mt-0.5 truncate">
+                <span className="font-semibold text-white">{order.customerName || 'Customer'}</span>
+                <span className="mx-1.5 text-purple-300/60">•</span>
+                <span>{totalCount} {totalCount === 1 ? 'item' : 'items'}</span>
               </p>
             </div>
 
-            {/* SLA Pick Timer Countdown */}
-            <div className="bg-black/40 border border-white/20 rounded-2xl px-3.5 py-1.5 text-center shrink-0">
-              <div className="text-[9.5px] uppercase tracking-wider text-purple-300 font-bold">Pick Timer</div>
+            {/* SLA Pick Timer Chip */}
+            <div className="bg-black/30 border border-white/15 rounded-xl px-3 py-1.5 text-center shrink-0 min-w-[78px]">
+              <div className="text-[9px] uppercase tracking-[0.1em] text-purple-200 font-bold leading-none">
+                Pick Timer
+              </div>
               <div
-                className={`font-mono font-black text-lg leading-tight ${
-                  secondsElapsed > 120 ? 'text-rose-400 animate-pulse' : 'text-emerald-400'
+                className={`font-mono font-black text-[16px] leading-tight tabular-nums mt-0.5 ${
+                  secondsElapsed > 120 ? 'text-rose-400 animate-pulse' : 'text-emerald-300'
                 }`}
               >
                 {formatTimer(secondsElapsed)}
@@ -264,37 +270,50 @@ export default function DarkStorePickerModal({ isOpen, onClose, order, onOrderUp
             </div>
           </div>
 
-          {/* Tote / Basket ID Pill */}
-          <div className="mt-3 pt-2.5 border-t border-white/10 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="material-symbols-outlined text-[16px] text-amber-300">shopping_basket</span>
-              <span className="text-xs text-purple-200 font-medium">Assigned Tote / Bag:</span>
+          {/* Row 3: Tote Pill + Pick Progress */}
+          <div className="mt-3 pt-2.5 border-t border-white/10 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
               {isEditingTote ? (
-                <input
-                  type="text"
-                  value={toteNumber}
-                  onChange={(e) => setToteNumber(e.target.value)}
-                  onBlur={() => setIsEditingTote(false)}
-                  autoFocus
-                  className="bg-white/20 text-white font-mono font-bold text-xs px-2 py-0.5 rounded border border-white/30 focus:outline-none"
-                />
+                <div className="flex items-center gap-1.5 bg-white/15 border border-white/30 rounded-lg px-2 py-1">
+                  <span className="material-symbols-outlined text-[14px] text-amber-300 shrink-0">shopping_basket</span>
+                  <input
+                    type="text"
+                    value={toteNumber}
+                    onChange={(e) => setToteNumber(e.target.value)}
+                    onBlur={() => setIsEditingTote(false)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') setIsEditingTote(false);
+                    }}
+                    autoFocus
+                    className="w-28 bg-transparent text-white font-mono font-bold text-[11.5px] focus:outline-none"
+                  />
+                </div>
               ) : (
-                <span
+                <button
+                  type="button"
                   onClick={() => setIsEditingTote(true)}
-                  className="bg-amber-400 text-slate-950 font-mono font-black text-xs px-2 py-0.5 rounded-md cursor-pointer hover:bg-amber-300 transition-colors shadow-2xs"
-                  title="Click to edit Tote ID"
+                  className="inline-flex items-center gap-1.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-mono font-black text-[11px] px-2.5 py-1 rounded-lg cursor-pointer active:scale-95 transition-all shadow-2xs whitespace-nowrap shrink-0"
+                  title="Tap to edit Tote ID"
                 >
-                  {toteNumber} ✏️
-                </span>
+                  <span className="material-symbols-outlined text-[14px]">shopping_basket</span>
+                  <span>{toteNumber}</span>
+                  <span className="material-symbols-outlined text-[12px] opacity-70">edit</span>
+                </button>
               )}
             </div>
-            <div className="text-xs font-bold text-emerald-300 font-mono">
-              {pickedCount}/{totalCount} Picked ({progressPercent}%)
+
+            <div className="flex items-center gap-1.5 text-[11.5px] whitespace-nowrap shrink-0">
+              <span className="font-semibold text-purple-100">
+                {pickedCount}/{totalCount} picked
+              </span>
+              <span className="font-mono font-black text-emerald-300 tabular-nums">
+                ({progressPercent}%)
+              </span>
             </div>
           </div>
 
           {/* Progress Bar */}
-          <div className="w-full bg-white/20 h-1.5 rounded-full overflow-hidden mt-2">
+          <div className="w-full bg-white/15 h-1.5 rounded-full overflow-hidden mt-2.5">
             <div
               className="bg-emerald-400 h-full transition-all duration-300 rounded-full"
               style={{ width: `${progressPercent}%` }}
@@ -303,28 +322,30 @@ export default function DarkStorePickerModal({ isOpen, onClose, order, onOrderUp
         </div>
 
         {/* ── MAIN CONTENT AREA ── */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-4">
+        <div className="flex-1 overflow-y-auto px-3.5 sm:px-5 py-3.5 sm:py-4 space-y-3">
           {/* COMPLETION CELEBRATION VIEW */}
           {isOrderFullyPicked ? (
-            <div className="bg-emerald-50 border-2 border-emerald-300 rounded-3xl p-5 text-center space-y-3 animate-scale-up">
-              <div className="w-16 h-16 rounded-full bg-emerald-500 text-white flex items-center justify-center mx-auto shadow-md">
+            <div className="bg-white border border-emerald-200 rounded-2xl p-5 text-center space-y-3.5 shadow-sm">
+              <div className="w-16 h-16 rounded-full bg-emerald-500 text-white flex items-center justify-center mx-auto shadow-md shadow-emerald-500/25">
                 <span className="material-symbols-outlined text-[36px]">check_circle</span>
               </div>
-              <h3 className="font-display font-black text-xl text-slate-900">All Items Picked Successfully!</h3>
-              <p className="text-xs text-slate-600 max-w-sm mx-auto">
-                Completed pick route in <strong className="text-emerald-700 font-bold">{secondsElapsed} seconds</strong>. Place
-                items into Tote <strong>{toteNumber}</strong> and stage on Dispatch Counter.
-              </p>
+              <div>
+                <h3 className="font-display font-black text-xl text-slate-900">All Items Picked!</h3>
+                <p className="text-xs text-slate-600 max-w-xs mx-auto mt-1 leading-relaxed">
+                  Completed in <strong className="text-emerald-700 font-bold">{secondsElapsed}s</strong>. Place items in{' '}
+                  <strong className="font-mono text-slate-900">{toteNumber}</strong> and stage at the dispatch counter.
+                </p>
+              </div>
 
               {/* Store Pickup OTP info for rider handover */}
-              <div className="bg-white rounded-2xl p-3 border border-emerald-200 flex items-center justify-between max-w-xs mx-auto">
+              <div className="bg-emerald-50/70 rounded-xl p-3 border border-emerald-200 flex items-center justify-between gap-2 max-w-xs mx-auto">
                 <div className="text-left">
-                  <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Store Handover OTP</p>
-                  <p className="font-mono font-black text-xl text-purple-900 tracking-widest">
+                  <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Handover OTP</p>
+                  <p className="font-mono font-black text-xl text-purple-900 tracking-widest leading-tight">
                     {order.pickupOtp || '----'}
                   </p>
                 </div>
-                <span className="text-[11px] font-bold text-emerald-700 bg-emerald-100 px-2.5 py-1 rounded-full">
+                <span className="text-[10.5px] font-bold text-emerald-700 bg-white border border-emerald-200 px-2.5 py-1 rounded-full whitespace-nowrap">
                   Ready for Rider
                 </span>
               </div>
@@ -333,177 +354,212 @@ export default function DarkStorePickerModal({ isOpen, onClose, order, onOrderUp
                 type="button"
                 onClick={handleFinishPacking}
                 disabled={isFinishing}
-                className="w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-display font-black text-sm shadow-md active:scale-95 transition-all cursor-pointer flex items-center justify-center gap-2"
+                className="w-full h-12 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-display font-black text-sm shadow-md active:scale-[0.99] transition-all cursor-pointer flex items-center justify-center gap-2"
               >
                 {isFinishing ? (
                   <span className="animate-spin material-symbols-outlined text-[18px]">progress_activity</span>
                 ) : (
                   <span className="material-symbols-outlined text-[20px]">inventory</span>
                 )}
-                <span>Stage for Dispatch Handover →</span>
+                <span>Stage for Dispatch Handover</span>
               </button>
             </div>
           ) : (
             <>
-              {/* CURRENT ACTIVE ITEM CARD (Video Full Focus Design) */}
               {currentItem && (
-                <div className="bg-slate-50 rounded-3xl p-4 border border-slate-200/90 shadow-xs space-y-3">
-                  {/* Huge Prominent Bin Location Badge */}
-                  <div className="bg-gradient-to-r from-purple-700 to-indigo-800 text-white rounded-2xl p-3.5 shadow-sm flex items-center justify-between">
-                    <div>
-                      <div className="flex items-center gap-1.5 text-purple-200 text-[10.5px] font-bold uppercase tracking-wider">
-                        <span className="material-symbols-outlined text-[15px] text-amber-300">location_on</span>
-                        <span>Walk To Bin Location</span>
+                <>
+                  {/* ── BIN LOCATION HERO CARD ── */}
+                  <div className="bg-gradient-to-br from-[#5b21b6] via-[#6d28d9] to-[#4338ca] text-white rounded-2xl p-3.5 sm:p-4 shadow-md shadow-purple-900/15">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1 text-purple-100/90 text-[10px] font-bold uppercase tracking-[0.1em]">
+                          <span className="material-symbols-outlined text-[14px] text-amber-300 shrink-0">location_on</span>
+                          <span className="whitespace-nowrap">Walk to Bin</span>
+                        </div>
+                        <h2 className="font-mono font-black text-[22px] sm:text-[26px] tracking-wide leading-tight text-white mt-1 whitespace-nowrap truncate">
+                          {currentItem.binCode || currentItem.warehouseLocation?.binCode || 'C01-S01-B01'}
+                        </h2>
                       </div>
-                      <h2 className="font-mono font-black text-[24px] sm:text-[28px] tracking-wider leading-none text-white mt-1">
-                        {currentItem.binCode || currentItem.warehouseLocation?.binCode || 'C01-S01-B01'}
-                      </h2>
-                      <p className="text-[11px] text-purple-200 mt-0.5">
-                        Rack {currentItem.warehouseLocation?.rack || 'C01'} • Shelf{' '}
-                        {currentItem.warehouseLocation?.shelf || 'S01'} • Bin{' '}
-                        {currentItem.warehouseLocation?.bin || 'B01'}
-                      </p>
+
+                      <div className="bg-white/18 backdrop-blur-md rounded-xl px-3 py-1.5 text-center shrink-0 border border-white/25 min-w-[66px]">
+                        <p className="text-[9px] uppercase tracking-[0.12em] text-purple-100 font-bold leading-none">
+                          Pick Qty
+                        </p>
+                        <h3 className="font-display font-black text-[22px] leading-tight text-white tabular-nums mt-0.5">
+                          ×{currentItem.quantity}
+                        </h3>
+                      </div>
                     </div>
 
-                    <div className="bg-white/20 backdrop-blur-md rounded-2xl px-3 py-2 text-center shrink-0 border border-white/20">
-                      <p className="text-[9.5px] uppercase tracking-wider text-purple-200 font-bold">Pick Quantity</p>
-                      <h3 className="font-display font-black text-[22px] leading-tight text-white">
-                        × {currentItem.quantity}
-                      </h3>
+                    <div className="flex items-center gap-1.5 mt-2.5 pt-2.5 border-t border-white/15 flex-wrap">
+                      <span className="text-[10.5px] font-semibold bg-white/12 px-2 py-0.5 rounded-md whitespace-nowrap">
+                        Rack {currentItem.warehouseLocation?.rack || 'C01'}
+                      </span>
+                      <span className="text-[10.5px] font-semibold bg-white/12 px-2 py-0.5 rounded-md whitespace-nowrap">
+                        Shelf {currentItem.warehouseLocation?.shelf || 'S01'}
+                      </span>
+                      <span className="text-[10.5px] font-semibold bg-white/12 px-2 py-0.5 rounded-md whitespace-nowrap">
+                        Bin {currentItem.warehouseLocation?.bin || 'B01'}
+                      </span>
                     </div>
                   </div>
 
-                  {/* Product Details Card */}
-                  <div className="bg-white rounded-2xl p-3.5 border border-slate-100 flex items-start gap-3">
-                    <div className="w-16 h-16 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-center p-1.5 shrink-0 overflow-hidden">
-                      {currentItem.image ? (
-                        <img
-                          src={getMediaUrl(currentItem.image)}
-                          alt={currentItem.name}
-                          className="w-full h-full object-contain"
-                        />
-                      ) : (
-                        <span className="material-symbols-outlined text-purple-700 text-[28px]">inventory_2</span>
-                      )}
-                    </div>
-
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[10px] font-bold uppercase text-purple-700 bg-purple-50 px-2 py-0.5 rounded-full border border-purple-200">
-                          {currentItem.category || 'Product'}
-                        </span>
-                        {currentItem.picked && (
-                          <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200 flex items-center gap-1">
-                            <span className="material-symbols-outlined text-[12px]">check</span>
-                            <span>Picked</span>
-                          </span>
+                  {/* ── ACTIVE PRODUCT CARD ── */}
+                  <div className="bg-white rounded-2xl p-3.5 border border-slate-200/80 shadow-xs space-y-3">
+                    <div className="flex items-start gap-3">
+                      <div className="w-16 h-16 sm:w-[72px] sm:h-[72px] rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-center p-1.5 shrink-0 overflow-hidden">
+                        {currentItem.image ? (
+                          <img
+                            src={getMediaUrl(currentItem.image)}
+                            alt={currentItem.name}
+                            className="w-full h-full object-contain"
+                          />
+                        ) : (
+                          <span className="material-symbols-outlined text-purple-700 text-[28px]">inventory_2</span>
                         )}
                       </div>
-                      <h4 className="font-bold text-slate-900 text-[15px] truncate mt-1">{currentItem.name}</h4>
-                      <p className="text-xs text-slate-500 font-mono mt-0.5">
-                        Price: ₹{currentItem.price} • Line Total: ₹{currentItem.price * currentItem.quantity}
-                      </p>
 
-                      <div className="flex items-center gap-2 mt-1.5 flex-wrap">
-                        {currentItem.barcode && (
-                          <span className="text-[10.5px] font-mono font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md border border-slate-200">
-                            Barcode: {currentItem.barcode}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-[10px] font-extrabold uppercase tracking-wider text-purple-700 bg-purple-50 px-2 py-0.5 rounded-md border border-purple-100 whitespace-nowrap">
+                            {currentItem.category || 'Product'}
                           </span>
+                          {currentItem.picked && (
+                            <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200 inline-flex items-center gap-0.5 whitespace-nowrap">
+                              <span className="material-symbols-outlined text-[12px]">check</span>
+                              <span>Picked</span>
+                            </span>
+                          )}
+                        </div>
+                        <h4 className="font-bold text-slate-900 text-[15px] leading-snug line-clamp-2 mt-1">
+                          {currentItem.name}
+                        </h4>
+                        <div className="flex items-baseline gap-2 mt-1 flex-wrap">
+                          <span className="font-mono font-bold text-[13px] text-slate-900">
+                            ₹{currentItem.price}
+                          </span>
+                          <span className="text-[11px] text-slate-400 font-medium">× {currentItem.quantity}</span>
+                          <span className="text-[11px] font-semibold text-slate-500 ml-auto whitespace-nowrap">
+                            Total <span className="font-mono font-bold text-slate-800">₹{currentItem.price * currentItem.quantity}</span>
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {(currentItem.barcode || currentItem.batchNumber) && (
+                      <div className="flex items-center gap-2 pt-2.5 border-t border-slate-100 flex-wrap">
+                        {currentItem.barcode && (
+                          <div className="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-lg px-2.5 py-1 text-[10.5px] whitespace-nowrap">
+                            <span className="text-slate-400 font-semibold">Barcode</span>
+                            <span className="font-mono font-bold text-slate-800">{currentItem.barcode}</span>
+                          </div>
                         )}
                         {currentItem.batchNumber && (
-                          <span className="text-[10.5px] font-mono font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md border border-slate-200">
-                            Batch: {currentItem.batchNumber}
-                          </span>
+                          <div className="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-lg px-2.5 py-1 text-[10.5px] whitespace-nowrap">
+                            <span className="text-slate-400 font-semibold">Batch</span>
+                            <span className="font-mono font-bold text-slate-800">{currentItem.batchNumber}</span>
+                          </div>
                         )}
                       </div>
-                    </div>
-                  </div>
+                    )}
 
-                  {/* Scan Error Message Banner (if wrong barcode scanned) */}
-                  {scanErrorMsg && (
-                    <div className="bg-rose-50 border border-rose-300 rounded-2xl p-3 flex items-start gap-2.5 text-rose-800 text-xs animate-shake">
-                      <span className="material-symbols-outlined text-rose-600 text-[20px] shrink-0">error</span>
-                      <div className="min-w-0 flex-1">
-                        <strong className="block font-bold">Scanning Mismatch:</strong>
-                        <span>{scanErrorMsg}</span>
+                    {/* Scan Error Message Banner (if wrong barcode scanned) */}
+                    {scanErrorMsg && (
+                      <div className="bg-rose-50 border border-rose-200 rounded-xl p-2.5 flex items-start gap-2 text-rose-800 text-xs animate-shake">
+                        <span className="material-symbols-outlined text-rose-600 text-[18px] shrink-0">error</span>
+                        <div className="min-w-0 flex-1 leading-snug">
+                          <strong className="block font-bold">Scanning Mismatch</strong>
+                          <span>{scanErrorMsg}</span>
+                        </div>
                       </div>
-                    </div>
-                  )}
+                    )}
 
-                  {/* Barcode Verification Actions */}
-                  {!currentItem.picked ? (
-                    <div className="space-y-2 pt-1">
-                      {/* Primary Button: Open Camera Scanner */}
-                      <button
-                        type="button"
-                        onClick={() => setScannerOpen(true)}
-                        className="w-full py-3.5 rounded-2xl bg-purple-700 hover:bg-purple-800 text-white font-display font-black text-sm shadow-md shadow-purple-600/25 active:scale-95 transition-all cursor-pointer flex items-center justify-center gap-2"
-                      >
-                        <span className="material-symbols-outlined text-[20px]">qr_code_scanner</span>
-                        <span>Scan Item Barcode with Camera</span>
-                      </button>
-
-                      {/* Manual Barcode Input Fallback */}
-                      <div className="flex gap-2">
-                        <input
-                          type="text"
-                          value={manualBarcodeInput}
-                          onChange={(e) => setManualBarcodeInput(e.target.value)}
-                          placeholder="Or type EAN/Barcode..."
-                          className="flex-1 h-11 px-3 bg-white border border-slate-200 rounded-xl text-xs font-mono font-bold text-slate-900 focus:outline-none focus:border-purple-600"
-                        />
+                    {/* Barcode Verification Actions */}
+                    {!currentItem.picked ? (
+                      <div className="space-y-2 pt-1">
+                        {/* Primary Button: Open Camera Scanner */}
                         <button
                           type="button"
-                          onClick={() => handleBarcodeScanned(manualBarcodeInput)}
-                          disabled={!manualBarcodeInput.trim() || isSubmitting}
-                          className="px-4 h-11 bg-slate-800 hover:bg-slate-900 disabled:opacity-50 text-white text-xs font-bold rounded-xl cursor-pointer"
+                          onClick={() => setScannerOpen(true)}
+                          className="w-full h-12 rounded-xl bg-[#6000da] hover:bg-[#5000b8] text-white font-display font-bold text-[13.5px] shadow-md shadow-purple-700/20 active:scale-[0.99] transition-all cursor-pointer flex items-center justify-center gap-2"
                         >
-                          Verify
+                          <span className="material-symbols-outlined text-[20px]">qr_code_scanner</span>
+                          <span>Scan Item Barcode</span>
+                        </button>
+
+                        {/* Manual Barcode Input Fallback */}
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            value={manualBarcodeInput}
+                            onChange={(e) => setManualBarcodeInput(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && manualBarcodeInput.trim() && !isSubmitting) {
+                                handleBarcodeScanned(manualBarcodeInput);
+                              }
+                            }}
+                            placeholder="Enter barcode manually..."
+                            className="flex-1 min-w-0 h-10 px-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold text-slate-900 placeholder:font-sans placeholder:font-medium placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-purple-600"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleBarcodeScanned(manualBarcodeInput)}
+                            disabled={!manualBarcodeInput.trim() || isSubmitting}
+                            className="px-4 h-10 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-white text-xs font-bold rounded-xl cursor-pointer transition-colors shrink-0"
+                          >
+                            Verify
+                          </button>
+                        </div>
+
+                        {/* 1-Tap Manual Confirm Pick Button (for damaged/missing barcodes) */}
+                        <button
+                          type="button"
+                          onClick={() => confirmItemPicked(currentItem, currentItem.barcode || '', true)}
+                          disabled={isSubmitting}
+                          className="w-full h-10 rounded-xl bg-purple-50/70 hover:bg-purple-100 border border-purple-200/70 text-purple-800 text-[12px] font-bold active:scale-[0.99] transition-all cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
+                        >
+                          <span className="material-symbols-outlined text-[16px]">bolt</span>
+                          <span>Manual Confirm Pick (×{currentItem.quantity})</span>
                         </button>
                       </div>
-
-                      {/* 1-Tap Manual Confirm Pick Button (for damaged/missing barcodes) */}
-                      <button
-                        type="button"
-                        onClick={() => confirmItemPicked(currentItem, currentItem.barcode || '', true)}
-                        disabled={isSubmitting}
-                        className="w-full py-2 text-xs font-bold text-slate-600 hover:text-purple-700 underline text-center cursor-pointer transition-colors block"
-                      >
-                        ⚡ Barcode missing or unreadable? Tap to Manual Confirm Pick ({currentItem.quantity} Units)
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="bg-emerald-100/70 border border-emerald-300 rounded-2xl p-3 text-center">
-                      <p className="text-xs font-bold text-emerald-800 flex items-center justify-center gap-1.5">
-                        <span className="material-symbols-outlined text-[16px]">verified</span>
-                        <span>Item verified and placed into Tote {toteNumber}!</span>
-                      </p>
-                    </div>
-                  )}
-                </div>
+                    ) : (
+                      <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 text-center">
+                        <p className="text-xs font-bold text-emerald-800 flex items-center justify-center gap-1.5">
+                          <span className="material-symbols-outlined text-[16px]">verified</span>
+                          <span>Item verified & placed in {toteNumber}</span>
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </>
               )}
 
               {/* ── PICK ROUTE CHECKLIST (All Items in Order) ── */}
-              <div className="bg-white rounded-3xl p-4 border border-slate-100 shadow-xs space-y-2.5">
-                <div className="flex items-center justify-between pb-1 border-b border-slate-100">
-                  <h4 className="font-display font-black text-xs uppercase tracking-wider text-slate-700">
-                    Pick Route Checklist ({items.length} items)
-                  </h4>
-                  <span className="text-[11px] text-slate-400 font-medium">Sorted by Aisle Location</span>
+              <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+                <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-slate-100 bg-slate-50/60">
+                  <div className="flex items-center gap-1.5">
+                    <h4 className="font-display font-black text-[11px] uppercase tracking-wider text-slate-700">
+                      Pick Route
+                    </h4>
+                    <span className="text-[10px] font-bold bg-slate-200/80 text-slate-700 px-1.5 py-0.5 rounded-full leading-none">
+                      {items.length}
+                    </span>
+                  </div>
+                  <span className="text-[10.5px] text-slate-400 font-medium">Sorted by aisle</span>
                 </div>
 
-                <div className="divide-y divide-slate-100 max-h-48 overflow-y-auto pr-1">
+                <div className="divide-y divide-slate-100 max-h-52 overflow-y-auto p-1.5">
                   {items.map((it, idx) => {
                     const isCurrent = idx === activeItemIndex;
                     return (
                       <div
                         key={it._id || idx}
                         onClick={() => setActiveItemIndex(idx)}
-                        className={`py-2 px-2 rounded-xl flex items-center justify-between gap-2.5 transition-colors cursor-pointer ${
+                        className={`p-2 rounded-xl flex items-center justify-between gap-2.5 transition-colors cursor-pointer ${
                           isCurrent
-                            ? 'bg-purple-50 border border-purple-200'
+                            ? 'bg-purple-50/90 border border-purple-200'
                             : it.picked
-                            ? 'bg-emerald-50/50 hover:bg-emerald-50'
+                            ? 'bg-emerald-50/40 hover:bg-emerald-50'
                             : 'hover:bg-slate-50'
                         }`}
                       >
@@ -513,7 +569,7 @@ export default function DarkStorePickerModal({ isOpen, onClose, order, onOrderUp
                               it.picked
                                 ? 'bg-emerald-500 text-white'
                                 : isCurrent
-                                ? 'bg-purple-700 text-white'
+                                ? 'bg-[#6000da] text-white'
                                 : 'bg-slate-200 text-slate-600'
                             }`}
                           >
@@ -524,26 +580,26 @@ export default function DarkStorePickerModal({ isOpen, onClose, order, onOrderUp
 
                           <div className="min-w-0 flex-1">
                             <p
-                              className={`text-xs font-bold truncate ${
+                              className={`text-[12.5px] font-bold truncate ${
                                 it.picked ? 'line-through text-slate-400' : 'text-slate-900'
                               }`}
                             >
                               {it.name}
                             </p>
-                            <p className="text-[10px] font-mono font-bold text-purple-700">
-                              📍 {it.binCode || it.warehouseLocation?.binCode || 'C01-S01-B01'}
+                            <p className="text-[10.5px] font-mono font-bold text-purple-700 truncate">
+                              {it.binCode || it.warehouseLocation?.binCode || 'C01-S01-B01'}
                             </p>
                           </div>
                         </div>
 
                         <div className="flex items-center gap-2 shrink-0">
-                          <span className="font-bold text-xs font-mono text-slate-800">×{it.quantity}</span>
+                          <span className="font-bold text-xs font-mono text-slate-800 tabular-nums">×{it.quantity}</span>
                           {it.picked ? (
-                            <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded">
+                            <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full whitespace-nowrap">
                               Picked
                             </span>
                           ) : (
-                            <span className="text-[10px] font-bold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded">
+                            <span className="text-[10px] font-bold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full whitespace-nowrap">
                               Pending
                             </span>
                           )}
@@ -558,11 +614,11 @@ export default function DarkStorePickerModal({ isOpen, onClose, order, onOrderUp
         </div>
 
         {/* ── FOOTER ACTIONS ── */}
-        <div className="p-4 bg-slate-50 border-t border-slate-100 flex items-center justify-between gap-3 shrink-0">
+        <div className="px-3.5 sm:px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-white border-t border-slate-200/80 flex items-center gap-2.5 shrink-0">
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2.5 rounded-xl bg-white border border-slate-200 text-slate-700 font-bold text-xs hover:bg-slate-100 transition-colors cursor-pointer"
+            className="h-11 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[13px] transition-colors cursor-pointer shrink-0 active:scale-[0.98]"
           >
             Exit Station
           </button>
@@ -571,23 +627,24 @@ export default function DarkStorePickerModal({ isOpen, onClose, order, onOrderUp
             <button
               type="button"
               onClick={() => {
-                // Advance to next unpicked item
+                // Advance to next item
                 const nextIndex = (activeItemIndex + 1) % items.length;
                 setActiveItemIndex(nextIndex);
               }}
-              className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs transition-colors cursor-pointer flex items-center gap-1.5"
+              className="flex-1 h-11 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-[13px] transition-colors cursor-pointer flex items-center justify-center gap-1 active:scale-[0.98]"
             >
               <span>Next Item</span>
-              <span className="material-symbols-outlined text-[16px]">chevron_right</span>
+              <span className="material-symbols-outlined text-[18px]">chevron_right</span>
             </button>
           ) : (
             <button
               type="button"
               onClick={handleFinishPacking}
               disabled={isFinishing}
-              className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs transition-all active:scale-95 cursor-pointer flex items-center gap-1.5 shadow-sm"
+              className="flex-1 h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-[13px] transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center gap-1.5 shadow-sm"
             >
-              <span>Ready for Handover →</span>
+              <span>Ready for Handover</span>
+              <span className="material-symbols-outlined text-[18px]">arrow_forward</span>
             </button>
           )}
         </div>

@@ -73,9 +73,6 @@ export default function VendorLayout({ children }) {
     return () => window.removeEventListener('vendor:order_updated', onLocalUpdate);
   }, []);
 
-  // Only show the logo top bar on the dashboard home page (like user app's HomeScreen)
-  const isDashboard = location.pathname === '/vendor' || location.pathname === '/vendor/';
-
   // Navigating away always closes the drawer, including a tap on the page the
   // vendor is already on.
   useEffect(() => {
@@ -575,8 +572,8 @@ export default function VendorLayout({ children }) {
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden relative z-10 lg:mesh-gradient print:block print:overflow-visible">
-        {/* Top Bar — only on dashboard for mobile, always for desktop */}
-        <div className={`print:hidden ${isDashboard ? '' : 'hidden md:block'}`}>
+        {/* Top Bar — fixed at top across all vendor pages on mobile, tablet & desktop */}
+        <div className="print:hidden shrink-0 relative z-30">
           <VendorTopBar onOpenMenu={() => setIsMobileNavOpen(true)} />
         </div>
 

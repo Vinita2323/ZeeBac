@@ -25,6 +25,28 @@ export default function InventoryPage() {
   const [selectedCategory, setSelectedCategory] = useState(null);
   // 'in_stock' | 'low_stock' | 'out_of_stock' | 'expired' | 'critical' | 'near_expiry' | 'all_at_risk' | null
   const [selectedStockStatus, setSelectedStockStatus] = useState(null);
+  const [showFilterMenu, setShowFilterMenu] = useState(false);
+  const filterMenuRef = useRef(null);
+
+  useEffect(() => {
+    if (!showFilterMenu) return undefined;
+    const onPointerDown = (e) => {
+      if (filterMenuRef.current && !filterMenuRef.current.contains(e.target)) {
+        setShowFilterMenu(false);
+      }
+    };
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setShowFilterMenu(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('touchstart', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('touchstart', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [showFilterMenu]);
 
   // Quick Batch & Expiry Edit Modal State
   const [editingBatchProduct, setEditingBatchProduct] = useState(null);
@@ -397,36 +419,174 @@ export default function InventoryPage() {
             </h1>
             <p className="text-[11px] leading-snug text-slate-400 font-medium line-clamp-2">Stock levels, expiry alerts & batch details</p>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 shrink-0" ref={filterMenuRef}>
             {(selectedCategory || selectedStockStatus || searchQuery) && (
               <button
+                type="button"
                 onClick={() => {
                   setSelectedCategory(null);
                   setSelectedStockStatus(null);
                   setSearchQuery('');
+                  setShowFilterMenu(false);
                 }}
-                className="px-2.5 py-1.5 rounded-full bg-purple-50 text-purple-700 font-bold text-[11px] flex items-center gap-1 hover:bg-purple-100 transition-colors cursor-pointer"
-                title="Reset Filters"
+                className="px-2.5 py-1.5 rounded-full bg-purple-50 text-purple-700 font-bold text-[11px] flex items-center gap-1 hover:bg-purple-100 border border-purple-100 transition-colors cursor-pointer whitespace-nowrap"
+                title="Reset all filters"
               >
                 <span className="material-symbols-outlined text-[15px]">filter_alt_off</span>
                 <span>Reset</span>
               </button>
             )}
-            <button
-              onClick={() => {
-                setSelectedStockStatus((prev) => (prev === 'all_at_risk' ? null : 'all_at_risk'));
-              }}
-              className={`w-9 h-9 rounded-2xl flex items-center justify-center transition-all cursor-pointer border ${
-                allAtRiskProducts.length > 0
-                  ? 'bg-rose-50 border-rose-300 text-rose-700 shadow-xs'
-                  : 'bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100'
-              }`}
-              title="Filter by Expiry Alerts"
-            >
-              <span className="material-symbols-outlined text-[20px]">
-                {allAtRiskProducts.length > 0 ? 'notifications_active' : 'filter_list'}
-              </span>
-            </button>
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowFilterMenu((prev) => !prev)}
+                aria-expanded={showFilterMenu}
+                aria-label="Filter inventory"
+                title="Filter inventory by stock status, expiry or category"
+                className={`relative w-9 h-9 rounded-2xl flex items-center justify-center transition-all cursor-pointer border active:scale-95 ${
+                  showFilterMenu || selectedStockStatus || selectedCategory
+                    ? 'bg-purple-700 border-purple-700 text-white shadow-sm'
+                    : allAtRiskProducts.length > 0
+                    ? 'bg-rose-50 border-rose-300 text-rose-700 hover:bg-rose-100 shadow-xs'
+                    : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                <span className="material-symbols-outlined text-[20px]">tune</span>
+                {selectedStockStatus || selectedCategory ? (
+                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-amber-400 text-slate-950 text-[9.5px] font-black leading-4 text-center ring-2 ring-white">
+                    {(selectedStockStatus ? 1 : 0) + (selectedCategory ? 1 : 0)}
+                  </span>
+                ) : allAtRiskProducts.length > 0 ? (
+                  <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white" />
+                ) : null}
+              </button>
+
+              {showFilterMenu && (
+                <div className="absolute right-0 top-full mt-2 w-[280px] sm:w-[300px] bg-white rounded-2xl shadow-xl border border-slate-200/90 p-3.5 z-50 space-y-3 text-left">
+                  <div className="flex items-center justify-between">
+                    <h4 className="font-display font-black text-xs uppercase tracking-wider text-slate-800">
+                      Filter Inventory
+                    </h4>
+                    <button
+                      type="button"
+                      onClick={() => setShowFilterMenu(false)}
+                      aria-label="Close filters"
+                      className="w-6 h-6 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined text-[15px]">close</span>
+                    </button>
+                  </div>
+
+                  {/* Stock & Expiry Status */}
+                  <div className="space-y-1.5">
+                    <p className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
+                      Stock & Expiry Status
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        { key: null, label: 'All', count: products.length },
+                        { key: 'in_stock', label: 'In Stock', count: inStockProducts.length },
+                        { key: 'low_stock', label: 'Low Stock', count: lowStockProducts.length },
+                        { key: 'out_of_stock', label: 'Out of Stock', count: outOfStockProducts.length },
+                        { key: 'all_at_risk', label: 'Expiry Alerts', count: allAtRiskProducts.length, alert: allAtRiskProducts.length > 0 },
+                        { key: 'expired', label: 'Expired', count: expiredProducts.length, alert: expiredProducts.length > 0 },
+                      ].map((opt) => {
+                        const isActive = selectedStockStatus === opt.key;
+                        return (
+                          <button
+                            key={opt.key || 'all'}
+                            type="button"
+                            onClick={() => setSelectedStockStatus(opt.key)}
+                            className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-all cursor-pointer border inline-flex items-center gap-1 whitespace-nowrap ${
+                              isActive
+                                ? opt.alert
+                                  ? 'bg-rose-600 border-rose-600 text-white shadow-2xs'
+                                  : 'bg-purple-700 border-purple-700 text-white shadow-2xs'
+                                : opt.alert
+                                ? 'bg-rose-50 border-rose-200 text-rose-700 hover:bg-rose-100'
+                                : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                            }`}
+                          >
+                            <span>{opt.label}</span>
+                            <span
+                              className={`text-[10px] font-mono ${
+                                isActive ? 'text-white/85' : opt.alert ? 'text-rose-500' : 'text-slate-400'
+                              }`}
+                            >
+                              {opt.count}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Category Filter */}
+                  <div className="space-y-1.5 pt-2 border-t border-slate-100">
+                    <p className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
+                      Category
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedCategory(null)}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-all cursor-pointer border whitespace-nowrap ${
+                          !selectedCategory
+                            ? 'bg-purple-700 border-purple-700 text-white'
+                            : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        All
+                      </button>
+                      {categoryCounts.map((cat) => {
+                        const isActive = selectedCategory === cat.name;
+                        return (
+                          <button
+                            key={cat.name}
+                            type="button"
+                            onClick={() => setSelectedCategory(isActive ? null : cat.name)}
+                            className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-all cursor-pointer border inline-flex items-center gap-1 whitespace-nowrap ${
+                              isActive
+                                ? 'bg-purple-700 border-purple-700 text-white'
+                                : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                            }`}
+                          >
+                            <span>{cat.name}</span>
+                            <span className={`text-[10px] font-mono ${isActive ? 'text-white/85' : 'text-slate-400'}`}>
+                              {cat.productCount}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Footer Actions */}
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedCategory(null);
+                        setSelectedStockStatus(null);
+                        setSearchQuery('');
+                      }}
+                      disabled={!selectedCategory && !selectedStockStatus && !searchQuery}
+                      className="text-[11px] font-bold text-slate-500 hover:text-purple-700 disabled:opacity-40 cursor-pointer disabled:cursor-default"
+                    >
+                      Clear all
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowFilterMenu(false)}
+                      className="px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold cursor-pointer active:scale-95 transition-all"
+                    >
+                      Done
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </header>
