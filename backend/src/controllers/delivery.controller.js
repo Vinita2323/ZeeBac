@@ -37,13 +37,10 @@ import { getIO } from '../socket/index.js';
 import { haversineDistanceMeters } from '../utils/geo.util.js';
 import { enrichOrderItems } from '../utils/orderItemEnricher.util.js';
 import { distanceKmBetween, normalizeCoordinates } from '../utils/geo.util.js';
-import { TEST_OTP, isTestOtpEnabled } from '../utils/testOtp.util.js';
 
-// Handover codes: the shared test code is accepted whenever USE_DEFAULT_OTP is
-// on, matching every other OTP in the platform. Read per request, not captured
-// at import time, so flipping the flag does not need a code change to take
-// effect in a fresh process.
-const ALLOW_TEST_OTP_FN = isTestOtpEnabled;
+// Handover codes (store pickup code, customer delivery code) never accept the
+// shared test OTP, even with USE_DEFAULT_OTP on: the rider must enter the exact
+// code the store or customer was given.
 
 // Product fields a rider needs to identify an item at the pickup counter.
 const RIDER_ITEM_POPULATE = 'image images sku unit variant brandName';
@@ -1577,15 +1574,13 @@ export const updateDeliveryOrderStatus = async (req, res) => {
         //
         // Now: the stored code, and nothing else. The order-id fallback stays
         // ONLY for legacy orders that never had a code generated, because for
-        // those it is genuinely what the store is shown. The test code works
-        // outside production only.
+        // those it is genuinely what the store is shown. No test code.
         const legacyPickupCode = expectedPickupOtp
           ? ''
           : String(order.orderId || '').replace(/\D/g, '').slice(-4);
         const isOtpValid =
           (expectedPickupOtp && enteredPickupOtp === expectedPickupOtp) ||
-          (legacyPickupCode && enteredPickupOtp === legacyPickupCode) ||
-          (ALLOW_TEST_OTP_FN() && enteredPickupOtp === TEST_OTP);
+          (legacyPickupCode && enteredPickupOtp === legacyPickupCode);
 
         if (!isOtpValid) {
           return res.status(400).json({
@@ -1696,8 +1691,7 @@ export const updateDeliveryOrderStatus = async (req, res) => {
 
       const isDeliveryOtpValid =
         (expectedDeliveryOtp && enteredDeliveryOtp === expectedDeliveryOtp) ||
-        (legacyDeliveryCode && enteredDeliveryOtp === legacyDeliveryCode) ||
-        (ALLOW_TEST_OTP_FN() && enteredDeliveryOtp === TEST_OTP);
+        (legacyDeliveryCode && enteredDeliveryOtp === legacyDeliveryCode);
 
       if (!isDeliveryOtpValid) {
         return res.status(400).json({

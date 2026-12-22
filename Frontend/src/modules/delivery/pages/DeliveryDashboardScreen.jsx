@@ -1336,9 +1336,7 @@ export default function DeliveryDashboardScreen() {
                         </div>
 
                         <p className="text-[10.5px] text-slate-400 font-medium">
-                          {import.meta.env.PROD
-                            ? 'Ask the store for the code shown on their dashboard'
-                            : '(Dev only — 1234 also works, or the code on the store dashboard)'}
+                          Ask the store for the code shown on their dashboard
                         </p>
                       </div>
 
@@ -1618,9 +1616,7 @@ export default function DeliveryDashboardScreen() {
                         </div>
 
                         <p className="text-[10.5px] text-slate-400 font-medium">
-                          {import.meta.env.PROD
-                            ? "Ask the customer for the code on their order screen"
-                            : '(Dev only — 1234 also works, or the code on the customer app)'}
+                          Ask the customer for the code on their order screen
                         </p>
                       </div>
 

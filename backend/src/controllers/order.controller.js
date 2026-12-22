@@ -1728,7 +1728,7 @@ export const getVendorOrders = async (req, res) => {
         delete obj.riderDetails.deliveryOtp;
       }
       if (!obj.pickupOtp) {
-        obj.pickupOtp = obj.riderDetails?.pickupOtp || String(obj.orderId || '').replace(/\D/g, '').slice(-4) || '1234';
+        obj.pickupOtp = obj.riderDetails?.pickupOtp || String(obj.orderId || '').replace(/\D/g, '').slice(-4) || '';
       }
       if (Array.isArray(obj.items)) {
         obj.items = enrichOrderItems(obj.items).map((item) => {
