@@ -2006,13 +2006,13 @@ export default function DeliveryDashboardScreen() {
                               setReturnOtpMap((prev) => ({ ...prev, [ret.returnId]: e.target.value }))
                             }
                             placeholder="Enter OTP"
-                            className="flex-1 px-3 py-2.5 rounded-xl border border-slate-300 bg-white font-mono font-black text-sm tracking-widest"
+                            className="flex-1 min-w-0 w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white font-mono font-black text-sm tracking-widest"
                           />
                           <button
                             type="button"
                             disabled={isBusy || !otpVal.trim()}
                             onClick={handleReturnStepSubmit}
-                            className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs cursor-pointer disabled:opacity-40 shrink-0"
+                            className="px-3 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs whitespace-nowrap cursor-pointer disabled:opacity-40 shrink-0"
                           >
                             {isBusy
                               ? 'Verifying…'

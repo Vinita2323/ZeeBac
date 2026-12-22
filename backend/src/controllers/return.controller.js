@@ -1277,9 +1277,9 @@ export const riderRejectReturnPickup = async (req, res) => {
 /**
  * Rider hands the parcel to the seller, verifying the seller's OTP.
  *
- * Custody only. The refund already ran when the rider accepted the item at the
- * customer's door, so this does not advance a return that has moved past
- * PICKED_UP — it records the handover and pays the rider for the trip.
+ * Custody only. The refund is never paid here: the return stays open until the
+ * admin (or, for a seller-direct refund, the store) records the refund. A return
+ * already past PICKED_UP is not moved; the handover is recorded and the rider paid.
  */
 export const riderHandoverReturn = async (req, res) => {
   try {
