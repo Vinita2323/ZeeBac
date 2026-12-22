@@ -157,18 +157,15 @@ export default function DeliveryEarningsScreen() {
       <DeliveryTopBar />
 
       <main className="max-w-[480px] mx-auto p-4 space-y-4">
-        {/* Hub / Store Selector (From Image 7) */}
-        <div className="flex items-center justify-between bg-white rounded-2xl px-3.5 py-2.5 border border-slate-100 shadow-2xs">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-full bg-amber-400 text-slate-950 font-black flex items-center justify-center text-xs shadow-2xs">
-              <span className="material-symbols-outlined text-[18px]">electric_moped</span>
-            </div>
-            <div>
-              <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Pocket for</p>
-              <h4 className="font-display font-black text-xs text-slate-900">Zeebac Partner Hub</h4>
-            </div>
+        {/* Hub / Store Header */}
+        <div className="flex items-center gap-2.5 bg-white rounded-2xl px-3.5 py-2.5 border border-slate-100 shadow-2xs">
+          <div className="w-8 h-8 rounded-full bg-amber-400 text-slate-950 font-black flex items-center justify-center text-xs shadow-2xs shrink-0">
+            <span className="material-symbols-outlined text-[18px]">electric_moped</span>
           </div>
-          <span className="material-symbols-outlined text-slate-400 text-[18px]">keyboard_arrow_down</span>
+          <div>
+            <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Pocket for</p>
+            <h4 className="font-display font-black text-xs text-slate-900">Zeebac Partner Hub</h4>
+          </div>
         </div>
 
         {/* ─── CASH IN HAND LIMIT ALERT ─── */}

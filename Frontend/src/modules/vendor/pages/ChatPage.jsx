@@ -16,7 +16,7 @@ const isCallLogMessage = (msg) => /^📞 (Voice Call|Missed Voice Call|Declined 
 export default function ChatPage() {
   const navigate = useNavigate();
   const { t } = useLanguageStore();
-  const token = useAuthStore(state => state.accessToken);
+  const token = useAuthStore(state => state.vendorToken || state.accessToken);
   const currentUser = useAuthStore(state => state.currentUser);
   
   const [conversations, setConversations] = useState([]);
@@ -164,9 +164,10 @@ export default function ChatPage() {
 
   // Fetch messages for selected chat and join room
   useEffect(() => {
-    const socket = getSocket();
-    if (!selectedChat || !socket) return;
+    if (!selectedChat) return undefined;
 
+    // Always load message history over REST even if the socket is still connecting
+    // (e.g. cold navigation straight from a notification click).
     const fetchMessages = async () => {
       try {
         const res = await ChatAPI.getMessages(selectedChat);
@@ -180,6 +181,10 @@ export default function ChatPage() {
     };
 
     fetchMessages();
+
+    const socket = token ? (connectSocket(token) || getSocket()) : getSocket();
+    if (!socket) return undefined;
+
     socket.emit('joinRoom', selectedChat);
     socket.emit('markAsRead', selectedChat);
 
@@ -245,7 +250,7 @@ export default function ChatPage() {
       socket.off('newMessage', handleNewMessage);
       socket.off('messagesSeen', handleMessagesSeen);
     };
-  }, [selectedChat]);
+  }, [selectedChat, token]);
 
   const handleSelectChat = (chatId) => {
     setSelectedChat(chatId);

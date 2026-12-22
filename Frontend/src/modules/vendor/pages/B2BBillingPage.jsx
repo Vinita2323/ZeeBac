@@ -1032,106 +1032,115 @@ export default function B2BBillingPage() {
       `}</style>
 
       {/* ── TOP HEADER & MODE SWITCHER ── */}
-      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md px-3 sm:px-4 py-3 border-b border-slate-100 shadow-xs">
-        <div className="max-w-[1100px] mx-auto flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md px-3 sm:px-4 py-3 border-b border-slate-100 shadow-xs">
+        <div className="max-w-[1100px] mx-auto flex flex-col md:flex-row md:items-center justify-between gap-2.5 sm:gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-purple-700 to-indigo-800 text-white flex items-center justify-center font-black shadow-md shrink-0">
-              <span className="material-symbols-outlined text-[24px]">point_of_sale</span>
+            <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-purple-700 to-indigo-800 text-white flex items-center justify-center font-black shadow-md shadow-purple-700/20 shrink-0">
+              <span className="material-symbols-outlined text-[22px]">point_of_sale</span>
             </div>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                <h1 className="font-display font-black text-[16px] sm:text-[18px] text-slate-900 leading-tight">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <h1 className="font-display font-black text-[15.5px] sm:text-[18px] text-slate-900 leading-tight truncate">
                   {isWholesaleMerchant ? 'Zeebac Wholesale POS' : 'Zeebac Retail POS'}
                 </h1>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-purple-50 text-purple-700 border border-purple-200">
-                  {activeTab === 'retail' ? 'B2C Counter POS' : activeTab === 'wholesale' ? 'B2B Wholesale' : activeTab === 'ledger' ? 'Stock Putaway & Audit' : 'Invoices'}
+                <span className="px-2 py-0.5 rounded-full text-[9.5px] sm:text-[10px] font-extrabold uppercase tracking-wide bg-purple-50 text-purple-700 border border-purple-200 whitespace-nowrap shrink-0">
+                  {activeTab === 'retail' ? 'B2C POS' : activeTab === 'wholesale' ? 'B2B' : activeTab === 'ledger' ? 'Audit' : 'Invoices'}
                 </span>
               </div>
-              <p className="text-[11px] text-slate-500 font-medium truncate">
+              <p className="text-[11px] text-slate-500 font-medium truncate mt-0.5">
                 {activeTab === 'retail'
-                  ? 'Cashier Billing • Instant Customer Wallet Cashback Points'
+                  ? 'Cashier Billing • Instant Wallet Cashback'
                   : activeTab === 'ledger'
-                  ? 'Putaway & Stock Movement Audit Trail • Realtime Inward/Outward Log'
+                  ? 'Putaway & Stock Movement Audit Trail'
                   : activeTab === 'wholesale'
-                  ? 'Wholesale B2B Supply Chain Billing • Instant Stock Transfer to Retailer'
+                  ? 'Wholesale B2B Billing • Instant Stock Transfer'
                   : 'Trade Invoices & Billing History'}
               </p>
             </div>
           </div>
 
-          {/* Mode Navigation Tabs */}
-          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-2xl overflow-x-auto hide-scrollbar no-scrollbar w-full md:w-auto max-w-full [&>button]:shrink-0 [scrollbar-width:none]">
+          {/* Mode Navigation Tabs — fits cleanly on 1 row on mobile with zero scrollbar */}
+          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl sm:rounded-2xl overflow-x-auto scroll-hide w-full md:w-auto max-w-full">
             {!isWholesaleMerchant && (
               <button
+                type="button"
                 onClick={() => handleTabSelect('retail')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                className={`flex-1 md:flex-none justify-center px-2 sm:px-3 py-1.5 rounded-lg sm:rounded-xl text-[11.5px] sm:text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1 sm:gap-1.5 min-w-0 ${
                   activeTab === 'retail' ? 'bg-white text-purple-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <span className="material-symbols-outlined text-[16px]">shopping_cart</span>
-                <span>Retail POS (B2C)</span>
+                <span className="material-symbols-outlined text-[15px] sm:text-[16px] shrink-0">shopping_cart</span>
+                <span className="sm:hidden truncate">Retail POS</span>
+                <span className="hidden sm:inline">Retail POS (B2C)</span>
               </button>
             )}
 
             {isWholesaleMerchant && (
               <button
+                type="button"
                 onClick={() => handleTabSelect('wholesale')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                className={`flex-1 md:flex-none justify-center px-2 sm:px-3 py-1.5 rounded-lg sm:rounded-xl text-[11.5px] sm:text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1 sm:gap-1.5 min-w-0 ${
                   activeTab === 'wholesale' ? 'bg-white text-purple-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <span className="material-symbols-outlined text-[16px]">local_shipping</span>
-                <span>Wholesale POS (B2B)</span>
+                <span className="material-symbols-outlined text-[15px] sm:text-[16px] shrink-0">local_shipping</span>
+                <span className="sm:hidden truncate">B2B POS</span>
+                <span className="hidden sm:inline">Wholesale POS (B2B)</span>
               </button>
             )}
 
             <button
+              type="button"
               onClick={() => handleTabSelect('invoices')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+              className={`flex-1 md:flex-none justify-center px-2 sm:px-3 py-1.5 rounded-lg sm:rounded-xl text-[11.5px] sm:text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1 sm:gap-1.5 min-w-0 ${
                 activeTab === 'invoices' ? 'bg-white text-purple-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <span className="material-symbols-outlined text-[16px]">receipt_long</span>
-              <span>Invoices</span>
+              <span className="material-symbols-outlined text-[15px] sm:text-[16px] shrink-0">receipt_long</span>
+              <span className="truncate">Invoices</span>
             </button>
 
             <button
+              type="button"
               onClick={() => handleTabSelect('ledger')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+              className={`flex-1 md:flex-none justify-center px-2 sm:px-3 py-1.5 rounded-lg sm:rounded-xl text-[11.5px] sm:text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1 sm:gap-1.5 min-w-0 ${
                 activeTab === 'ledger' ? 'bg-white text-purple-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <span className="material-symbols-outlined text-[16px]">inventory_2</span>
-              <span>Stock Audit / Ledger</span>
+              <span className="material-symbols-outlined text-[15px] sm:text-[16px] shrink-0">inventory_2</span>
+              <span className="sm:hidden truncate">Stock Audit</span>
+              <span className="hidden sm:inline">Stock Audit / Ledger</span>
             </button>
           </div>
         </div>
       </header>
 
       {/* ── MAIN CONTENT CONTAINER ── */}
-      <main className="max-w-[1100px] mx-auto p-3 sm:p-4 space-y-4">
+      <main className="max-w-[1100px] mx-auto px-3 sm:px-4 py-3 sm:py-4 space-y-3 sm:space-y-4">
         {/* ══════════════════════════════════════════════════════════ */}
         {/* ─── TAB 1: RETAIL POS (B2C) CASHIER COUNTER BILLING ──── */}
         {/* ══════════════════════════════════════════════════════════ */}
         {activeTab === 'retail' && (
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 sm:gap-4">
             {/* Left 2 Cols: Customer ID & Itemized Bill */}
-            <div className="lg:col-span-2 space-y-4">
+            <div className="lg:col-span-2 space-y-3 sm:space-y-4">
               {/* 1. Customer Zeebac ID Lookup Bar */}
-              <div className="bg-white rounded-3xl p-4 sm:p-5 border border-purple-100 shadow-sm space-y-3">
-                <div className="flex items-center justify-between">
-                  <label className="text-[11px] font-extrabold text-purple-900 uppercase tracking-wider flex items-center gap-1.5">
-                    <span className="material-symbols-outlined text-[17px] text-purple-600">account_circle</span>
-                    <span>Customer Zeebac ID / Mobile Number</span>
+              <div className="bg-white rounded-2xl sm:rounded-3xl p-3.5 sm:p-5 border border-purple-100/90 shadow-sm space-y-2.5 sm:space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[11px] font-extrabold text-purple-900 uppercase tracking-wider flex items-center gap-1.5 min-w-0">
+                    <span className="material-symbols-outlined text-[17px] text-purple-600 shrink-0">account_circle</span>
+                    <span className="sm:hidden truncate">Customer ID / Mobile</span>
+                    <span className="hidden sm:inline">Customer Zeebac ID / Mobile Number</span>
                   </label>
-                  <span className="text-[10.5px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
-                    Instant Cashback Credit
+                  <span className="text-[10px] sm:text-[10.5px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full whitespace-nowrap shrink-0">
+                    <span className="sm:hidden">Instant Cashback</span>
+                    <span className="hidden sm:inline">Instant Cashback Credit</span>
                   </span>
                 </div>
 
                 <div className="flex items-center gap-2">
-                  <div className="relative flex-1">
-                    <span className="material-symbols-outlined absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-[20px]">
+                  <div className="relative flex-1 min-w-0">
+                    <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-[19px]">
                       badge
                     </span>
                     <input
@@ -1144,33 +1153,36 @@ export default function B2BBillingPage() {
                         }
                       }}
                       onKeyDown={(e) => e.key === 'Enter' && handleLookupCustomer()}
-                      placeholder="Enter Zeebac ID (e.g. ZBC-10023) or Mobile (9876543210)..."
-                      className="w-full h-11 pl-10 pr-3.5 bg-slate-50 border border-slate-200 rounded-2xl text-[13.5px] font-bold text-slate-900 focus:outline-none focus:border-purple-600 transition-all uppercase placeholder:normal-case placeholder:font-normal placeholder:text-slate-400"
+                      placeholder="Zeebac ID or Mobile..."
+                      className="w-full h-11 pl-9 pr-3 bg-slate-50 border border-slate-200 rounded-xl sm:rounded-2xl text-[13px] sm:text-[13.5px] font-bold text-slate-900 focus:outline-none focus:border-purple-600 focus:bg-white transition-all uppercase placeholder:normal-case placeholder:font-normal placeholder:text-slate-400"
                     />
                   </div>
 
                   <button
+                    type="button"
                     onClick={() => handleLookupCustomer()}
                     disabled={isSearchingCustomer}
-                    className="h-11 px-4 rounded-2xl bg-purple-700 hover:bg-purple-800 text-white font-bold text-[12.5px] flex items-center gap-1.5 shadow-sm active:scale-95 transition-all cursor-pointer disabled:opacity-50"
+                    className="h-11 px-3.5 sm:px-4 rounded-xl sm:rounded-2xl bg-purple-700 hover:bg-purple-800 text-white font-bold text-[12.5px] flex items-center gap-1.5 shadow-sm shadow-purple-700/20 active:scale-95 transition-all cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
                   >
                     {isSearchingCustomer ? (
                       <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
                     ) : (
                       <>
-                        <span className="material-symbols-outlined text-[18px]">verified</span>
+                        <span className="material-symbols-outlined text-[17px]">verified</span>
                         <span>Verify</span>
                       </>
                     )}
                   </button>
 
                   <button
+                    type="button"
                     onClick={() => {
                       setCameraScanMode('customer');
                       setShowCameraScanner(true);
                     }}
-                    className="h-11 px-3.5 rounded-2xl bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 font-bold text-[12.5px] flex items-center gap-1 active:scale-95 transition-all cursor-pointer"
+                    className="w-11 h-11 rounded-xl sm:rounded-2xl bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 flex items-center justify-center active:scale-95 transition-all cursor-pointer shrink-0"
                     title="Scan Customer QR Code"
+                    aria-label="Scan Customer QR Code"
                   >
                     <span className="material-symbols-outlined text-[20px]">qr_code_scanner</span>
                   </button>
@@ -1178,36 +1190,37 @@ export default function B2BBillingPage() {
 
                 {/* Verified Customer Card */}
                 {verifiedCustomer && (
-                  <div className="p-3 bg-gradient-to-r from-emerald-50 via-teal-50/50 to-white border border-emerald-200 rounded-2xl flex items-center justify-between gap-3 animate-reveal">
-                    <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="p-3 bg-gradient-to-r from-emerald-50 via-teal-50/50 to-white border border-emerald-200 rounded-2xl flex items-center justify-between gap-2.5 animate-reveal">
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
                       <div className="w-10 h-10 rounded-full bg-emerald-600 text-white flex items-center justify-center font-bold text-[15px] shrink-0">
                         {verifiedCustomer.name ? verifiedCustomer.name.charAt(0).toUpperCase() : 'U'}
                       </div>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1">
                           <p className="font-bold text-[13.5px] text-slate-900 truncate">
                             {verifiedCustomer.name}
                           </p>
-                          <span className="material-symbols-outlined text-[16px] text-emerald-600" style={{ fontVariationSettings: "'FILL' 1" }}>
+                          <span className="material-symbols-outlined text-[16px] text-emerald-600 shrink-0" style={{ fontVariationSettings: "'FILL' 1" }}>
                             verified
                           </span>
                         </div>
-                        <p className="text-[11px] text-slate-600 font-mono">
-                          ID: <strong className="text-purple-700">{verifiedCustomer.zeebacId}</strong> • {verifiedCustomer.phone}
+                        <p className="text-[11px] text-slate-600 font-mono truncate">
+                          <strong className="text-purple-700">{verifiedCustomer.zeebacId}</strong> • {verifiedCustomer.phone}
                         </p>
                       </div>
                     </div>
 
                     <div className="text-right shrink-0">
-                      <span className="text-[9.5px] font-bold uppercase tracking-wider text-emerald-700 bg-emerald-100/60 px-2 py-0.5 rounded-md block">
-                        Cashback Eligible
+                      <span className="text-[9.5px] font-bold uppercase tracking-wider text-emerald-700 bg-emerald-100/70 px-2 py-0.5 rounded-full block whitespace-nowrap">
+                        Cashback OK
                       </span>
                       <button
+                        type="button"
                         onClick={() => {
                           setVerifiedCustomer(null);
                           setCustomerQuery('');
                         }}
-                        className="text-[11px] text-slate-400 hover:text-red-500 font-semibold mt-0.5 cursor-pointer"
+                        className="text-[11px] text-slate-500 hover:text-red-500 font-semibold mt-0.5 cursor-pointer"
                       >
                         Change
                       </button>
@@ -1223,32 +1236,35 @@ export default function B2BBillingPage() {
               </div>
 
               {/* 2. Barcode Scanner & Quick Add Toolbar */}
-              <div className="bg-white rounded-3xl p-4 sm:p-5 border border-slate-100 shadow-sm space-y-3">
-                <div className="flex items-center justify-between">
+              <div className="bg-white rounded-2xl sm:rounded-3xl p-3.5 sm:p-5 border border-slate-100 shadow-sm space-y-2.5 sm:space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <label className="text-[11px] font-extrabold text-slate-700 uppercase tracking-wider">
-                    Scan Barcode or Search Store Product
+                    <span className="sm:hidden">Scan or Search Product</span>
+                    <span className="hidden sm:inline">Scan Barcode or Search Store Product</span>
                   </label>
-                  <div className="flex items-center gap-2">
+                  <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto">
                     <button
+                      type="button"
                       onClick={() => setShowCatalogModal(true)}
-                      className="text-xs font-bold text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 px-2.5 py-1 rounded-xl transition-all flex items-center gap-1 cursor-pointer"
+                      className="h-9 sm:h-auto text-[11.5px] sm:text-xs font-bold text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 px-2.5 py-1.5 sm:py-1 rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap active:scale-95"
                     >
-                      <span className="material-symbols-outlined text-[16px]">menu_book</span>
-                      <span>Pick From Catalog</span>
+                      <span className="material-symbols-outlined text-[16px] shrink-0">menu_book</span>
+                      <span>From Catalog</span>
                     </button>
                     <button
+                      type="button"
                       onClick={() => setShowCustomItemModal(true)}
-                      className="text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-2.5 py-1 rounded-xl transition-all flex items-center gap-1 cursor-pointer"
+                      className="h-9 sm:h-auto text-[11.5px] sm:text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-2.5 py-1.5 sm:py-1 rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap active:scale-95"
                     >
-                      <span className="material-symbols-outlined text-[16px]">add_circle</span>
+                      <span className="material-symbols-outlined text-[16px] shrink-0">add_circle</span>
                       <span>Custom Item</span>
                     </button>
                   </div>
                 </div>
 
                 <div className="flex items-center gap-2">
-                  <div className="relative flex-1">
-                    <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-[20px]">
+                  <div className="relative flex-1 min-w-0">
+                    <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-[19px]">
                       barcode
                     </span>
                     <input
@@ -1256,26 +1272,30 @@ export default function B2BBillingPage() {
                       value={retailBarcode}
                       onChange={(e) => setRetailBarcode(e.target.value)}
                       onKeyDown={(e) => e.key === 'Enter' && handleRetailProductLookup()}
-                      placeholder="Scan with barcode gun or type product name/barcode..."
-                      className="w-full h-11 pl-10 pr-4 bg-slate-50 border border-slate-200 rounded-2xl text-[13.5px] font-mono font-bold text-slate-900 focus:outline-none focus:border-purple-600 transition-all placeholder:font-sans placeholder:font-normal placeholder:text-slate-400"
+                      placeholder="Barcode or product name..."
+                      className="w-full h-11 pl-9 pr-3 bg-slate-50 border border-slate-200 rounded-xl sm:rounded-2xl text-[13px] sm:text-[13.5px] font-mono font-bold text-slate-900 focus:outline-none focus:border-purple-600 focus:bg-white transition-all placeholder:font-sans placeholder:font-normal placeholder:text-slate-400"
                     />
                   </div>
 
                   <button
+                    type="button"
                     onClick={() => handleRetailProductLookup()}
                     disabled={isLookingUpRetailProduct}
-                    className="h-11 px-4 rounded-2xl bg-purple-700 hover:bg-purple-800 text-white font-bold text-[12.5px] flex items-center gap-1.5 shadow-sm active:scale-95 transition-all cursor-pointer disabled:opacity-50"
+                    className="h-11 px-3.5 sm:px-4 rounded-xl sm:rounded-2xl bg-purple-700 hover:bg-purple-800 text-white font-bold text-[12.5px] flex items-center gap-1 shadow-sm shadow-purple-700/20 active:scale-95 transition-all cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
                   >
-                    {isLookingUpRetailProduct ? 'Adding...' : 'Add Item'}
+                    <span className="sm:hidden">{isLookingUpRetailProduct ? '...' : 'Add'}</span>
+                    <span className="hidden sm:inline">{isLookingUpRetailProduct ? 'Adding...' : 'Add Item'}</span>
                   </button>
 
                   <button
+                    type="button"
                     onClick={() => {
                       setCameraScanMode('product');
                       setShowCameraScanner(true);
                     }}
-                    className="h-11 px-3.5 rounded-2xl bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 font-bold text-[12.5px] flex items-center gap-1 active:scale-95 transition-all cursor-pointer"
+                    className="w-11 h-11 rounded-xl sm:rounded-2xl bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 flex items-center justify-center active:scale-95 transition-all cursor-pointer shrink-0"
                     title="Scan Product with Camera"
+                    aria-label="Scan Product with Camera"
                   >
                     <span className="material-symbols-outlined text-[20px]">photo_camera</span>
                   </button>

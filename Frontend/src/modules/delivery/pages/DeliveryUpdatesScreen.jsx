@@ -127,11 +127,24 @@ export default function DeliveryUpdatesScreen() {
 
         {/* ─── Stories (admin-published) ─── */}
         {feed.stories.length > 0 && (
-          <div className="flex items-center gap-3 overflow-x-auto scroll-hide py-1">
+          <div className="flex items-start gap-3 overflow-x-auto scroll-hide py-1">
             {feed.stories.map((story) => (
               <button key={story._id} onClick={() => setActiveStory(story)} className="flex flex-col items-center shrink-0 cursor-pointer group">
-                <div className="w-16 h-16 rounded-full p-[2px] bg-gradient-to-tr from-purple-600 to-amber-500">
-                  <img src={story.imageUrl} alt={story.title} className="w-full h-full rounded-full object-cover border-2 border-white" />
+                <div className="w-16 h-16 rounded-full p-[2px] bg-gradient-to-tr from-purple-600 to-amber-500 shrink-0">
+                  <div className="w-full h-full rounded-full overflow-hidden border-2 border-white bg-slate-100 flex items-center justify-center">
+                    {story.imageUrl ? (
+                      <img
+                        src={story.imageUrl}
+                        alt={story.title}
+                        onError={(e) => {
+                          e.currentTarget.style.display = 'none';
+                        }}
+                        className="w-full h-full object-cover object-center"
+                      />
+                    ) : (
+                      <span className="material-symbols-outlined text-[24px] text-purple-600">campaign</span>
+                    )}
+                  </div>
                 </div>
                 <span className="text-[11px] font-bold text-slate-700 mt-1 max-w-[72px] truncate">{story.badge || story.title}</span>
               </button>
@@ -190,7 +203,11 @@ export default function DeliveryUpdatesScreen() {
             <h3 className="font-display font-black text-sm text-slate-900">From Zeebac</h3>
             {feed.announcements.map((a) => (
               <div key={a._id} className="bg-white rounded-2xl border border-slate-100 shadow-2xs overflow-hidden">
-                {a.imageUrl && <img src={a.imageUrl} alt="" className="w-full h-32 object-cover" />}
+                {a.imageUrl && (
+                  <div className="w-full bg-slate-100 flex items-center justify-center overflow-hidden">
+                    <img src={a.imageUrl} alt={a.title || ''} className="w-full max-h-72 object-contain" />
+                  </div>
+                )}
                 <div className="p-3.5">
                   <div className="flex items-center gap-2">
                     <span className="material-symbols-outlined text-[18px] text-purple-700">campaign</span>
@@ -214,8 +231,8 @@ export default function DeliveryUpdatesScreen() {
                 const thumb = v.imageUrl || youtubeThumb(v.videoUrl);
                 return (
                   <button key={v._id} onClick={() => setSelectedVideo(v)} className="w-56 shrink-0 bg-white rounded-2xl border border-slate-100 overflow-hidden text-left cursor-pointer group">
-                    <div className="relative h-28 bg-slate-900">
-                      {thumb && <img src={thumb} alt="" className="w-full h-full object-cover opacity-80" />}
+                    <div className="relative aspect-video bg-slate-900 overflow-hidden">
+                      {thumb && <img src={thumb} alt="" className="w-full h-full object-cover object-center opacity-85" />}
                       <span className="absolute inset-0 flex items-center justify-center">
                         <span className="w-10 h-10 rounded-full bg-white/90 flex items-center justify-center shadow">
                           <span className="material-symbols-outlined text-[24px] text-slate-900">play_arrow</span>
@@ -270,7 +287,9 @@ export default function DeliveryUpdatesScreen() {
       {activeStory && (
         <div className="fixed inset-0 z-50 bg-black/95 flex items-center justify-center p-4" onClick={() => setActiveStory(null)}>
           <div className="w-full max-w-[420px] rounded-3xl overflow-hidden bg-slate-900 relative" onClick={(e) => e.stopPropagation()}>
-            <img src={activeStory.imageUrl} alt={activeStory.title} className="w-full max-h-[60vh] object-cover" />
+            <div className="w-full bg-black flex items-center justify-center">
+              <img src={activeStory.imageUrl} alt={activeStory.title} className="w-full max-h-[65vh] object-contain" />
+            </div>
             <button onClick={() => setActiveStory(null)} className="absolute top-3 right-3 w-8 h-8 rounded-full bg-black/60 text-white flex items-center justify-center cursor-pointer" aria-label="Close story">
               <span className="material-symbols-outlined text-[18px]">close</span>
             </button>

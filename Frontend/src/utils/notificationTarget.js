@@ -19,19 +19,31 @@ export function resolveVendorNotificationTarget(notif) {
   if (!notif) return null;
 
   // 1. An explicit in-app destination from the server always wins. Only
-  //    same-origin paths are honoured, so a bad value can't send the seller off-site.
+  //    same-origin paths are honoured, and legacy `/chat` paths are kept in
+  //    the vendor panel.
   const url = notif.data?.url;
-  if (typeof url === 'string' && url.startsWith('/')) return url;
+  if (typeof url === 'string' && url.startsWith('/')) {
+    if (url === '/chat' || url.startsWith('/chat?')) return `/vendor${url}`;
+    return url;
+  }
 
-  // 2. A chat message: open that conversation. Older chat rows carry no url,
-  //    only the conversation id.
+  // 2. A chat message: open that exact conversation when an id is present,
+  //    or the chat inbox as a safe fallback so chat alerts are always clickable.
+  const isChatRef = String(notif.referenceType || '').toLowerCase() === 'conversation';
   const conversationId =
     notif.data?.conversationId ||
-    (String(notif.referenceType || '').toLowerCase() === 'conversation' ? notif.referenceId : null);
+    (isChatRef ? notif.referenceId : null);
   if (conversationId) {
     const id = typeof conversationId === 'object' ? conversationId._id : conversationId;
     if (id) return `/vendor/chat?c=${encodeURIComponent(String(id))}`;
   }
+  const isChatNotif =
+    isChatRef ||
+    notif.data?.isChat === 'true' ||
+    notif.data?.isChat === true ||
+    notif.icon === 'chat' ||
+    String(notif.title || '').trim().startsWith('💬');
+  if (isChatNotif) return '/vendor/chat';
 
   // 3. The order id the server attached alongside the notification.
   if (notif.data?.orderId) return asOrderPath(notif.data.orderId);

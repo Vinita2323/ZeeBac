@@ -252,7 +252,7 @@ function App() {
     if (!accessToken) return;
 
     const user = useAuthStore.getState().currentUser;
-    const role = user?.role || (user?.storeName ? 'vendor' : 'customer');
+    const role = user?.role || (user?.storeName || window.location.pathname.startsWith('/vendor') ? 'vendor' : 'customer');
 
     const socket = connectSocket(accessToken);
 

@@ -40,7 +40,7 @@ export default function DashboardPage() {
     { label: 'Net Platform Income', value: `₹${(data?.totalNetPlatformRevenue || 0).toLocaleString()}`, icon: 'savings', trend: 'Base earnings excluding GST', color: 'text-teal-600', bg: 'bg-teal-500/10', path: '/admin/transactions' },
     { label: 'Pending Payouts', value: data?.totalPendingPayouts || 0, icon: 'pending_actions', trend: `${data?.pendingVendorsPayouts || 0} Vendors · ${data?.pendingUsersPayouts || 0} Users`, color: (data?.totalPendingPayouts || 0) > 0 ? 'text-amber-600' : 'text-gray-600', bg: (data?.totalPendingPayouts || 0) > 0 ? 'bg-amber-500/10' : 'bg-gray-100', path: '/admin/payouts', isAlert: (data?.totalPendingPayouts || 0) > 0 },
     { label: 'Total Users', value: data?.totalUsers || 0, icon: 'groups', trend: 'Total registered customers', color: 'text-primary', bg: 'bg-primary/10', path: '/admin/users' },
-    { label: 'Total Vendors', value: data?.totalVendors || 0, icon: 'storefront', trend: `${data?.pendingVendors || 0} pending approval`, color: 'text-orange-500', bg: 'bg-orange-500/10', path: '/admin/vendors' },
+    { label: 'Total Vendors', value: data?.totalVendors || 0, icon: 'storefront', trend: `${data?.pendingVendorApplications || 0} pending review`, color: 'text-orange-500', bg: 'bg-orange-500/10', path: '/admin/vendors' },
     { label: 'Support Tickets', value: data?.openSupportTickets || 0, icon: 'support_agent', trend: `${data?.openSupportTickets || 0} need attention`, color: data?.openSupportTickets > 0 ? 'text-rose-600' : 'text-purple-600', bg: data?.openSupportTickets > 0 ? 'bg-rose-500/10' : 'bg-purple-500/10', path: '/admin/support', isAlert: (data?.openSupportTickets || 0) > 0 },
     { label: 'Gross Volume', value: `₹${(data?.totalRevenue || 0).toLocaleString()}`, icon: 'payments', trend: 'Total transactions volume', color: 'text-green-600', bg: 'bg-green-500/10', path: '/admin/transactions' },
     {
@@ -401,7 +401,11 @@ export default function DashboardPage() {
         <div className="bg-white rounded-xl border border-outline-variant/5 shadow-[0_4px_20px_rgba(0,0,0,0.03)] overflow-hidden flex flex-col">
           <div className="flex-wrap gap-2 p-4 border-b border-outline-variant/5 flex justify-between items-center bg-[#fafafa]">
             <h3 className="font-title-md font-bold text-on-surface text-[14px]">Verification Queue</h3>
-            <span className="bg-orange-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">{data?.pendingVendors || 0} Pending</span>
+            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+              (data?.pendingVendorApplications || 0) > 0 ? 'bg-orange-500 text-white' : 'bg-slate-200 text-slate-600'
+            }`}>
+              {data?.pendingVendorApplications || 0} Pending
+            </span>
           </div>
           <div className="p-3 space-y-2 flex-1">
             {pendingVendors.length === 0 && (

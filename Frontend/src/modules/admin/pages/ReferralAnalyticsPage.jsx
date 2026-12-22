@@ -135,12 +135,16 @@ export default function ReferralAnalyticsPage() {
     if (!stats.topReferrers || stats.topReferrers.length === 0) return alert('No referral data to export.');
     const headers = ["User Name", "Successful Invites", "Total Earned", "Status"];
     const rows = stats.topReferrers.map(r => [r.name, r.invites, r.earned, r.status]);
-    const csvContent = [headers.join(","), ...rows.map(r => r.map(c => `"${c || ''}"`).join(","))].join("\n");
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const escapeCell = (c) => `"${String(c ?? '').replace(/"/g, '""')}"`;
+    const csvContent = [headers.map(escapeCell).join(","), ...rows.map(r => r.map(escapeCell).join(","))].join("\n");
+    // Prefix UTF-8 BOM so Excel renders the ₹ symbol correctly instead of â‚¹
+    const blob = new Blob([`\uFEFF${csvContent}`], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
-    link.href = URL.createObjectURL(blob);
+    link.href = url;
     link.download = `ReferralAnalytics_${new Date().toISOString().split('T')[0]}.csv`;
     link.click();
+    URL.revokeObjectURL(url);
   };
 
   if (isLoading) return <div className="p-8 text-center text-on-surface-variant font-bold">Loading Stats...</div>;

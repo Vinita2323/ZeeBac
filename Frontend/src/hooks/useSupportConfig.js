@@ -35,7 +35,9 @@ export const toTelHref = (phone) => `tel:${String(phone || '').replace(/[^\d+]/g
 
 /** wa.me link for a phone number, with an optional prefilled message */
 export const toWhatsAppHref = (phone, text) => {
-  const digits = String(phone || '').replace(/\D/g, '');
+  let digits = String(phone || '').replace(/\D/g, '');
+  if (digits.length === 11 && digits.startsWith('0')) digits = digits.slice(1);
+  if (digits.length === 10) digits = `91${digits}`;
   return `https://wa.me/${digits}${text ? `?text=${encodeURIComponent(text)}` : ''}`;
 };
 

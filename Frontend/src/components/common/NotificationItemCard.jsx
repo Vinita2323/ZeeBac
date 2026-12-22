@@ -58,11 +58,26 @@ export default function NotificationItemCard({ notif, onMarkAsRead, onCardClick,
   // Cards 1 and 2 used to only mark-as-read and swallow the tap, so an order
   // alert that happened to render as a "success" card was a dead end. Every
   // card now runs the same handler; the parent decides if there is a target.
-  const hasLink = Boolean(to || notif.data?.url);
+  const hasLink = Boolean(
+    to ||
+    notif.data?.url ||
+    notif.data?.isChat === 'true' ||
+    notif.data?.isChat === true ||
+    String(notif.referenceType || '').toLowerCase() === 'conversation' ||
+    notif.icon === 'chat'
+  );
 
   const handleCardActivate = () => {
     if (!notif.isRead) onMarkAsRead?.(notif._id);
     onCardClick?.(notif);
+  };
+
+  const handleKeyDown = (e) => {
+    if (!hasLink) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      handleCardActivate();
+    }
   };
 
   // Extract amount
@@ -360,8 +375,11 @@ export default function NotificationItemCard({ notif, onMarkAsRead, onCardClick,
 
   return (
     <div
+      role={hasLink ? 'button' : undefined}
+      tabIndex={hasLink ? 0 : undefined}
       onClick={handleCardActivate}
-      className={`bg-white rounded-2xl border border-slate-100 shadow-[0_2px_10px_rgba(0,0,0,0.03)] p-3.5 sm:p-4 transition-all text-left relative ${hasLink ? 'cursor-pointer hover:shadow-md' : ''}`}
+      onKeyDown={handleKeyDown}
+      className={`bg-white rounded-2xl border border-slate-100 shadow-[0_2px_10px_rgba(0,0,0,0.03)] p-3.5 sm:p-4 transition-all text-left relative ${hasLink ? 'cursor-pointer hover:shadow-md active:scale-[0.99]' : ''}`}
       style={{ borderLeft: `4px solid ${accentColor}` }}
     >
       <div className="flex items-start gap-3 sm:gap-3.5">
@@ -389,9 +407,14 @@ export default function NotificationItemCard({ notif, onMarkAsRead, onCardClick,
             </div>
           </div>
 
-          <p className="text-[13px] text-slate-600 font-normal leading-relaxed mt-1">
-            {renderFormattedMessage(notif.message)}
-          </p>
+          <div className="flex items-end justify-between gap-2 mt-1">
+            <p className="text-[13px] text-slate-600 font-normal leading-relaxed flex-1 min-w-0">
+              {renderFormattedMessage(notif.message)}
+            </p>
+            {hasLink && (
+              <span className="material-symbols-outlined text-[18px] text-slate-400 shrink-0">chevron_right</span>
+            )}
+          </div>
         </div>
       </div>
     </div>

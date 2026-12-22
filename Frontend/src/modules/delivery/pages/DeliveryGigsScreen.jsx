@@ -195,20 +195,22 @@ export default function DeliveryGigsScreen() {
   };
 
   return (
-    <div className="min-h-screen bg-[#f5f6f8] text-slate-900 pb-24 font-sans">
+    <div className="min-h-screen bg-[#f5f6f8] text-slate-900 pb-24 font-sans overflow-x-hidden">
       {/* Top Header */}
       <DeliveryTopBar />
 
-      <main className="max-w-[480px] mx-auto p-4 space-y-4">
-        {/* Working Zone Selector Chip Bar */}
-        <div className="bg-white rounded-2xl p-3 border border-slate-100 shadow-2xs flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold">
-              <span className="material-symbols-outlined text-[18px]">location_on</span>
+      <main className="w-full max-w-[480px] mx-auto px-3.5 sm:px-4 py-3.5 sm:py-4 space-y-3.5 sm:space-y-4">
+        {/* Working Zone Selector Card — stacked cleanly so long zone names never overflow */}
+        <div className="bg-white rounded-2xl p-3.5 border border-slate-100 shadow-2xs space-y-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+              <span className="material-symbols-outlined text-[20px]">location_on</span>
             </div>
-            <div>
-              <p className="text-[10px] font-black uppercase text-slate-400">Current Working Zone</p>
-              <h4 className="font-display font-black text-xs text-slate-900">
+            <div className="min-w-0 flex-1">
+              <p className="text-[10px] font-black uppercase tracking-wider text-slate-400 leading-none">
+                Current Working Zone
+              </p>
+              <h4 className="font-display font-black text-[13px] text-slate-900 truncate mt-1">
                 {!zoneReady
                   ? 'Locating…'
                   : selectedZone
@@ -218,49 +220,58 @@ export default function DeliveryGigsScreen() {
             </div>
           </div>
 
-          {/* Quick Zone Picker Dropdown */}
-          <select
-            value={selectedZone}
-            onChange={(e) => handleZoneChange(e.target.value)}
-            className="text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-slate-800 outline-hidden cursor-pointer"
-          >
-            {!selectedZone && (
-              <option value="" disabled>
-                Choose zone
-              </option>
-            )}
-            {zones.map((z) => (
-              <option key={z.zoneId || z._id} value={z.name}>
-                {z.name} {z.surgeBonus > 0 ? `(+₹${z.surgeBonus} Surge)` : ''}
-              </option>
-            ))}
-          </select>
+          {/* Full-width Zone Picker Dropdown */}
+          <div className="relative">
+            <select
+              value={selectedZone}
+              onChange={(e) => handleZoneChange(e.target.value)}
+              aria-label="Choose working zone"
+              className="w-full h-10 appearance-none text-xs font-bold bg-slate-50 hover:bg-slate-100/80 border border-slate-200 rounded-xl pl-3 pr-9 text-slate-800 focus:outline-none focus:border-emerald-500 focus:bg-white transition-colors cursor-pointer truncate"
+            >
+              {!selectedZone && (
+                <option value="" disabled>
+                  Choose zone
+                </option>
+              )}
+              {zones.map((z) => (
+                <option key={z.zoneId || z._id} value={z.name}>
+                  {z.name} {z.surgeBonus > 0 ? `(+₹${z.surgeBonus} Surge)` : ''}
+                </option>
+              ))}
+            </select>
+            <span className="material-symbols-outlined pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-[18px]">
+              expand_more
+            </span>
+          </div>
         </div>
 
         {/* View Switcher: Book Gigs vs My Booked Shifts */}
-        <div className="flex p-1 bg-slate-200/80 rounded-2xl">
+        <div className="flex p-1 bg-slate-200/80 rounded-2xl gap-1">
           <button
+            type="button"
             onClick={() => setActiveTab('book')}
-            className={`flex-1 py-2 text-xs font-black rounded-xl transition-all cursor-pointer ${
+            className={`flex-1 min-w-0 py-2 px-2 text-[11.5px] sm:text-xs font-black rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap ${
               activeTab === 'book'
                 ? 'bg-white text-slate-900 shadow-xs'
                 : 'text-slate-500 hover:text-slate-800'
             }`}
           >
-            📅 Available Slots ({slots.length})
+            <span className="material-symbols-outlined text-[15px] shrink-0">calendar_month</span>
+            <span className="truncate">Slots ({slots.length})</span>
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab('my_gigs')}
-            className={`flex-1 py-2 text-xs font-black rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+            className={`flex-1 min-w-0 py-2 px-2 text-[11.5px] sm:text-xs font-black rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
               activeTab === 'my_gigs'
                 ? 'bg-emerald-600 text-white shadow-xs'
                 : 'text-slate-500 hover:text-slate-800'
             }`}
           >
-            <span>My Booked Shifts</span>
+            <span className="truncate">My Shifts</span>
             {bookedGigs.length > 0 && (
               <span
-                className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
+                className={`min-w-[18px] h-[18px] px-1 inline-flex items-center justify-center rounded-full text-[10px] font-black shrink-0 ${
                   activeTab === 'my_gigs' ? 'bg-white text-emerald-700' : 'bg-emerald-600 text-white'
                 }`}
               >
@@ -294,11 +305,11 @@ export default function DeliveryGigsScreen() {
         {activeTab === 'book' && (
           <div className="space-y-4">
             {/* Month Title */}
-            <div className="pt-1 flex items-center justify-between">
-              <p className="text-[11px] font-black uppercase tracking-widest text-slate-400">
+            <div className="pt-1 flex items-center justify-between gap-2">
+              <p className="text-[11px] font-black uppercase tracking-widest text-slate-400 truncate min-w-0">
                 {currentMonthName} {currentYear} • NEXT 7 DAYS
               </p>
-              <span className="text-[11px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full">
+              <span className="text-[11px] font-bold text-emerald-600 bg-emerald-50 px-2.5 py-0.5 rounded-full whitespace-nowrap shrink-0">
                 Slots Open
               </span>
             </div>
@@ -341,11 +352,11 @@ export default function DeliveryGigsScreen() {
 
             {/* Selected Date Header */}
             {selectedDay && (
-              <div className="bg-slate-100 rounded-xl px-3 py-2 flex items-center justify-between text-xs">
-                <span className="font-bold text-slate-700">
+              <div className="bg-slate-100 rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                <span className="font-bold text-slate-700 whitespace-nowrap shrink-0">
                   {selectedDay.dayName}, {selectedDay.fullDateFormatted || selectedDay.date}
                 </span>
-                <span className="text-slate-500 text-[11px]">
+                <span className="text-slate-500 text-[11px] truncate min-w-0">
                   {selectedZone ? `${selectedZone} Area` : 'Choose your zone'}
                 </span>
               </div>
@@ -369,27 +380,27 @@ export default function DeliveryGigsScreen() {
                   return (
                     <div
                       key={slot.slotId}
-                      className={`p-3.5 rounded-2xl border transition-all flex items-center justify-between ${
+                      className={`p-3.5 rounded-2xl border transition-all flex items-center justify-between gap-3 ${
                         booked
                           ? 'bg-emerald-50/80 border-emerald-300 shadow-2xs'
                           : 'bg-white border-slate-200 hover:border-slate-300'
                       }`}
                     >
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-display font-black text-xs text-slate-900">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-display font-black text-xs text-slate-900 whitespace-nowrap">
                             {slot.timeRange || slot.time}
                           </span>
                           {(slot.isHot || (slot.surgeBonus && slot.surgeBonus > 0)) && (
-                            <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-black uppercase tracking-wider">
+                            <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-black uppercase tracking-wider whitespace-nowrap">
                               +{slot.surgeBonus || 20} SURGE 🔥
                             </span>
                           )}
                         </div>
-                        <p className="text-[11px] text-slate-500 font-medium mt-0.5">
+                        <p className="text-[11px] text-slate-500 font-medium mt-0.5 truncate">
                           {slot.label}
                         </p>
-                        <p className="text-[10px] text-emerald-700 font-bold mt-0.5">
+                        <p className="text-[10px] text-emerald-700 font-bold mt-0.5 truncate">
                           {slot.incentiveBadge || (slot.surgeBonus ? `+₹${slot.surgeBonus} extra per order` : 'High Demand Slot')}
                         </p>
                       </div>
@@ -397,7 +408,7 @@ export default function DeliveryGigsScreen() {
                       <button
                         onClick={() => handleBookSlot(selectedDay, slot)}
                         disabled={isSubmitting || booked}
-                        className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                        className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                           booked
                             ? 'bg-emerald-600 text-white shadow-2xs cursor-default'
                             : 'bg-slate-900 hover:bg-black text-white shadow-2xs active:scale-95'
@@ -447,14 +458,14 @@ export default function DeliveryGigsScreen() {
                     key={gig.gigId}
                     className="bg-white rounded-2xl p-4 border border-slate-100 shadow-2xs space-y-3"
                   >
-                    <div className="flex items-start justify-between">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-black font-display text-slate-900">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-xs font-black font-display text-slate-900 whitespace-nowrap">
                             {gig.timeRange}
                           </span>
                           <span
-                            className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase ${
+                            className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase whitespace-nowrap ${
                               isCheckedIn
                                 ? 'bg-emerald-100 text-emerald-800'
                                 : 'bg-blue-100 text-blue-800'
@@ -466,13 +477,13 @@ export default function DeliveryGigsScreen() {
                         <p className="text-xs text-slate-600 font-bold mt-0.5">
                           📅 {gig.date} {isToday ? '(Today)' : ''}
                         </p>
-                        <p className="text-[11px] text-slate-400 font-medium">
+                        <p className="text-[11px] text-slate-400 font-medium break-words">
                           📍 Zone: <span className="text-slate-700 font-semibold">{gig.zone}</span>
                           {gig.surgeBonus > 0 && ` • +₹${gig.surgeBonus} Surge Bonus`}
                         </p>
                       </div>
 
-                      <div className="text-right">
+                      <div className="text-right shrink-0">
                         <span className="font-mono text-xs font-black text-emerald-700">
                           {gig.gigId.slice(-6)}
                         </span>
@@ -500,14 +511,14 @@ export default function DeliveryGigsScreen() {
                           </button>
                         </>
                       ) : (
-                        <div className="flex items-center justify-between w-full">
-                          <div className="flex items-center gap-1.5 text-xs text-emerald-700 font-black">
-                            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
-                            <span>Shift Active • You are Online</span>
+                        <div className="flex items-center justify-between gap-2 w-full">
+                          <div className="flex items-center gap-1.5 text-xs text-emerald-700 font-black min-w-0">
+                            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping shrink-0" />
+                            <span className="truncate">Shift Active • Online</span>
                           </div>
                           <button
                             onClick={() => navigate('/delivery')}
-                            className="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-bold cursor-pointer"
+                            className="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
                           >
                             Go to Orders →
                           </button>

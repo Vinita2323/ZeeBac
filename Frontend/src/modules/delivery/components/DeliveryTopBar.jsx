@@ -59,13 +59,13 @@ export default function DeliveryTopBar({ onToggleOnline, isTogglingOnline, activ
 
   return (
     <>
-      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md px-4 py-2.5 border-b border-slate-100 shadow-2xs">
-        <div className="max-w-[480px] mx-auto flex items-center justify-between">
+      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md px-3.5 sm:px-4 py-2.5 border-b border-slate-100 shadow-2xs">
+        <div className="max-w-[480px] mx-auto flex items-center justify-between gap-2">
           {/* Offline / Online Pill Switch */}
           <button
             onClick={handleToggle}
             disabled={isToggling}
-            className={`flex items-center gap-2 px-3 py-1.5 rounded-full transition-all duration-300 shadow-2xs active:scale-95 cursor-pointer border ${
+            className={`flex items-center gap-2 px-3 py-1.5 rounded-full transition-all duration-300 shadow-2xs active:scale-95 cursor-pointer border whitespace-nowrap shrink-0 ${
               isOnline
                 ? 'bg-emerald-500 border-emerald-600 text-white'
                 : 'bg-slate-200/90 border-slate-300 text-slate-700'
@@ -73,7 +73,7 @@ export default function DeliveryTopBar({ onToggleOnline, isTogglingOnline, activ
           >
             {/* Pill Toggle Knob */}
             <div
-              className={`w-5 h-5 rounded-full bg-white shadow-sm flex items-center justify-center transition-all duration-300 ${
+              className={`w-5 h-5 rounded-full bg-white shadow-sm flex items-center justify-center transition-all duration-300 shrink-0 ${
                 isOnline ? 'order-last' : 'order-first'
               }`}
             >
@@ -89,7 +89,7 @@ export default function DeliveryTopBar({ onToggleOnline, isTogglingOnline, activ
           </button>
 
           {/* Right Action Icons: SOS, Help, Profile Avatar */}
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
             {/* SOS Emergency Siren Button */}
             <button
               onClick={() => setShowSosModal(true)}
