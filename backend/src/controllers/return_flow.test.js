@@ -5,7 +5,16 @@ import User from '../models/User.js';
 import Product from '../models/Product.js';
 import Wallet from '../models/Wallet.js';
 import Order from '../models/Order.js';
-import ReturnRequest from '../models/ReturnRequest.js';
+import ReturnRequest, { ADMIN_ACTION_RETURN_QUERY } from '../models/ReturnRequest.js';
+import AdminUser from '../models/AdminUser.js';
+import {
+  creditSellerForDeliveredOrder,
+  releaseCodCredits,
+  getSellerBalance,
+  reverseOrderCredit,
+} from '../utils/sellerSettlement.util.js';
+import { runSellerReturnHoldSweep } from '../utils/sellerReturnHold.util.js';
+import { runSellerRefundReminderSweep } from '../utils/sellerRefundReminder.util.js';
 import RewardConfig from '../models/RewardConfig.js';
 import DeliveryPartner from '../models/DeliveryPartner.js';
 import SellerLedger from '../models/SellerLedger.js';
@@ -160,16 +169,26 @@ const setup = async ({
   return { vendor, customer, order, returnable, nonReturnable };
 };
 
+// Where the refund goes, which the return form now requires. Raising a return
+// (a body with items) gets a UPI ID unless the test says otherwise.
+const REFUND_UPI = { type: 'UPI', upiId: 'asha@okaxis' };
 const asCustomer = (customer, params = {}, bodyData = {}) => ({
   user: { id: customer._id, role: 'user' },
   params,
-  body: bodyData,
+  body: bodyData.items && !('payoutDestination' in bodyData) ? { ...bodyData, payoutDestination: REFUND_UPI } : bodyData,
 });
 const asVendor = (vendor, params = {}, bodyData = {}, query = {}) => ({
   user: { id: vendor._id, role: 'vendor' },
   params,
   body: bodyData,
   query,
+});
+
+const asAdmin = (admin, params = {}, bodyData = {}) => ({
+  user: { id: admin._id, role: 'admin' },
+  params,
+  body: bodyData,
+  query: {},
 });
 
 /** Customer pays the home-pickup charge, exactly as the app does after checkout. */
@@ -256,31 +275,17 @@ describe('Return refund is computed per item', () => {
   });
 });
 
-describe('Whoever held the money refunds it', () => {
-  it('a COD order is refunded to the wallet and debited from the seller ledger', async () => {
-    const { vendor, customer, order, returnable } = await setup({ paymentMethod: 'CASH' });
-
-    // The seller was credited for this delivered order.
-    await SellerLedger.create({
-      vendorId: vendor._id,
-      type: 'ORDER_CREDIT',
-      amount: 450,
-      status: 'AVAILABLE',
-      orderId: order._id,
-      orderCode: order.orderId,
-      paymentMode: 'COD',
-      idempotencyKey: `ORDER_CREDIT_${order._id}`,
-    });
-
+describe('Admin pays every refund by hand', () => {
+  /** A RIDER return walked up to the rider collecting it. */
+  const collected = async (opts = {}) => {
+    const ctx = await setup(opts);
+    const { vendor, customer, order } = ctx;
     const created = makeRes();
     await createReturnRequest(
       asCustomer(customer, { orderId: order.orderId }, { items: [{ index: 0, quantity: 1 }], pickupMode: 'RIDER', reason: 'DAMAGED' }),
       created
     );
     const returnId = body(created).data.returnId;
-    // COD cash sat with the seller, so the seller bears it and it goes to the wallet.
-    expect(body(created).data.refund).toMatchObject({ bearer: 'SELLER', method: 'WALLET' });
-
     await payPickupFee(customer, returnId);
     await approveReturn(asVendor(vendor, { returnId }), makeRes());
     const rider = await DeliveryPartner.create({
@@ -291,94 +296,308 @@ describe('Whoever held the money refunds it', () => {
       status: 'AVAILABLE',
     });
     await assignReturnRider(asVendor(vendor, { returnId }, { riderId: rider._id }), makeRes());
-
     const assigned = await ReturnRequest.findOne({ returnId });
-    expect(assigned.pickup.riderEarning).toBe(30);
-
-    const walletBefore = await Wallet.findOne({ ownerId: customer._id });
-
-    // Rider collects with the customer's OTP, then hands over with the seller's.
-    const badOtp = makeRes();
-    await riderPickupReturn({ user: { id: rider._id, role: 'delivery_partner' }, params: { returnId }, body: { otp: '0000' } }, badOtp);
-    expect(body(badOtp).code).toBe('INVALID_OTP');
-
+    const pickupRes = makeRes();
     await riderPickupReturn(
       { user: { id: rider._id, role: 'delivery_partner' }, params: { returnId }, body: { otp: assigned.pickup.customerOtp } },
-      makeRes()
+      pickupRes
     );
-    await riderHandoverReturn(
-      { user: { id: rider._id, role: 'delivery_partner' }, params: { returnId }, body: { otp: assigned.pickup.sellerOtp } },
-      makeRes()
-    );
+    return { ...ctx, returnId, rider, assigned, created: body(created), pickup: body(pickupRes) };
+  };
 
-    // The refund already ran the moment the rider accepted the item, so pressing
-    // the button afterwards must not pay the customer a second time.
-    const walletAfterPickup = await Wallet.findOne({ ownerId: customer._id });
-    const refundRes = makeRes();
-    await processReturnRefund(asVendor(vendor, { returnId }), refundRes);
-    expect(body(refundRes).code).toBe('ALREADY_REFUNDED');
-    const walletAfterSecondAttempt = await Wallet.findOne({ ownerId: customer._id });
-    expect(walletAfterSecondAttempt.balance).toBe(walletAfterPickup.balance);
+  it('requires a UPI ID or bank account to raise a return', async () => {
+    const { customer, order } = await setup();
+    const raise = async (payoutDestination) => {
+      const res = makeRes();
+      await createReturnRequest(
+        asCustomer(customer, { orderId: order.orderId }, {
+          items: [{ index: 0, quantity: 1 }], pickupMode: 'IN_STORE', reason: 'DAMAGED', payoutDestination,
+        }),
+        res
+      );
+      return body(res);
+    };
+    expect((await raise(undefined)).code).toBe('REFUND_DETAILS_REQUIRED');
+    expect((await raise({ type: 'WALLET' })).code).toBe('REFUND_DETAILS_REQUIRED');
+    expect((await raise({ type: 'UPI', upiId: 'not-a-upi' })).code).toBe('REFUND_DETAILS_REQUIRED');
+    expect((await raise({ type: 'BANK', accountHolderName: 'Asha', accountNumber: '123', ifscCode: 'SBIN0001234' })).code)
+      .toBe('REFUND_DETAILS_REQUIRED');
+
+    const ok = await raise({ type: 'BANK', accountHolderName: 'Asha Verma', accountNumber: '1234 5678 9012', ifscCode: 'sbin0001234' });
+    expect(ok.success).toBe(true);
+    expect(ok.data.payoutDestination).toMatchObject({
+      type: 'BANK', accountHolderName: 'Asha Verma', accountNumber: '123456789012', ifscCode: 'SBIN0001234',
+    });
+    expect(ok.data.refund).toMatchObject({ bearer: 'ADMIN', method: 'BANK', status: 'PENDING' });
+  });
+
+  it('never refunds at pickup: admin is told, and only admin can pay it', async () => {
+    sendNotification.mockClear();
+    const admin = await AdminUser.create({ name: 'Admin', email: 'refunds@zeebac.com', passwordHash: 'x', isActive: true });
+    const { vendor, customer, order, returnId } = await collected();
+
+    const waiting = await ReturnRequest.findOne({ returnId });
+    expect(waiting.status).toBe('PICKED_UP');
+    expect(waiting.refund.status).toBe('PENDING');
+
+    // Admin hears that the refund is due.
+    const dueAlerts = () => sendNotification.mock.calls.map(([n]) => n).filter((n) => n.type === 'RETURN_REFUND_DUE');
+    await vi.waitFor(() => expect(dueAlerts()).toHaveLength(1));
+    const due = dueAlerts();
+    expect(due[0]).toMatchObject({ recipientId: admin._id, recipientType: 'admin', url: '/admin/returns' });
+
+    // The seller cannot push it.
+    const blocked = makeRes();
+    await processReturnRefund(asVendor(vendor, { returnId }, { method: 'WALLET' }), blocked);
+    expect(blocked.status).toHaveBeenCalledWith(403);
+    expect(body(blocked).code).toBe('ADMIN_PROCESSES_REFUNDS');
+
+    // It is counted on the admin's Returns badge until it is paid.
+    expect(await ReturnRequest.countDocuments({ _id: waiting._id, ...ADMIN_ACTION_RETURN_QUERY })).toBe(1);
+
+    const noMethod = makeRes();
+    await processReturnRefund(asAdmin(admin, { returnId }), noMethod);
+    expect(body(noMethod).code).toBe('REFUND_METHOD_REQUIRED');
+
+    await SellerLedger.create({
+      vendorId: vendor._id, type: 'ORDER_CREDIT', amount: 450, status: 'ON_HOLD', holdUntil: new Date(Date.now() + 86400000),
+      orderId: order._id, orderCode: order.orderId, paymentMode: 'COD', idempotencyKey: `ORDER_CREDIT_${order._id}`,
+    });
+    const walletBefore = await Wallet.findOne({ ownerId: customer._id });
+    const paid = makeRes();
+    await processReturnRefund(asAdmin(admin, { returnId }, { method: 'WALLET' }), paid);
+    expect(body(paid).success).toBe(true);
 
     const done = await ReturnRequest.findOne({ returnId });
     expect(done.status).toBe('COMPLETED');
-    expect(done.refund.status).toBe('COMPLETED');
-
-    // Customer's wallet went up by the refund, net of the reversed points.
-    expect(walletAfterPickup.balance).toBeGreaterThan(walletBefore.balance);
-
-    // The seller's ledger carries the matching reversal.
+    expect(done.refund).toMatchObject({ status: 'COMPLETED', method: 'WALLET', bearer: 'ADMIN' });
+    const walletAfter = await Wallet.findOne({ ownerId: customer._id });
+    expect(walletAfter.balance).toBe(walletBefore.balance + 236);
+    // The seller's held credit carries the matching reversal, also held.
     const reversal = await SellerLedger.findOne({ orderId: order._id, type: 'ORDER_REVERSAL' });
-    expect(reversal).toBeTruthy();
-    expect(reversal.amount).toBe(-236);
-
+    expect(reversal).toMatchObject({ amount: -236, status: 'ON_HOLD' });
     // Stock went back on the shelf and the order line records the return.
-    const restocked = await Product.findById(returnable._id);
-    expect(restocked.stock).toBe(11);
     const reloaded = await Order.findById(order._id);
     expect(reloaded.items[0].returnedQuantity).toBe(1);
-    expect(reloaded.returnSummary.lastStatus).toBe('COMPLETED');
+    expect(reloaded.refundedAmount).toBe(236);
+    expect(await ReturnRequest.countDocuments({ _id: done._id, ...ADMIN_ACTION_RETURN_QUERY })).toBe(0);
+
+    // A second press can never pay twice.
+    const again = makeRes();
+    await processReturnRefund(asAdmin(admin, { returnId }, { method: 'WALLET' }), again);
+    expect(body(again).code).toBe('ALREADY_REFUNDED');
+    expect((await Wallet.findOne({ ownerId: customer._id })).balance).toBe(walletAfter.balance);
   });
 
-  it('an online order is admin-borne, and the seller cannot push that refund', async () => {
-    const { vendor, customer, order } = await setup({ paymentMethod: 'ONLINE', paidOnline: true });
+  it('records a UPI or bank refund admin sent by hand, with its UTR, without touching the wallet', async () => {
+    const admin = await AdminUser.create({ name: 'Admin', email: 'upi@zeebac.com', passwordHash: 'x', isActive: true });
+    const { customer, returnId, order } = await collected({ paymentMethod: 'ONLINE', paidOnline: true });
+    const walletBefore = await Wallet.findOne({ ownerId: customer._id });
 
+    const noRef = makeRes();
+    await processReturnRefund(asAdmin(admin, { returnId }, { method: 'UPI' }), noRef);
+    expect(body(noRef).code).toBe('REFUND_REFERENCE_REQUIRED');
+
+    const paid = makeRes();
+    await processReturnRefund(asAdmin(admin, { returnId }, { method: 'UPI', transactionReference: 'UTR998877' }), paid);
+    expect(body(paid).success).toBe(true);
+    const done = await ReturnRequest.findOne({ returnId });
+    expect(done.refund).toMatchObject({ status: 'COMPLETED', method: 'UPI', transactionReference: 'UTR998877' });
+    expect((await Wallet.findOne({ ownerId: customer._id })).balance).toBe(walletBefore.balance);
+    const reloaded = await Order.findById(order._id);
+    expect(reloaded.refunds.at(-1)).toMatchObject({ refundId: 'UPI-UTR998877', amount: 236, status: 'PROCESSED' });
+
+    // The customer is told where it went.
+    const told = sendNotification.mock.calls.map(([n]) => n).filter((n) => n.recipientType === 'customer' && n.title === 'Return refund sent');
+    expect(told.at(-1).message).toContain('UTR998877');
+  });
+
+  it('waits until the item is actually back before it can be refunded', async () => {
+    const admin = await AdminUser.create({ name: 'Admin', email: 'early@zeebac.com', passwordHash: 'x', isActive: true });
+    const { vendor, customer, order } = await setup();
     const created = makeRes();
     await createReturnRequest(
-      asCustomer(customer, { orderId: order.orderId }, { items: [{ index: 0, quantity: 1 }], pickupMode: 'RIDER', reason: 'WRONG_ITEM' }),
+      asCustomer(customer, { orderId: order.orderId }, { items: [{ index: 0, quantity: 1 }], pickupMode: 'IN_STORE', reason: 'DAMAGED' }),
       created
     );
     const returnId = body(created).data.returnId;
-    // Admin captured this money through the gateway, so admin refunds to source.
-    expect(body(created).data.refund).toMatchObject({ bearer: 'ADMIN', method: 'ORIGINAL' });
-
-    await payPickupFee(customer, returnId);
     await approveReturn(asVendor(vendor, { returnId }), makeRes());
-    const rider = await DeliveryPartner.create({
-      riderId: `ZBR-${Math.floor(100000 + Math.random() * 899999)}`,
-      name: 'Rider Sita',
-      fullName: 'Rider Sita',
-      phone: `75${Math.floor(10000000 + Math.random() * 89999999)}`,
-      status: 'AVAILABLE',
-    });
-    await assignReturnRider(asVendor(vendor, { returnId }, { riderId: rider._id }), makeRes());
+    const early = makeRes();
+    await processReturnRefund(asAdmin(admin, { returnId }, { method: 'WALLET' }), early);
+    expect(body(early).code).toBe('RETURN_NOT_RECEIVED');
+  });
 
-    // A seller can never push an admin-borne refund through the gateway.
-    const blocked = makeRes();
-    await processReturnRefund(asVendor(vendor, { returnId }), blocked);
-    expect(blocked.status).toHaveBeenCalledWith(403);
-    expect(body(blocked).code).toBe('ADMIN_BEARS_REFUND');
+  it('takes back the cashback on returned items and returns redeemed points from the store', async () => {
+    sendNotification.mockClear();
+    const admin = await AdminUser.create({ name: 'Admin', email: 'coins@zeebac.com', passwordHash: 'x', isActive: true });
+    const ctx = await setup();
+    // Delivered with 20 cashback points given and 50 points redeemed (credited to the store).
+    await Order.updateOne(
+      { _id: ctx.order._id },
+      { $set: { totalCashbackPoints: 20, cashbackIssued: 20, cashbackSettled: true, pointsRedeemed: 50, redemptionCoinsCredited: 50, finalPayableAmount: 512 } }
+    );
+    await Wallet.create({ ownerId: ctx.vendor._id, ownerType: 'Vendor', ownerZeebacId: ctx.vendor.zeebacId, balance: 100 });
 
-    // Admin's gateway refund is raised automatically once the rider accepts it,
-    // without waiting for the seller to check anything.
-    const assigned = await ReturnRequest.findOne({ returnId });
-    await riderPickupReturn(
-      { user: { id: rider._id, role: 'delivery_partner' }, params: { returnId }, body: { otp: assigned.pickup.customerOtp } },
+    const created = makeRes();
+    await createReturnRequest(
+      asCustomer(ctx.customer, { orderId: ctx.order.orderId }, { items: [{ index: 0, quantity: 1 }], pickupMode: 'IN_STORE', reason: 'DAMAGED' }),
+      created
+    );
+    const returnId = body(created).data.returnId;
+    // 1 of 2 bottles: half its 20 cashback points; 200/450 of the 50 redeemed points.
+    expect(body(created).data.refund).toMatchObject({ pointsReversal: 10, pointsRefund: 22.22, totalAmount: 213.78 });
+
+    await approveReturn(asVendor(ctx.vendor, { returnId }), makeRes());
+    const approved = await ReturnRequest.findOne({ returnId });
+    await receiveInStoreReturn(asVendor(ctx.vendor, { returnId }, { otp: approved.pickup.customerOtp }), makeRes());
+    await qualityCheckReturn(asVendor(ctx.vendor, { returnId }, { result: 'PASSED' }), makeRes());
+    // The in-store refund is due once the seller has checked the item.
+    await vi.waitFor(() => expect(sendNotification.mock.calls.some(([n]) => n.type === 'RETURN_REFUND_DUE')).toBe(true));
+
+    const paid = makeRes();
+    await processReturnRefund(asAdmin(admin, { returnId }, { method: 'WALLET' }), paid);
+    expect(body(paid).success).toBe(true);
+
+    const done = await ReturnRequest.findOne({ returnId });
+    expect(done.refund).toMatchObject({ cashbackReversed: 10, storeCoinsReversed: 22.22, totalAmount: 213.78 });
+    // Customer: -10 cashback, +22.22 points back, +213.78 cash.
+    expect((await Wallet.findOne({ ownerId: ctx.customer._id })).balance).toBe(726);
+    // Store: +10 cashback coins back, -22.22 redeemed coins.
+    expect((await Wallet.findOne({ ownerId: ctx.vendor._id, ownerType: 'Vendor' })).balance).toBe(87.78);
+  });
+});
+
+describe('Only the returnable items hold the seller\'s money', () => {
+  // setup(): a returnable Steel Bottle (2 × ₹200) and a non-returnable Fresh Milk
+  // (₹50). Seller share ₹450, no commission: ₹400 is held, ₹50 is paid out.
+  const heldPart = (order) => SellerLedger.findOne({ orderId: order._id, type: 'ORDER_CREDIT', returnHoldPart: true });
+  const freePart = (order) => SellerLedger.findOne({ orderId: order._id, type: 'ORDER_CREDIT', returnHoldPart: { $ne: true } });
+
+  it('holds just the returnable share for the window, keeps it while a return is open, then releases it', async () => {
+    const { vendor, customer, order } = await setup({ paymentMethod: 'ONLINE', paidOnline: true, deliveredDaysAgo: 0 });
+    const fresh = await Order.findById(order._id);
+    await creditSellerForDeliveredOrder(fresh);
+    await fresh.save();
+
+    expect(await freePart(order)).toMatchObject({ amount: 50, status: 'AVAILABLE' });
+    const held = await heldPart(order);
+    expect(held).toMatchObject({ amount: 400, status: 'ON_HOLD', codPending: false });
+    expect(held.holdUntil.getTime()).toBeGreaterThan(Date.now() + 6 * 86400000);
+    expect((await getSellerBalance(vendor._id)).withdrawable).toBe(50);
+    expect((await Order.findById(order._id)).financials.returnHoldAmount).toBe(400);
+
+    // Still inside the window: nothing more is released.
+    expect(await runSellerReturnHoldSweep(new Date())).toBe(0);
+
+    // A return opened in the window keeps it held past the window's end.
+    const created = makeRes();
+    await createReturnRequest(
+      asCustomer(customer, { orderId: order.orderId }, { items: [{ index: 0, quantity: 1 }], pickupMode: 'IN_STORE', reason: 'DAMAGED' }),
+      created
+    );
+    const later = new Date(Date.now() + 8 * 86400000);
+    expect(await runSellerReturnHoldSweep(later)).toBe(0);
+
+    // Once that return is finished and the window is gone, the rest is the seller's.
+    await rejectReturn(asVendor(vendor, { returnId: body(created).data.returnId }, { reason: 'Item used' }), makeRes());
+    expect(await runSellerReturnHoldSweep(later)).toBe(1);
+    expect((await heldPart(order)).status).toBe('AVAILABLE');
+    expect((await getSellerBalance(vendor._id)).withdrawable).toBe(450);
+  });
+
+  it('takes a refund out of the held share first, then the rest', async () => {
+    const { order } = await setup({ paymentMethod: 'ONLINE', paidOnline: true, deliveredDaysAgo: 0 });
+    const fresh = await Order.findById(order._id);
+    await creditSellerForDeliveredOrder(fresh);
+    await fresh.save();
+    const held = await heldPart(order);
+    const free = await freePart(order);
+
+    await reverseOrderCredit({ order: fresh, amount: 236, reason: 'Return 1', idempotencyKey: 'R1' });
+    const first = await SellerLedger.find({ orderId: order._id, type: 'ORDER_REVERSAL' });
+    expect(first).toHaveLength(1);
+    expect(first[0]).toMatchObject({ amount: -236, status: 'ON_HOLD' });
+    expect(String(first[0].creditEntryId)).toBe(String(held._id));
+
+    // The same key never reverses twice.
+    expect(await reverseOrderCredit({ order: fresh, amount: 236, reason: 'Return 1', idempotencyKey: 'R1' })).toBeNull();
+
+    // More than is held left: ₹164 from the held share, ₹36 from the paid-out part.
+    await reverseOrderCredit({ order: fresh, amount: 200, reason: 'Return 2', idempotencyKey: 'R2' });
+    const second = await SellerLedger.find({ orderId: order._id, type: 'ORDER_REVERSAL', note: 'Return 2' }).sort({ amount: 1 });
+    expect(second.map((r) => [r.amount, String(r.creditEntryId)])).toEqual([
+      [-164, String(held._id)],
+      [-36, String(free._id)],
+    ]);
+  });
+
+  it('confirming COD cash pays out the non-returnable share but keeps the returnable share held', async () => {
+    const { vendor, order } = await setup({ paymentMethod: 'CASH', deliveredDaysAgo: 0 });
+    const fresh = await Order.findById(order._id);
+    await creditSellerForDeliveredOrder(fresh);
+    await fresh.save();
+    expect((await freePart(order)).status).toBe('ON_HOLD');
+
+    const result = await releaseCodCredits({ orderIds: [String(order._id)], adminId: vendor._id });
+    expect(result.released[0]).toMatchObject({ availableNow: 50, heldAmount: 400 });
+    expect(await freePart(order)).toMatchObject({ status: 'AVAILABLE', codPending: false });
+    expect(await heldPart(order)).toMatchObject({ status: 'ON_HOLD', codPending: false });
+
+    expect(await runSellerReturnHoldSweep(new Date(Date.now() + 8 * 86400000))).toBe(1);
+    expect((await heldPart(order)).status).toBe('AVAILABLE');
+  });
+
+  it('holds nothing when nothing on the order can be returned', async () => {
+    const { order, nonReturnable } = await setup({ paymentMethod: 'ONLINE', paidOnline: true, deliveredDaysAgo: 0 });
+    const fresh = await Order.findById(order._id);
+    fresh.items = [{ productId: nonReturnable._id, name: 'Fresh Milk', price: 50, quantity: 1, taxAmount: 0, cashbackPoints: 0 }];
+    await creditSellerForDeliveredOrder(fresh);
+    const credits = await SellerLedger.find({ orderId: order._id, type: 'ORDER_CREDIT' });
+    expect(credits).toHaveLength(1);
+    expect(credits[0].status).toBe('AVAILABLE');
+    expect(credits[0].holdUntil).toBeFalsy();
+  });
+});
+
+describe('A store that owes a direct refund is reminded until it pays', () => {
+  it('reminds the store daily once the item is back, escalates to admin, and stops when recorded', async () => {
+    await AdminUser.create({ name: 'Admin', email: 'remind@zeebac.com', passwordHash: 'x', isActive: true });
+    const { vendor, customer, order } = await setup({ paymentMethod: 'UPI_INTENT' });
+    const created = makeRes();
+    await createReturnRequest(
+      asCustomer(customer, { orderId: order.orderId }, { items: [{ index: 0, quantity: 1 }], pickupMode: 'IN_STORE', reason: 'DAMAGED' }),
+      created
+    );
+    const returnId = body(created).data.returnId;
+    await approveReturn(asVendor(vendor, { returnId }), makeRes());
+    const approved = await ReturnRequest.findOne({ returnId });
+    await receiveInStoreReturn(asVendor(vendor, { returnId }, { otp: approved.pickup.customerOtp }), makeRes());
+
+    // The store's Returns badge counts it while the refund is owed.
+    const count = makeRes();
+    await getSellerReturnCount(asVendor(vendor), count);
+    expect(body(count).data.pending).toBe(1);
+
+    sendNotification.mockClear();
+    const hours = (h) => new Date(Date.now() + h * 3600000);
+    const reminders = () => sendNotification.mock.calls.map(([n]) => n).filter((n) => n.type === 'RETURN_REFUND_DUE');
+
+    expect(await runSellerRefundReminderSweep(hours(1))).toBe(0); // just received: not yet
+    expect(await runSellerRefundReminderSweep(hours(25))).toBe(1);
+    expect(reminders()[0]).toMatchObject({ recipientId: vendor._id, recipientType: 'vendor', url: '/vendor/returns' });
+    expect(reminders()[0].message).toContain('asha@okaxis');
+    expect(await runSellerRefundReminderSweep(hours(26))).toBe(0); // once a day only
+    expect(await runSellerRefundReminderSweep(hours(50))).toBe(1);
+    expect(reminders().some((n) => n.recipientType === 'admin')).toBe(false);
+    expect(await runSellerRefundReminderSweep(hours(75))).toBe(1);
+    // Third reminder: admin is told too.
+    expect(reminders().filter((n) => n.recipientType === 'admin')).toHaveLength(1);
+
+    await recordSellerDirectRefund(
+      asVendor(vendor, { returnId }, { method: 'UPI', transactionReference: 'UTR4455' }),
       makeRes()
     );
-    const refunded = await ReturnRequest.findOne({ returnId });
-    expect(refunded.status).toBe('COMPLETED');
-    expect(refunded.refund).toMatchObject({ status: 'COMPLETED', bearer: 'ADMIN', method: 'ORIGINAL' });
+    expect(await runSellerRefundReminderSweep(hours(200))).toBe(0);
   });
 });
 
@@ -413,7 +632,7 @@ describe('The rider verifies the item against the customer\'s photos', () => {
     body: bodyData,
   });
 
-  it('SAME records the verdict, accepts the return and refunds without seller QC', async () => {
+  it('SAME records the verdict and accepts the return, leaving the refund for admin', async () => {
     const { rider, returnId, assigned, customer } = await upToDoorstep();
     const walletBefore = await Wallet.findOne({ ownerId: customer._id });
 
@@ -425,15 +644,15 @@ describe('The rider verifies the item against the customer\'s photos', () => {
     expect(doc.pickupVerification).toMatchObject({ result: 'SAME', verifiedByName: 'Rider Veri' });
     expect(doc.pickupVerification.verifiedAt).toBeTruthy();
     expect(doc.pickup.proofImage).toBe('https://cdn.zeebac.test/door.jpg');
-    // Accepted and paid out, with no seller quality check anywhere in between.
-    expect(doc.status).toBe('COMPLETED');
-    expect(doc.refund.status).toBe('COMPLETED');
+    // Accepted, with no seller quality check — but nothing is paid until admin
+    // processes the refund by hand.
+    expect(doc.status).toBe('PICKED_UP');
+    expect(doc.refund.status).toBe('PENDING');
     expect(doc.qualityCheck?.result).toBeUndefined();
     const walletAfter = await Wallet.findOne({ ownerId: customer._id });
-    expect(walletAfter.balance).toBeGreaterThan(walletBefore.balance);
+    expect(walletAfter.balance).toBe(walletBefore.balance);
     // The performed collection was paid for, so that fee is kept, not refunded.
     expect(doc.pickupFee.status).toBe('PAID');
-    expect(doc.refund.pickupFeeRetained).toBe(49);
   });
 
   it('NOT_SAME collects nothing, charges nothing, refunds nothing and pays the rider', async () => {
@@ -493,10 +712,9 @@ describe('The rider verifies the item against the customer\'s photos', () => {
     const { rider, returnId, assigned, vendor, customer } = await upToDoorstep();
     await riderPickupReturn(asRider(rider, returnId, { otp: assigned.pickup.customerOtp }), makeRes());
 
-    // The refund closes the return at pickup, but the parcel is still in the
-    // rider's bag — custody and money are tracked separately.
+    // Collected: the parcel is in the rider's bag.
     const carrying = await ReturnRequest.findOne({ returnId });
-    expect(carrying.status).toBe('COMPLETED');
+    expect(carrying.status).toBe('PICKED_UP');
     expect(carrying.pickup.pickedUpAt).toBeTruthy();
     expect(carrying.pickup.handedOverAt).toBeFalsy();
 
@@ -544,8 +762,8 @@ describe('The rider verifies the item against the customer\'s photos', () => {
       blocksNewOrders: false,
       awaitingOtpFrom: 'SELLER',
       requiresVerification: false,
-      // The money is settled; the drop-off still is not. Both are true at once.
-      refundSettled: true,
+      // Admin has not paid the refund yet; custody and money are tracked apart.
+      refundSettled: false,
     });
     expect(row.dropOffStoreName).toBe('Return Test Store');
     expect(row.carryingSince).toBeTruthy();
@@ -574,9 +792,8 @@ describe('The rider verifies the item against the customer\'s photos', () => {
     const paidRider = await DeliveryPartner.findById(rider._id);
     expect(paidRider.totalEarnings).toBe(30);
     expect(paidRider.earningsLedger.filter((e) => e.type === 'RETURN_PICKUP_PAYOUT')).toHaveLength(1);
-    // The handover is recorded without dragging a refunded return backwards.
     const doc = await ReturnRequest.findOne({ returnId });
-    expect(doc.status).toBe('COMPLETED');
+    expect(doc.status).toBe('HANDED_TO_SELLER');
     expect(doc.pickup.handedOverAt).toBeTruthy();
   });
 });
@@ -618,14 +835,14 @@ describe('A received return can no longer be rejected by the seller', () => {
     expect(res.status).toHaveBeenCalledWith(400);
     expect(body(res).code).toBe('RETURN_QC_REJECTION_REMOVED');
 
-    // The rider accepted it at the door, so it stays accepted and refunded.
+    // The rider accepted it at the door, so it stays accepted, full refund due.
     const doc = await ReturnRequest.findOne({ returnId });
-    expect(doc.status).toBe('COMPLETED');
-    expect(doc.refund.status).toBe('COMPLETED');
+    expect(doc.status).toBe('HANDED_TO_SELLER');
+    expect(doc.refund.status).toBe('PENDING');
     expect(doc.refund.totalAmount).toBe(236);
   });
 
-  it('records a later quality check without touching the settled refund', async () => {
+  it('records a later quality check without shrinking a rider-verified refund', async () => {
     const { vendor, customer, order } = await setup();
     const created = makeRes();
     await createReturnRequest(
@@ -646,6 +863,10 @@ describe('A received return can no longer be rejected by the seller', () => {
     const assigned = await ReturnRequest.findOne({ returnId });
     await riderPickupReturn(
       { user: { id: rider._id, role: 'delivery_partner' }, params: { returnId }, body: { otp: assigned.pickup.customerOtp } },
+      makeRes()
+    );
+    await riderHandoverReturn(
+      { user: { id: rider._id, role: 'delivery_partner' }, params: { returnId }, body: { otp: assigned.pickup.sellerOtp } },
       makeRes()
     );
 
@@ -707,8 +928,9 @@ describe('Orders paid straight to the seller are refunded by the seller', () => 
     await receiveInStoreReturn(asVendor(vendor, { returnId }, { otp: approved.pickup.customerOtp }), makeRes());
 
     // The platform refund path is closed for this money — ZeeBac never held it.
+    const admin = await AdminUser.create({ name: 'Admin', email: 'direct@zeebac.com', passwordHash: 'x', isActive: true });
     const viaPlatform = makeRes();
-    await processReturnRefund(asVendor(vendor, { returnId }), viaPlatform);
+    await processReturnRefund(asAdmin(admin, { returnId }, { method: 'WALLET' }), viaPlatform);
     expect(body(viaPlatform).code).toBe('SELLER_DIRECT_REFUND');
 
     // A UPI refund has to carry its reference, or it is not auditable.
@@ -1048,16 +1270,21 @@ describe('The customer chooses how to send it back', () => {
     await qualityCheckReturn(asVendor(vendor, { returnId: doc.returnId }, { result: 'PASSED' }), res);
     expect(body(res).data.status).toBe('QUALITY_CHECKED');
 
+    // The seller cannot pay it; admin does, here to the wallet.
     res = makeRes();
-    await processReturnRefund(asVendor(vendor, { returnId: doc.returnId }), res);
+    await processReturnRefund(asVendor(vendor, { returnId: doc.returnId }, { method: 'WALLET' }), res);
+    expect(body(res).code).toBe('ADMIN_PROCESSES_REFUNDS');
+    const admin = await AdminUser.create({ name: 'Admin', email: 'counter@zeebac.com', passwordHash: 'x', isActive: true });
+    res = makeRes();
+    await processReturnRefund(asAdmin(admin, { returnId: doc.returnId }, { method: 'WALLET' }), res);
     const done = body(res).data;
     expect(done.status).toBe('COMPLETED');
     expect(done.refund.status).toBe('COMPLETED');
 
-    // COD, so the seller pays: customer wallet up, seller ledger down, stock back.
-    // ₹236 refunded (₹200 + ₹36 GST) less the ₹10 cashback clawed back on that unit.
+    // ₹236 refunded (₹200 + ₹36 GST). No cashback was ever given on this order,
+    // so there is none to take back.
     const wallet = await Wallet.findOne({ ownerId: customer._id });
-    expect(wallet.balance).toBe(500 + 236 - 10);
+    expect(wallet.balance).toBe(500 + 236);
     const product = await Product.findById(returnable._id);
     expect(product.stock).toBe(11);
     const refreshed = await Order.findById(order._id);
@@ -1189,7 +1416,7 @@ describe('The seller hears about a new return and sees a count', () => {
 
   it('counts returns waiting on the seller, and the count drops once they act', async () => {
     const { vendor, customer, order } = await setup();
-    expect(await countFor(vendor)).toEqual({ pending: 0, requested: 0, toQualityCheck: 0 });
+    expect(await countFor(vendor)).toEqual({ pending: 0, requested: 0, toQualityCheck: 0, toRefund: 0 });
 
     const doc = await raise(customer, order);
     expect(await countFor(vendor)).toMatchObject({ pending: 1, requested: 1 });

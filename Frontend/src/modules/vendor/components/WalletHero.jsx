@@ -72,8 +72,8 @@ const WalletHero = ({ summary, loading, storeName, onBuyCoins, onWithdraw }) => 
             </h2>
             {onHold > 0 ? (
               <p className="text-[10.5px] text-slate-500 mt-1 leading-snug">
-                <span className="font-bold text-slate-700">{rupee(onHold)}</span> more is on hold until Zeebac
-                confirms your cash-on-delivery collections.
+                <span className="font-bold text-slate-700">{rupee(onHold)}</span> more is on hold until those
+                orders&apos; return windows close (and Zeebac confirms any cash-on-delivery collections).
               </p>
             ) : (
               <p className="text-[10.5px] text-slate-500 mt-1 leading-snug">

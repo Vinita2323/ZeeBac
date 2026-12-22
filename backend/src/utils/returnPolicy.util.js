@@ -382,3 +382,33 @@ export const resolveRefundBearer = (order) => {
   }
   return { bearer: 'SELLER', method: 'WALLET', note: 'Credited to the Zeebac wallet; seller ledger debited' };
 };
+
+const UPI_ID_RE = /^[a-zA-Z0-9._-]{2,256}@[a-zA-Z][a-zA-Z0-9.-]{1,63}$/;
+const IFSC_RE = /^[A-Z]{4}0[A-Z0-9]{6}$/;
+
+/**
+ * Where the customer wants a return refunded, as they type it on the return
+ * form. Admin pays it by hand, so it must be complete and well-formed: a UPI
+ * ID, or a bank account with holder name, number and IFSC.
+ *
+ * @returns {{ ok: true, value: object } | { ok: false, message: string }}
+ */
+export const normalizeRefundPayoutDestination = (input) => {
+  const type = String(input?.type || '').trim().toUpperCase();
+  if (type === 'UPI') {
+    const upiId = String(input.upiId || '').trim();
+    if (!UPI_ID_RE.test(upiId)) return { ok: false, message: 'Enter a valid UPI ID for your refund, like name@okaxis' };
+    return { ok: true, value: { type: 'UPI', upiId } };
+  }
+  if (type === 'BANK') {
+    const accountHolderName = String(input.accountHolderName || '').trim().slice(0, 100);
+    const accountNumber = String(input.accountNumber || '').replace(/\s+/g, '');
+    const ifscCode = String(input.ifscCode || '').trim().toUpperCase();
+    const bankName = String(input.bankName || '').trim().slice(0, 100);
+    if (accountHolderName.length < 2) return { ok: false, message: 'Enter the account holder name for your refund' };
+    if (!/^\d{9,18}$/.test(accountNumber)) return { ok: false, message: 'Enter a valid bank account number (9–18 digits)' };
+    if (!IFSC_RE.test(ifscCode)) return { ok: false, message: 'Enter a valid IFSC code, like SBIN0001234' };
+    return { ok: true, value: { type: 'BANK', accountHolderName, accountNumber, ifscCode, bankName } };
+  }
+  return { ok: false, message: 'Tell us where to send your refund: a UPI ID or a bank account' };
+};

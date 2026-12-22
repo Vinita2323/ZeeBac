@@ -261,6 +261,9 @@ export const debitWallet = async ({
  */
 export const debitVendorCashbackCoins = async ({
   session, vendorId, ownerZeebacId, amount, category = 'cashback', description, referenceId, referenceType, allowNegativeBalance = false,
+  // Off for a clawback (e.g. a return taking redeemed coins back), which is not
+  // a cashback the store failed to fund.
+  alertOnShortfall = true,
 }) => {
   const cleanAmount = r2(amount);
   if (!(cleanAmount > 0)) return { amount: 0, split: null };
@@ -272,7 +275,7 @@ export const debitVendorCashbackCoins = async ({
       return { amount: cleanAmount, split: null };
     } catch (err) {
       if (err instanceof InsufficientBalanceError) {
-        scheduleCashbackShortfallAlert({ session, vendorId, requested: cleanAmount, funded: 0, referenceId, referenceType });
+        alertOnShortfall && scheduleCashbackShortfallAlert({ session, vendorId, requested: cleanAmount, funded: 0, referenceId, referenceType });
         return { amount: 0, split: null };
       }
       throw err;
@@ -281,7 +284,7 @@ export const debitVendorCashbackCoins = async ({
 
   const res = await bucketDebit({ walletId: wallet._id, amount: cleanAmount, order: COIN_ORDER, session, take: 'upTo' });
   if (!res || !(res.taken > 0)) {
-    scheduleCashbackShortfallAlert({ session, vendorId, requested: cleanAmount, funded: 0, referenceId, referenceType });
+    alertOnShortfall && scheduleCashbackShortfallAlert({ session, vendorId, requested: cleanAmount, funded: 0, referenceId, referenceType });
     return { amount: 0, split: null };
   }
   await WalletTransaction.create([{
@@ -299,7 +302,7 @@ export const debitVendorCashbackCoins = async ({
   }], { session });
   await syncVendorCoinBalance({ vendorId, wallet: res.wallet, session });
   if (res.taken < cleanAmount) {
-    scheduleCashbackShortfallAlert({ session, vendorId, requested: cleanAmount, funded: res.taken, referenceId, referenceType });
+    alertOnShortfall && scheduleCashbackShortfallAlert({ session, vendorId, requested: cleanAmount, funded: res.taken, referenceId, referenceType });
   }
   return { amount: res.taken, split: res.split };
 };

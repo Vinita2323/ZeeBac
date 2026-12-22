@@ -14,6 +14,9 @@ export default function AdminSidebar({ isCollapsed, onToggleCollapse, onMobileCl
   // Delivery Partners so a new registration is visible without opening a page.
   const [pendingVendorCount, setPendingVendorCount] = useState(0);
   const [pendingRiderCount, setPendingRiderCount] = useState(0);
+  // Returns waiting on an admin (new requests, paid pickups with no rider,
+  // online refunds only admin can push), for the Returns & Refunds badge.
+  const [pendingReturnCount, setPendingReturnCount] = useState(0);
   const [openGroups, setOpenGroups] = useState({});
   const [pageSearch, setPageSearch] = useState('');
 
@@ -28,6 +31,7 @@ export default function AdminSidebar({ isCollapsed, onToggleCollapse, onMobileCl
         setOpenTicketsCount(Number(data.openSupportTickets) || 0);
         setPendingVendorCount(Number(data.pendingVendorApplications) || 0);
         setPendingRiderCount(Number(data.pendingRiderApplications) || 0);
+        setPendingReturnCount(Number(data.pendingReturns) || 0);
       } catch {
         // Leave the last known counts alone: a transient failure should not
         // flash the badges away as if the queues had been cleared.
@@ -39,9 +43,13 @@ export default function AdminSidebar({ isCollapsed, onToggleCollapse, onMobileCl
     // Refreshed on a timer as well as on navigation, so a registration that
     // arrives while an admin sits on one page still shows up.
     const id = setInterval(fetchCounts, 60000);
+    // A return notification arriving over the socket, or an admin acting on a
+    // return, refreshes the counts straight away.
+    window.addEventListener('zeebac:returns-changed', fetchCounts);
     return () => {
       cancelled = true;
       clearInterval(id);
+      window.removeEventListener('zeebac:returns-changed', fetchCounts);
     };
   }, [location.pathname]);
 
@@ -67,7 +75,7 @@ export default function AdminSidebar({ isCollapsed, onToggleCollapse, onMobileCl
       ],
     },
     { label: 'Orders', icon: 'shopping_bag', path: '/admin/orders' },
-    { label: 'Returns & Refunds', icon: 'assignment_return', path: '/admin/returns' },
+    { label: 'Returns & Refunds', icon: 'assignment_return', path: '/admin/returns', badge: pendingReturnCount > 0 ? pendingReturnCount : null },
     { label: 'Live Deliveries', icon: 'route', path: '/admin/delivery-operations' },
     { label: 'Subscription Plans', icon: 'card_membership', path: '/admin/subscriptions' },
     { label: 'Supply Chain & B2B', icon: 'hub', path: '/admin/supply-chain' },

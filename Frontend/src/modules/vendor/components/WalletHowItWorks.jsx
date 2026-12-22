@@ -81,8 +81,9 @@ const WalletHowItWorks = () => {
           bought yourself can be withdrawn.
         </Step>
         <Step n="3" title="Your sales money is kept separately">
-          Rupees from your orders never mix with coins. Cash-on-delivery money waits on hold until Zeebac
-          confirms you collected it, then becomes withdrawable.
+          Rupees from your orders never mix with coins. An order&apos;s money stays on hold until its return
+          window closes (cash-on-delivery also waits for Zeebac to confirm the cash), then becomes withdrawable.
+          If an item is returned, its refund comes out of that held money.
         </Step>
       </ol>
 

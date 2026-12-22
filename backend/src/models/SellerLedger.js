@@ -20,8 +20,23 @@ const sellerLedgerSchema = new mongoose.Schema(
       index: true,
     },
     amount: { type: Number, required: true },
-    // Credits start ON_HOLD for COD until admin confirms the cash was collected.
+    // An order credit is ON_HOLD while either reason below still applies, and
+    // becomes AVAILABLE (withdrawable) only once both are clear.
     status: { type: String, enum: ['ON_HOLD', 'AVAILABLE'], default: 'AVAILABLE', index: true },
+    // COD: waiting for admin to confirm the rider handed the cash in. Entries
+    // written before this field existed are on hold for COD only, which is why
+    // the release code treats a missing flag with no holdUntil as COD-pending.
+    codPending: { type: Boolean },
+    // The order's return window: the seller is not paid for goods that can
+    // still come back. Released by the seller-return-hold sweep once this has
+    // passed and no return on the order is still open.
+    holdUntil: { type: Date, index: true },
+    // The return-window part of an order's credit: the seller's share of the
+    // items that can still be returned. The rest of the order is a separate,
+    // un-held ORDER_CREDIT (counted as "the" credit for the order).
+    returnHoldPart: { type: Boolean },
+    // On an ORDER_REVERSAL: the ORDER_CREDIT entry it comes out of.
+    creditEntryId: { type: mongoose.Schema.Types.ObjectId },
     orderId: { type: mongoose.Schema.Types.ObjectId, ref: 'Order', index: true },
     orderCode: String,
     payoutRequestId: { type: mongoose.Schema.Types.ObjectId, ref: 'SellerPayoutRequest' },

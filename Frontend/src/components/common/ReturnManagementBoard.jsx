@@ -70,6 +70,12 @@ export function ReturnDetailModal({ ret, role = 'vendor', onClose, onUpdated, on
   const [sellerRefundMethod, setSellerRefundMethod] = useState('UPI');
   const [sellerRefundRef, setSellerRefundRef] = useState('');
   const [sellerRefundNote, setSellerRefundNote] = useState('');
+  // Admin's refund: how it is paid, and the UTR for a UPI / bank transfer made by hand.
+  const [adminRefundMethod, setAdminRefundMethod] = useState(() =>
+    ['UPI', 'BANK'].includes(ret?.payoutDestination?.type) ? ret.payoutDestination.type : 'WALLET'
+  );
+  const [adminRefundRef, setAdminRefundRef] = useState('');
+  const [adminRefundNote, setAdminRefundNote] = useState('');
   const [itemQcMap, setItemQcMap] = useState(() => {
     const map = {};
     (ret?.items || []).forEach((_, idx) => {
@@ -118,20 +124,25 @@ export function ReturnDetailModal({ ret, role = 'vendor', onClose, onUpdated, on
   const refundAlreadySettled = ['COMPLETED', 'REFUNDED_BY_SELLER'].includes(ret.refund?.status);
   const itemIsBack = ['PICKED_UP', 'HANDED_TO_SELLER', 'QUALITY_CHECKED'].includes(ret.status);
 
-  // Custody, tracked apart from status and from the money. The refund now closes
-  // the return the moment the rider accepts the item, so a parcel can be in
-  // transit on a return that already reads COMPLETED — keying the handover panel
-  // off status would hide the very code the store needs to receive its goods.
+  // Custody, tracked apart from status and from the money. Admin may pay the
+  // refund while the parcel is still in the rider's bag, so a return can read
+  // COMPLETED before it reaches the shop — keying the handover panel off status
+  // would hide the very code the store needs to receive its goods.
   const awaitingRiderDropOff = Boolean(ret.pickup?.pickedUpAt) && !ret.pickup?.handedOverAt;
   const riderOnTheWayToCustomer = ret.status === 'RIDER_ASSIGNED' && !ret.pickup?.pickedUpAt;
 
   const pickupFeePending = ret.pickupMode === 'RIDER' && ret.pickupFee?.status !== 'PAID';
   const isAdmin = role === 'admin';
-  const canProcessRefund =
+  // The item is back (rider verified it at the door, or the store checked an
+  // in-store drop-off), so the refund is due. Only admin pays it, by hand.
+  const refundDue =
     !isSellerDirect &&
-    (ret.status === 'QUALITY_CHECKED' ||
-      (ret.status === 'REFUND_INITIATED' && ret.refund?.status === 'FAILED')) &&
-    (isAdmin || ret.refund?.bearer === 'SELLER');
+    ((ret.refund?.status === 'PENDING' &&
+      (ret.status === 'QUALITY_CHECKED' ||
+        (ret.pickupMode === 'RIDER' && ['PICKED_UP', 'HANDED_TO_SELLER'].includes(ret.status)))) ||
+      (ret.status === 'REFUND_INITIATED' && ret.refund?.status === 'FAILED'));
+  const canProcessRefund = refundDue && isAdmin;
+  const payout = ret.payoutDestination || {};
 
   const runAction = async (key, fn, successFallback) => {
     if (busy) return;
@@ -452,9 +463,11 @@ export function ReturnDetailModal({ ret, role = 'vendor', onClose, onUpdated, on
               <span className="text-[10.5px] font-black px-2 py-0.5 rounded bg-purple-100 text-purple-800">
                 {isSellerDirect
                   ? 'Store Refunds Directly • UPI / Cash'
-                  : ret.refund?.bearer === 'SELLER'
-                  ? 'Seller Bearer • Wallet'
-                  : 'Admin Bearer • Original Method'}
+                  : ret.refund?.method === 'ORIGINAL'
+                  ? 'Admin • Original Method'
+                  : refundAlreadySettled
+                  ? `Admin • Paid by ${ret.refund?.method || '—'}`
+                  : `Admin • Customer asked for ${payout.type || 'Wallet'}`}
               </span>
             </div>
             <div className="flex justify-between text-slate-600">
@@ -908,35 +921,132 @@ export function ReturnDetailModal({ ret, role = 'vendor', onClose, onUpdated, on
             </div>
           )}
 
-          {!isSellerDirect &&
-            (ret.status === 'QUALITY_CHECKED' ||
-            (ret.status === 'REFUND_INITIATED' && ret.refund?.status === 'FAILED')) && (
+          {/* ── Admin pays the refund by hand: wallet, UPI or bank ── */}
+          {refundDue && (
             <div className="p-4 rounded-2xl border border-emerald-200 bg-emerald-50/60 space-y-2.5">
               <p className="text-[11px] font-black uppercase tracking-wider text-emerald-800">
-                Process Customer Refund
+                {ret.refund?.status === 'FAILED' ? 'Retry Customer Refund' : 'Process Customer Refund'}
               </p>
+              {ret.refund?.status === 'FAILED' && ret.refund?.failureReason && (
+                <p className="text-[11.5px] text-red-700 font-semibold">Last attempt failed: {ret.refund.failureReason}</p>
+              )}
               {canProcessRefund ? (
-                <button
-                  type="button"
-                  disabled={Boolean(busy)}
-                  onClick={() =>
-                    runAction(
-                      'refund',
-                      () => OrderAPI.processReturnRefund(ret.returnId),
-                      'Refund processed'
-                    )
-                  }
-                  className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-[13px] cursor-pointer disabled:opacity-40"
-                >
-                  {busy === 'refund'
-                    ? 'Processing Refund…'
-                    : `Process Refund (${money(ret.refund?.totalAmount)})`}
-                </button>
+                <>
+                  {/* What the customer gave us when they raised the return. */}
+                  <div className="p-2.5 rounded-xl bg-white border border-emerald-100 text-[11.5px] text-slate-700 space-y-0.5">
+                    <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">Customer&apos;s refund details</p>
+                    {payout.type === 'UPI' ? (
+                      <p className="font-mono font-bold text-slate-900">UPI: {payout.upiId}</p>
+                    ) : payout.type === 'BANK' ? (
+                      <>
+                        <p className="font-bold text-slate-900">{payout.accountHolderName}</p>
+                        <p className="font-mono">A/c {payout.accountNumber} • IFSC {payout.ifscCode}</p>
+                        {payout.bankName && <p>{payout.bankName}</p>}
+                      </>
+                    ) : (
+                      <p>None given — refund to the ZeeBac Wallet.</p>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { m: 'WALLET', label: 'Wallet' },
+                      { m: 'UPI', label: 'UPI' },
+                      { m: 'BANK', label: 'Bank' },
+                    ].map(({ m, label }) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setAdminRefundMethod(m)}
+                        className={`py-2 rounded-xl font-black text-[11.5px] border cursor-pointer ${
+                          adminRefundMethod === m
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : 'bg-white text-slate-700 border-slate-200'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  {adminRefundMethod === 'WALLET' ? (
+                    <p className="text-[11.5px] text-slate-600 leading-snug">
+                      {money(ret.refund?.totalAmount)} will be credited to the customer&apos;s ZeeBac Wallet straight away.
+                    </p>
+                  ) : (
+                    <>
+                      <p className="text-[11.5px] text-slate-600 leading-snug">
+                        Send {money(ret.refund?.totalAmount)} by {adminRefundMethod === 'UPI' ? 'UPI' : 'bank transfer'} first,
+                        then enter its reference here to record it.
+                      </p>
+                      <input
+                        type="text"
+                        value={adminRefundRef}
+                        onChange={(e) => setAdminRefundRef(e.target.value)}
+                        placeholder="UTR / transaction reference (required)"
+                        className="w-full px-3 py-2 rounded-xl border border-emerald-200 bg-white text-[12px]"
+                      />
+                    </>
+                  )}
+                  <input
+                    type="text"
+                    value={adminRefundNote}
+                    onChange={(e) => setAdminRefundNote(e.target.value)}
+                    placeholder="Note (optional)"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-[12px]"
+                  />
+                  <p className="text-[10.5px] text-slate-500 leading-snug">
+                    Cashback given on these items is taken back from the customer, points they spent are returned to
+                    them and taken from the store, and the seller&apos;s held credit is reduced by the refund.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={Boolean(busy) || (adminRefundMethod !== 'WALLET' && !adminRefundRef.trim())}
+                    onClick={() =>
+                      runAction(
+                        'refund',
+                        () =>
+                          OrderAPI.processReturnRefund(ret.returnId, {
+                            method: adminRefundMethod,
+                            transactionReference: adminRefundRef.trim(),
+                            note: adminRefundNote.trim(),
+                          }),
+                        'Refund processed'
+                      )
+                    }
+                    className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-[13px] cursor-pointer disabled:opacity-40"
+                  >
+                    {busy === 'refund'
+                      ? 'Processing Refund…'
+                      : adminRefundMethod === 'WALLET'
+                      ? `Credit ${money(ret.refund?.totalAmount)} to Wallet`
+                      : `Confirm ${money(ret.refund?.totalAmount)} Paid by ${adminRefundMethod}`}
+                  </button>
+                </>
               ) : (
                 <p className="text-[12px] font-bold text-slate-700">
-                  This order was paid online, so Admin processes the {money(ret.refund?.totalAmount)} refund back to the customer&apos;s original payment method.
+                  Admin processes the {money(ret.refund?.totalAmount)} refund to the customer. Nothing more is needed
+                  from the store.
                 </p>
               )}
+            </div>
+          )}
+
+          {/* ── A refund admin has paid ── */}
+          {ret.refund?.status === 'COMPLETED' && ['WALLET', 'UPI', 'BANK'].includes(ret.refund?.method) && (
+            <div className="p-4 rounded-2xl border border-emerald-200 bg-emerald-50/60 space-y-1">
+              <p className="text-[11px] font-black uppercase tracking-wider text-emerald-900">Refunded by Admin</p>
+              <p className="text-[12.5px] font-bold text-slate-900">
+                {money(ret.refund?.totalAmount)} by {ret.refund.method} on {when(ret.refund?.completedAt)}
+              </p>
+              {ret.refund?.transactionReference && (
+                <p className="text-[11.5px] font-mono text-slate-600">Reference: {ret.refund.transactionReference}</p>
+              )}
+              {(Number(ret.refund?.cashbackReversed) > 0 || Number(ret.refund?.storeCoinsReversed) > 0) && (
+                <p className="text-[11px] text-slate-600">
+                  {Number(ret.refund?.cashbackReversed) > 0 && `${ret.refund.cashbackReversed} cashback pts taken back. `}
+                  {Number(ret.refund?.storeCoinsReversed) > 0 && `${ret.refund.storeCoinsReversed} redeemed pts taken from the store.`}
+                </p>
+              )}
+              {ret.refund?.note && <p className="text-[11.5px] text-slate-600 italic">{ret.refund.note}</p>}
             </div>
           )}
 

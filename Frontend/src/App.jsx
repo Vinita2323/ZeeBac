@@ -486,8 +486,12 @@ function App() {
     const handleNewNotification = (notif) => {
       // Avoid duplicate popup if it's a chat message notification and already popped
       if (notif.referenceType === 'conversation') return;
-      // A new return request: refresh the seller menu's Returns badge now.
-      if (notif.type === 'RETURN_REQUEST' && notif.recipientType === 'vendor') {
+      // A new return request (or, for admins, a paid pickup awaiting a rider):
+      // refresh the seller / admin menu's Returns badge now.
+      if (
+        (notif.type === 'RETURN_REQUEST' && ['vendor', 'admin'].includes(notif.recipientType)) ||
+        (['RETURN_PICKUP_PAID', 'RETURN_REFUND_DUE'].includes(notif.type) && notif.recipientType === 'admin')
+      ) {
         window.dispatchEvent(new Event('zeebac:returns-changed'));
       }
 

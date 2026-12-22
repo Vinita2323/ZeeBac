@@ -377,6 +377,10 @@ const orderSchema = new mongoose.Schema(
         index: true,
       },
       creditedAt: Date,
+      // Seller credit is held until the return window closes (see SellerLedger.holdUntil).
+      returnHoldUntil: Date,
+      // Seller share of the returnable items, held until returnHoldUntil.
+      returnHoldAmount: Number,
       codConfirmedAt: Date,
       codConfirmedBy: { type: mongoose.Schema.Types.ObjectId },
     },

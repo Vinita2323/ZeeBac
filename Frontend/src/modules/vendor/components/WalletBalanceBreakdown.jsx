@@ -177,7 +177,7 @@ const WalletBalanceBreakdown = ({ summary }) => {
                 <div className="min-w-0">
                   <p className="text-[10px] font-black uppercase tracking-wider text-slate-600">On hold</p>
                   <p className="text-[10px] text-slate-500">
-                    COD orders. Released once Zeebac confirms the cash was collected.
+                    Released once the order&apos;s return window closes (and, for COD, Zeebac confirms the cash).
                   </p>
                 </div>
                 <p className="font-mono text-[15px] font-black text-slate-700 shrink-0">{rupee(owed.onHold)}</p>

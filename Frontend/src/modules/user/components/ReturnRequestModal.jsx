@@ -58,6 +58,10 @@ export default function ReturnRequestModal({ order, onClose, onCreated }) {
   const [proofFiles, setProofFiles] = useState([]);
   const proofFilesRef = useRef([]);
   const [pickupMode, setPickupMode] = useState('');
+  // Where the refund is sent. Admin pays it by hand, so it is asked for up front.
+  const [payoutType, setPayoutType] = useState('UPI');
+  const [upiId, setUpiId] = useState('');
+  const [bank, setBank] = useState({ accountHolderName: '', accountNumber: '', ifscCode: '', bankName: '' });
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const orderId = order?.orderId;
@@ -218,8 +222,27 @@ export default function ReturnRequestModal({ order, onClose, onCreated }) {
     });
   };
 
+  // Same rules as the server (normalizeRefundPayoutDestination).
+  const payoutDestination =
+    payoutType === 'UPI'
+      ? { type: 'UPI', upiId: upiId.trim() }
+      : {
+          type: 'BANK',
+          accountHolderName: bank.accountHolderName.trim(),
+          accountNumber: bank.accountNumber.replace(/\s+/g, ''),
+          ifscCode: bank.ifscCode.trim().toUpperCase(),
+          bankName: bank.bankName.trim(),
+        };
+  const payoutValid =
+    payoutType === 'UPI'
+      ? /^[a-zA-Z0-9._-]{2,256}@[a-zA-Z][a-zA-Z0-9.-]{1,63}$/.test(payoutDestination.upiId)
+      : payoutDestination.accountHolderName.length >= 2 &&
+        /^\d{9,18}$/.test(payoutDestination.accountNumber) &&
+        /^[A-Z]{4}0[A-Z0-9]{6}$/.test(payoutDestination.ifscCode);
+
   const canSubmit =
     !openReturn &&
+    payoutValid &&
     selectedItems.length > 0 &&
     Boolean(reason) &&
     proofFiles.length >= 1 &&
@@ -244,6 +267,7 @@ export default function ReturnRequestModal({ order, onClose, onCreated }) {
         reasonNote: note.trim(),
         images: uploadedUrls,
         pickupMode,
+        payoutDestination,
       });
       if (res?.success) {
         toast.success(
@@ -649,6 +673,84 @@ export default function ReturnRequestModal({ order, onClose, onCreated }) {
                 )}
               </div>
 
+              {/* Where the refund goes. Required: admin sends it here by hand. */}
+              <div className="space-y-2">
+                <p className="text-[11px] font-black uppercase tracking-wider text-slate-500">
+                  Where should we send your refund?
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    { type: 'UPI', label: 'UPI ID', icon: 'qr_code_2' },
+                    { type: 'BANK', label: 'Bank account', icon: 'account_balance' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.type}
+                      type="button"
+                      onClick={() => setPayoutType(opt.type)}
+                      className={`py-2.5 rounded-xl border text-[12px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+                        payoutType === opt.type
+                          ? 'border-purple-600 bg-purple-50 text-purple-800'
+                          : 'border-slate-200 text-slate-600 hover:border-slate-300'
+                      }`}
+                    >
+                      <span className="material-symbols-outlined text-[16px]">{opt.icon}</span>
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                {payoutType === 'UPI' ? (
+                  <input
+                    type="text"
+                    value={upiId}
+                    onChange={(e) => setUpiId(e.target.value)}
+                    placeholder="yourname@okaxis"
+                    autoComplete="off"
+                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-[12.5px] font-semibold text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-purple-500"
+                  />
+                ) : (
+                  <div className="space-y-2">
+                    <input
+                      type="text"
+                      value={bank.accountHolderName}
+                      onChange={(e) => setBank((b) => ({ ...b, accountHolderName: e.target.value }))}
+                      placeholder="Account holder name"
+                      className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-[12.5px] font-semibold text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-purple-500"
+                    />
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={bank.accountNumber}
+                      onChange={(e) => setBank((b) => ({ ...b, accountNumber: e.target.value.replace(/[^\d\s]/g, '') }))}
+                      placeholder="Account number"
+                      autoComplete="off"
+                      className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-[12.5px] font-semibold text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-purple-500"
+                    />
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        value={bank.ifscCode}
+                        onChange={(e) => setBank((b) => ({ ...b, ifscCode: e.target.value.toUpperCase() }))}
+                        placeholder="IFSC code"
+                        maxLength={11}
+                        className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-[12.5px] font-semibold text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-purple-500"
+                      />
+                      <input
+                        type="text"
+                        value={bank.bankName}
+                        onChange={(e) => setBank((b) => ({ ...b, bankName: e.target.value }))}
+                        placeholder="Bank name (optional)"
+                        className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-[12.5px] font-semibold text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-purple-500"
+                      />
+                    </div>
+                  </div>
+                )}
+                <p className="text-[11px] text-slate-500 leading-snug">
+                  {eligibility.sellerDirectRefund
+                    ? 'The store refunds this order itself; they can use these details to pay you.'
+                    : 'Once your item is received and checked, admin sends the refund here or to your ZeeBac Wallet.'}
+                </p>
+              </div>
+
               {/* What they actually get back. Stated before they commit. */}
               {(pickupFee > 0 || Number(eligibility.platformFeeRetained) > 0) && (
                 <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-1">
@@ -689,6 +791,8 @@ export default function ReturnRequestModal({ order, onClose, onCreated }) {
                 ? 'Upload at least 1 proof photo'
                 : !pickupMode
                 ? 'Choose how to return it'
+                : !payoutValid
+                ? 'Add your UPI or bank details'
                 : 'Request return'}
             </button>
           </div>

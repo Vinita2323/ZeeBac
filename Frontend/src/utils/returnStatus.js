@@ -192,9 +192,16 @@ export function getReturnProcessModel(returnRequest, order) {
   const pickupFeeAmount = Number(returnRequest?.pickupFee?.amount || 0);
   const storeName = returnRequest?.returnLocation?.storeName || returnRequest?.storeName || order?.storeName || 'the store';
   const refundAmount = formatRupees(returnRequest?.refund?.totalAmount ?? order?.returnSummary?.returnedAmount ?? 0);
+  // Where the money goes. Before admin pays, this is what the customer asked
+  // for; admin may still choose the ZeeBac Wallet instead.
   const refundDestination =
-    returnRequest?.refund?.method === 'ORIGINAL' ? 'original payment method' : 'Zeebac Wallet';
-  const refundBearer = returnRequest?.refund?.bearer === 'SELLER' ? 'Store' : 'Admin';
+    {
+      ORIGINAL: 'original payment method',
+      WALLET: 'ZeeBac Wallet',
+      UPI: 'UPI ID',
+      BANK: 'bank account',
+    }[returnRequest?.refund?.method] || 'ZeeBac Wallet';
+  const refundBearer = returnRequest?.refund?.method === 'SELLER_DIRECT' ? 'Store' : 'Admin';
   const customerOtp = returnRequest?.pickup?.customerOtp;
   const riderName = returnRequest?.pickup?.riderName || 'Delivery partner';
 
@@ -274,14 +281,17 @@ export function getReturnProcessModel(returnRequest, order) {
     headline = 'Item Verified & Collected';
     nextStep = {
       label: `Refund of ₹${refundAmount}`,
-      description: `${riderName} checked your item against your photos, accepted it and collected it. Your ₹${refundAmount} refund to your ${refundDestination} is being processed — the store cannot reject it now.`,
+      description: `${riderName} checked your item against your photos, accepted it and collected it. Admin will send your ₹${refundAmount} refund to your ${refundDestination} — the store cannot reject it now.`,
       icon: 'verified',
     };
   } else if (status === 'HANDED_TO_SELLER') {
     headline = 'Item Received by Store';
     nextStep = {
       label: 'Quality Check',
-      description: `${storeName} is inspecting the returned item(s) before initiating your refund.`,
+      description:
+        pickupMode === 'RIDER'
+          ? `Your item is back at ${storeName}. Admin will send your ₹${refundAmount} refund to your ${refundDestination}.`
+          : `${storeName} is inspecting the returned item(s). Admin sends your refund once that is done.`,
       icon: 'fact_check',
     };
   } else if (status === 'QUALITY_CHECKED') {

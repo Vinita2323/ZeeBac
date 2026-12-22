@@ -104,6 +104,26 @@ export const RETURN_STATUS_FLOW = {
 /** Statuses at which a return is finished, however it ended. */
 export const TERMINAL_RETURN_STATUSES = ['COMPLETED', 'REJECTED', 'CANCELLED', 'PICKUP_FAILED'];
 
+/**
+ * Returns waiting on an admin, for the badge on the admin "Returns & Refunds"
+ * menu item:
+ *   - a new request to approve or reject;
+ *   - a paid home pickup that still has no rider;
+ *   - a received return whose refund admin has to pay (a verified rider
+ *     pickup, or an in-store drop-off after its quality check);
+ *   - a refund that failed and needs another try.
+ */
+export const ADMIN_ACTION_RETURN_QUERY = {
+  $or: [
+    { status: 'REQUESTED' },
+    { status: 'APPROVED', pickupMode: 'RIDER', 'pickupFee.status': 'PAID' },
+    // Received and waiting for admin to pay the refund (wallet / UPI / bank).
+    { status: 'QUALITY_CHECKED', 'refund.method': { $ne: 'SELLER_DIRECT' }, 'refund.status': 'PENDING' },
+    { status: { $in: ['PICKED_UP', 'HANDED_TO_SELLER'] }, pickupMode: 'RIDER', 'refund.method': { $ne: 'SELLER_DIRECT' }, 'refund.status': 'PENDING' },
+    { status: { $nin: TERMINAL_RETURN_STATUSES }, 'refund.status': 'FAILED' },
+  ],
+};
+
 const returnRequestSchema = new mongoose.Schema(
   {
     returnId: { type: String, unique: true, index: true },
@@ -170,10 +190,25 @@ const returnRequestSchema = new mongoose.Schema(
       pointsRefund: { type: Number, default: 0, min: 0 },
       // Who actually pays: admin captured online money, the seller held COD cash.
       bearer: { type: String, enum: ['ADMIN', 'SELLER'], default: 'ADMIN' },
-      // ORIGINAL = back to the card/UPI via Razorpay; WALLET = Zeebac wallet
-      // credit; SELLER_DIRECT = the seller hands the money back in person,
+      // How the money goes back. Admin chooses at refund time: WALLET = ZeeBac
+      // wallet credit; UPI / BANK = admin transfers it by hand to the customer's
+      // payoutDestination and records the UTR. Until then it holds what the
+      // customer asked for. SELLER_DIRECT = the seller hands it back in person,
       // because the customer paid them directly and ZeeBac never held it.
-      method: { type: String, enum: ['ORIGINAL', 'WALLET', 'SELLER_DIRECT'], default: 'ORIGINAL' },
+      // ORIGINAL (Razorpay to source) is kept only for returns refunded before
+      // admin took refunds over.
+      method: { type: String, enum: ['ORIGINAL', 'WALLET', 'UPI', 'BANK', 'SELLER_DIRECT'], default: 'ORIGINAL' },
+      // UTR / reference of a UPI or bank refund admin made by hand.
+      transactionReference: { type: String, trim: true, maxlength: 120 },
+      note: { type: String, default: '', maxlength: 500 },
+      processedById: mongoose.Schema.Types.ObjectId,
+      // Cashback taken back from the customer on the returned units (and given
+      // back to the store), and the part of it recovered from the cash refund
+      // because the customer had already spent it.
+      cashbackReversed: { type: Number, default: 0, min: 0 },
+      cashbackShortfallRecovered: { type: Number, default: 0, min: 0 },
+      // Redeemed points taken back from the store, which was credited them at delivery.
+      storeCoinsReversed: { type: Number, default: 0, min: 0 },
       status: {
         type: String,
         // REFUNDED_BY_SELLER is settled money, not pending: the seller paid the
@@ -204,8 +239,8 @@ const returnRequestSchema = new mongoose.Schema(
       confirmedById: mongoose.Schema.Types.ObjectId,
     },
 
-    // Where the customer wants the money, collected at request time. Only used
-    // when the refund cannot go back to the original payment method.
+    // Where the customer wants the money, collected (and required) at request
+    // time: a UPI ID or a bank account. Admin pays the refund there by hand.
     payoutDestination: {
       type: { type: String, enum: ['WALLET', 'UPI', 'BANK'], default: 'WALLET' },
       upiId: { type: String, trim: true },
@@ -213,6 +248,13 @@ const returnRequestSchema = new mongoose.Schema(
       accountNumber: { type: String, trim: true },
       ifscCode: { type: String, trim: true, uppercase: true },
       bankName: { type: String, trim: true },
+    },
+
+    // Daily reminders to the store while it owes a SELLER_DIRECT refund
+    // (sellerRefundReminder.util.js). Stops once the refund is recorded.
+    sellerRefundReminder: {
+      count: { type: Number, default: 0 },
+      lastAt: { type: Date, default: null },
     },
 
     // ── Review ──

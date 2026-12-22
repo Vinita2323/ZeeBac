@@ -68,7 +68,8 @@ export const adminGetSettlementSummary = async (req, res) => {
           onHold: { $sum: { $cond: [{ $eq: ['$status', 'ON_HOLD'] }, '$amount', 0] } },
           totalCredited: { $sum: { $cond: [{ $eq: ['$type', 'ORDER_CREDIT'] }, '$amount', 0] } },
           totalPaidOut: { $sum: { $cond: [{ $in: ['$type', ['PAYOUT', 'PAYOUT_REVERSAL']] }, '$amount', 0] } },
-          orders: { $sum: { $cond: [{ $eq: ['$type', 'ORDER_CREDIT'] }, 1, 0] } },
+          // One per order: the held return-window part is a second entry, not a second order.
+          orders: { $sum: { $cond: [{ $and: [{ $eq: ['$type', 'ORDER_CREDIT'] }, { $ne: ['$returnHoldPart', true] }] }, 1, 0] } },
           lastActivity: { $max: '$createdAt' },
         },
       },

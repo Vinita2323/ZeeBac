@@ -58,10 +58,11 @@ import {
   riderPickupBlockedReason,
   normalizeReturnPickupMode,
   buildReturnLocation,
+  normalizeRefundPayoutDestination,
 } from '../utils/returnPolicy.util.js';
-import { creditWallet, debitWallet } from '../utils/wallet.util.js';
-import { runInTransaction, reverseOrderCredit } from '../utils/sellerSettlement.util.js';
-import { initiateOrderRefund, createRazorpayCheckoutOrder } from '../utils/orderPayment.util.js';
+import { creditWallet, debitWallet, debitVendorCashbackCoins } from '../utils/wallet.util.js';
+import { runInTransaction, reverseOrderCredit, releaseOrderHoldIfClear } from '../utils/sellerSettlement.util.js';
+import { createRazorpayCheckoutOrder } from '../utils/orderPayment.util.js';
 import { getRazorpayInstance, verifyRazorpaySignature } from '../utils/razorpay.util.js';
 import { notifyRider } from '../utils/riderNotify.util.js';
 import { sendNotification } from '../services/notification.service.js';
@@ -378,6 +379,10 @@ export const createReturnRequest = async (req, res) => {
       }
     }
 
+    // Admin pays every refund by hand, so the customer says where up front.
+    const payout = normalizeRefundPayoutDestination(payoutDestination);
+    if (!payout.ok) return fail(res, 400, payout.message, 'REFUND_DETAILS_REQUIRED');
+
     const vendor = await Vendor.findById(order.vendorId).select('storeName address location phone');
     // Frozen from the admin setting as it stands right now.
     const pickupFeeAmount = pickupMode === 'RIDER' ? resolveReturnPickupFee(rewardConfig) : 0;
@@ -414,16 +419,15 @@ export const createReturnRequest = async (req, res) => {
         totalAmount: refund.totalAmount,
         pointsReversal: refund.pointsReversal,
         pointsRefund: refund.pointsRefund,
-        bearer: bearer.bearer,
-        method: bearer.method,
+        // Admin refunds everything ZeeBac collected; only money paid straight
+        // to the store is handed back by the store itself.
+        bearer: bearer.method === 'SELLER_DIRECT' ? 'SELLER' : 'ADMIN',
+        method: bearer.method === 'SELLER_DIRECT' ? 'SELLER_DIRECT' : payout.value.type,
         status: 'PENDING',
       },
-      // Where the customer wants the money. Only used when it cannot go back
-      // the way it came in.
-      payoutDestination:
-        payoutDestination?.type && payoutDestination.type !== 'WALLET'
-          ? payoutDestination
-          : { type: 'WALLET' },
+      // Where the customer wants the money. Admin pays it there by hand (or to
+      // their wallet, if admin chooses).
+      payoutDestination: payout.value,
       deliveredAt: orderDeliveredAt(order),
       windowExpiresAt: eligibility.windowExpiresAt,
       timeline: [{ status: 'REQUESTED', at: new Date(), by: 'CUSTOMER', byId: req.user.id, note: reasonNote }],
@@ -731,7 +735,15 @@ export const getSellerReturnCount = async (req, res) => {
     const by = Object.fromEntries(counts.map((c) => [c._id, c.n]));
     const requested = by.REQUESTED || 0;
     const toQualityCheck = by.HANDED_TO_SELLER || 0;
-    res.json({ success: true, data: { pending: requested + toQualityCheck, requested, toQualityCheck } });
+    // Items already checked in whose refund the store still owes in person
+    // (orders paid straight to the store). Not already counted above.
+    const toRefund = await ReturnRequest.countDocuments({
+      vendorId: new mongoose.Types.ObjectId(String(req.user.id)),
+      'refund.method': 'SELLER_DIRECT',
+      'refund.status': 'PENDING',
+      status: { $in: ['PICKED_UP', 'QUALITY_CHECKED'] },
+    });
+    res.json({ success: true, data: { pending: requested + toQualityCheck + toRefund, requested, toQualityCheck, toRefund } });
   } catch (error) {
     logger.error(`getSellerReturnCount error: ${error.message}`);
     res.status(500).json({ success: false, message: 'Server Error' });
@@ -1134,19 +1146,13 @@ export const riderPickupReturn = async (req, res) => {
     await doc.save();
     await syncOrderSummary(doc);
 
-    // The refund no longer waits on the seller. A failure here must not undo a
-    // collection that genuinely happened, so it is reported and left for admin
-    // to retry from the returns board rather than thrown.
-    const refundOutcome = await settleReturnRefund(doc, { by: 'RIDER', byId: req.user.id }).catch((err) => {
-      logger.error(`Return ${doc.returnId}: automatic refund after pickup failed: ${err.message}`);
-      return { ok: false, message: err.message };
-    });
+    // Verified and collected: the return is accepted. The refund is never paid
+    // automatically — admin pays it by hand, so they are told it is due.
+    notifyAdminsRefundDue(doc);
 
     res.json({
       success: true,
-      message: refundOutcome?.ok
-        ? 'Item verified and collected. The customer\u2019s refund is on its way. Hand the parcel over at the store.'
-        : 'Item verified and collected. Hand it over at the store — the refund will be completed by the store or admin.',
+      message: 'Item verified and collected. Hand the parcel over at the store — admin will process the customer\u2019s refund.',
       data: doc,
     });
   } catch (error) {
@@ -1355,8 +1361,11 @@ export const qualityCheckReturn = async (req, res) => {
     const doc = await loadForReview(req);
     if (!doc) return fail(res, 404, 'Return request not found');
 
-    // The rider already verified and accepted this one, and the refund has gone.
-    const refundSettled = ['PROCESSING', 'COMPLETED', 'REFUNDED_BY_SELLER'].includes(doc.refund?.status);
+    // The refund has gone, or the rider already verified and accepted every
+    // item at the door — either way the seller's check cannot change it.
+    const refundSettled =
+      ['PROCESSING', 'COMPLETED', 'REFUNDED_BY_SELLER'].includes(doc.refund?.status) ||
+      doc.pickupVerification?.result === 'SAME';
 
     if (TERMINAL_RETURN_STATUSES.includes(doc.status)) {
       // Finished and paid. The inspection is still worth recording — the seller
@@ -1413,6 +1422,12 @@ export const qualityCheckReturn = async (req, res) => {
     await doc.save();
     await syncOrderSummary(doc);
 
+    // An in-store drop-off is accepted once its condition is on record, so the
+    // refund is due now. (A rider pickup told admin at the door already.)
+    if (doc.pickupMode === 'IN_STORE' && doc.status === 'QUALITY_CHECKED' && doc.refund?.method !== 'SELLER_DIRECT') {
+      notifyAdminsRefundDue(doc);
+    }
+
     res.json({ success: true, message: `Quality check recorded as ${result}`, data: doc });
   } catch (error) {
     logger.error(`qualityCheckReturn error: ${error.message}`);
@@ -1420,27 +1435,92 @@ export const qualityCheckReturn = async (req, res) => {
   }
 };
 
+/** Statuses at which the item is back in our hands and the refund can be paid. */
+export const REFUND_READY_STATUSES = ['PICKED_UP', 'HANDED_TO_SELLER', 'QUALITY_CHECKED'];
+
+/** How admin may pay a refund. WALLET is credited by us; UPI and BANK are paid by hand. */
+export const ADMIN_REFUND_METHODS = ['WALLET', 'UPI', 'BANK'];
+
 /**
- * Pay the customer back. The one place money moves on a return.
+ * Is this return ready for admin to pay? A rider pickup is accepted the moment
+ * the rider verifies it at the door; an in-store drop-off once the seller has
+ * recorded its quality check.
+ */
+export const isRefundReady = (doc) => {
+  if (!doc || doc.refund?.method === 'SELLER_DIRECT') return false;
+  // A refund that failed part-way is retried from where it stopped.
+  if (doc.status === 'REFUND_INITIATED') return doc.refund?.status === 'FAILED';
+  if (['COMPLETED', 'REFUNDED_BY_SELLER', 'PROCESSING'].includes(doc.refund?.status)) return false;
+  if (doc.status === 'QUALITY_CHECKED') return true;
+  return doc.pickupMode === 'RIDER' && ['PICKED_UP', 'HANDED_TO_SELLER'].includes(doc.status);
+};
+
+/** Tell every admin a return is ready for its refund. Never throws. */
+const notifyAdminsRefundDue = (doc) =>
+  notifyAdmins(
+    'RETURN_REFUND_DUE',
+    '💸 Return refund to process',
+    `Return ${doc.returnId} (order #${doc.orderCode}) has been received. Refund ₹${r2(doc.refund?.totalAmount || 0)}` +
+      ` to the customer by wallet, UPI or bank — they asked for ${doc.payoutDestination?.type || 'WALLET'}.`,
+    { referenceId: doc._id, referenceType: 'ReturnRequest', url: '/admin/returns', data: { returnId: String(doc.returnId) } }
+  ).catch((e) => logger.error(`notifyAdmins (return refund due) failed: ${e.message}`));
+
+/**
+ * The cashback actually given on the returned units. Lines carry the cashback
+ * that was promised; when the store ran short of coins at delivery, only part
+ * of it reached the customer, and only that part can be taken back.
+ */
+const cashbackGivenOnReturn = (doc, order) => {
+  const promised = r2(doc.refund.pointsReversal || 0);
+  if (!(promised > 0) || !order.cashbackSettled) return 0;
+  const total = Number(order.totalCashbackPoints || 0);
+  const issued = order.cashbackIssued == null ? total : Number(order.cashbackIssued || 0);
+  if (!(total > 0)) return 0;
+  return r2(Math.min(promised, (promised * issued) / total));
+};
+
+/**
+ * The redeemed points on the returned units that went to the store. At
+ * delivery the store is credited the coin-paid part of its own share
+ * (redemptionCoinsCredited), so it gives back the same share of what the
+ * customer gets back.
+ */
+const storeCoinsOnReturn = (doc, order) => {
+  const refunded = r2(doc.refund.pointsRefund || 0);
+  const redeemed = Number(order.pointsRedeemed || 0);
+  const credited = Number(order.redemptionCoinsCredited || 0);
+  if (!(refunded > 0) || !(redeemed > 0) || !(credited > 0)) return 0;
+  return r2(Math.min(credited, (refunded * credited) / redeemed));
+};
+
+/**
+ * Pay the customer back. The one place money moves on a return, and only an
+ * admin starts it (client decision, Dec 2026): nothing is refunded
+ * automatically, not even after a verified rider pickup.
  *
- * ADMIN bearer → the money was captured online, so Razorpay refunds it to the
- * original method. SELLER bearer on a COD order → cash the seller holds, so the
- * customer's wallet is credited and the seller's ledger is debited. A
- * seller-direct order never reaches here at all: ZeeBac never held that money,
- * so there is nothing for us to move (see recordSellerDirectRefund).
+ * Admin picks how the money goes:
+ *   WALLET → credited to the customer's ZeeBac wallet here and now.
+ *   UPI / BANK → admin has already sent it by hand to the details the customer
+ *                gave when raising the return, and records the UTR here.
  *
- * Points earned on the returned units are reversed. If the customer has already
- * spent them, the shortfall comes off the cash refund.
+ * Whatever the method, for the returned units:
+ *   - cashback the customer earned is taken back (it is not theirs to keep on
+ *     goods they returned) and the coins go back to the store that funded them.
+ *     Coins the customer already spent are recovered from the cash refund;
+ *   - points the customer spent are given back to them, and taken back from
+ *     the store, which was credited them at delivery;
+ *   - the seller's credit for the order is reversed by the cash refunded. It
+ *     is still on hold for the return window, so the seller was never paid it.
  *
- * Called both by a seller or admin pressing the button and automatically the
- * moment a rider accepts the item, so it is written to be safe to call twice:
- * `refund.status` and the single REFUND_INITIATED transition between them mean
- * a second call can never pay the customer again. It resolves rather than throws
- * so the automatic path cannot fail a pickup that genuinely happened.
+ * Money paid straight to the seller never reached ZeeBac, so the store refunds
+ * that one itself (recordSellerDirectRefund) and it never comes here.
+ *
+ * Safe to call twice: refund.status and the single REFUND_INITIATED transition
+ * mean a second call can never pay the customer again.
  *
  * @returns {{ ok: boolean, code?: string, message: string, amount?: number }}
  */
-const settleReturnRefund = async (doc, { by, byId } = {}) => {
+const settleReturnRefund = async (doc, { by, byId, method, transactionReference = '', note = '' } = {}) => {
   // Already paid, or already in flight: never start a second payment.
   if (['COMPLETED', 'REFUNDED_BY_SELLER'].includes(doc.refund?.status)) {
     return { ok: false, code: 'ALREADY_REFUNDED', message: 'This return has already been refunded' };
@@ -1449,19 +1529,12 @@ const settleReturnRefund = async (doc, { by, byId } = {}) => {
     return { ok: false, code: 'REFUND_IN_PROGRESS', message: 'This refund is already being processed' };
   }
   if (doc.status === 'PICKUP_FAILED') {
-    return {
-      ok: false,
-      code: 'PICKUP_FAILED',
-      message: 'The item was never collected, so there is nothing to refund',
-    };
+    return { ok: false, code: 'PICKUP_FAILED', message: 'The item was never collected, so there is nothing to refund' };
   }
 
   const order = await Order.findById(doc.orderId);
   if (!order) return { ok: false, code: 'ORDER_NOT_FOUND', message: 'Order not found' };
 
-  // Money that went straight to the seller is handed back by the seller, in
-  // person. Crediting the wallet or calling Razorpay here would pay the customer
-  // out of funds ZeeBac never received.
   if (doc.refund.method === 'SELLER_DIRECT' || isSellerDirectPayment(order)) {
     return {
       ok: false,
@@ -1470,166 +1543,260 @@ const settleReturnRefund = async (doc, { by, byId } = {}) => {
         'This order was paid directly to the store, so the store refunds the customer by UPI or cash at the counter and records it there.',
     };
   }
+  if (!isRefundReady(doc)) {
+    return {
+      ok: false,
+      code: 'RETURN_NOT_RECEIVED',
+      message:
+        doc.pickupMode === 'IN_STORE'
+          ? 'The store has to receive the item and record its quality check before the refund is paid'
+          : 'The rider has to collect and verify the item before the refund is paid',
+    };
+  }
+  if (!ADMIN_REFUND_METHODS.includes(method)) {
+    return { ok: false, code: 'REFUND_METHOD_REQUIRED', message: 'Choose how the refund is paid: WALLET, UPI or BANK' };
+  }
+  const reference = String(transactionReference || '').trim().slice(0, 120);
+  if (method !== 'WALLET' && !reference) {
+    return {
+      ok: false,
+      code: 'REFUND_REFERENCE_REQUIRED',
+      message: `Enter the UTR / transaction reference of the ${method === 'UPI' ? 'UPI' : 'bank'} transfer you made`,
+    };
+  }
 
-  transition(doc, 'REFUND_INITIATED', { by, byId });
+  transition(doc, 'REFUND_INITIATED', { by, byId, note: `Refund by ${method}` });
   doc.refund.status = 'PROCESSING';
+  doc.refund.method = method;
+  doc.refund.bearer = 'ADMIN';
   doc.refund.initiatedAt = new Date();
+  doc.refund.failureReason = undefined;
   // The collection happened, so the fee the customer paid for it stands. It is
   // recorded rather than deducted: it was charged separately and is not part of
   // the order money being refunded here.
   doc.refund.pickupFeeRetained = doc.pickupFee?.status === 'PAID' ? r2(doc.pickupFee.amount || 0) : 0;
   await doc.save();
 
+  const cashbackToReverse = cashbackGivenOnReturn(doc, order);
+  const storeCoinsToTakeBack = storeCoinsOnReturn(doc, order);
   let pointsShortfall = 0;
+  let storeCoinsTaken = 0;
+  let cashRefund = 0;
 
-  await runInTransaction(async (session) => {
-    const customer = await User.findById(doc.customerId).select('zeebacId').session(session || null);
+  try {
+    await runInTransaction(async (session) => {
+      pointsShortfall = 0;
+      storeCoinsTaken = 0;
+      // One after the other: a transaction session cannot run two operations at once.
+      const customer = await User.findById(doc.customerId).select('zeebacId').session(session || null);
+      const vendor = await Vendor.findById(doc.vendorId).select('zeebacId').session(session || null);
 
-    // 1. Reverse the cashback points earned on the returned units.
-    if (doc.refund.pointsReversal > 0) {
-      try {
-        await debitWallet({
+      // 1. No cashback on goods that came back: take it off the customer and
+      //    return the coins to the store that funded it.
+      if (cashbackToReverse > 0) {
+        try {
+          await debitWallet({
+            session,
+            ownerId: doc.customerId,
+            ownerType: 'User',
+            ownerZeebacId: customer?.zeebacId,
+            amount: cashbackToReverse,
+            category: 'return_reversal',
+            description: `Cashback of ${cashbackToReverse} points taken back on returned items (${doc.returnId})`,
+            referenceId: doc._id,
+            referenceType: 'ReturnRequest',
+          });
+        } catch (err) {
+          // Already spent — recover it from the cash refund instead.
+          pointsShortfall = cashbackToReverse;
+          logger.warn(`Return ${doc.returnId}: cashback already spent, recovering ₹${pointsShortfall} from the refund`);
+        }
+        await creditWallet({
+          session,
+          ownerId: doc.vendorId,
+          ownerType: 'Vendor',
+          ownerZeebacId: vendor?.zeebacId,
+          amount: cashbackToReverse,
+          category: 'refund',
+          description: `Cashback coins returned — items on order ${doc.orderCode} came back (${doc.returnId})`,
+          referenceId: doc._id,
+          referenceType: 'ReturnRequest',
+        });
+      }
+
+      // 2. Points the customer spent on these items go back to them, and back
+      //    out of the store, which was credited them at delivery.
+      if (doc.refund.pointsRefund > 0) {
+        await creditWallet({
           session,
           ownerId: doc.customerId,
           ownerType: 'User',
           ownerZeebacId: customer?.zeebacId,
-          amount: doc.refund.pointsReversal,
-          category: 'return_reversal',
-          description: `Reversal of ${doc.refund.pointsReversal} points earned on returned items (${doc.returnId})`,
+          amount: doc.refund.pointsRefund,
+          category: 'refund',
+          description: `Refund of ${doc.refund.pointsRefund} points redeemed on returned items (${doc.returnId})`,
           referenceId: doc._id,
           referenceType: 'ReturnRequest',
         });
-      } catch (err) {
-        // Already spent — recover the shortfall from the cash refund instead.
-        pointsShortfall = r2(doc.refund.pointsReversal);
-        logger.warn(`Return ${doc.returnId}: points already spent, recovering ₹${pointsShortfall} from the refund`);
       }
-    }
-
-    // 2. Give back the points the customer had redeemed on these items.
-    if (doc.refund.pointsRefund > 0) {
-      await creditWallet({
-        session,
-        ownerId: doc.customerId,
-        ownerType: 'User',
-        ownerZeebacId: customer?.zeebacId,
-        amount: doc.refund.pointsRefund,
-        category: 'refund',
-        description: `Refund of ${doc.refund.pointsRefund} points redeemed on returned items (${doc.returnId})`,
-        referenceId: doc._id,
-        referenceType: 'ReturnRequest',
-      });
-    }
-
-    const cashRefund = r2(Math.max(0, doc.refund.totalAmount - pointsShortfall));
-
-    // 3. The cash itself, from whoever held it.
-    if (doc.refund.bearer === 'SELLER' && cashRefund > 0) {
-      await creditWallet({
-        session,
-        ownerId: doc.customerId,
-        ownerType: 'User',
-        ownerZeebacId: customer?.zeebacId,
-        amount: cashRefund,
-        category: 'refund',
-        description: `Refund for returned items from ${doc.storeName} (${doc.returnId})`,
-        referenceId: doc._id,
-        referenceType: 'ReturnRequest',
-      });
-      // The seller held this cash, so what admin owes them drops by the same amount.
-      await reverseOrderCredit({
-        order,
-        amount: cashRefund,
-        reason: `Return ${doc.returnId} refunded to the customer`,
-        idempotencyKey: `RETURN_REVERSAL_${doc._id}`,
-        actorId: byId,
-        session,
-      });
-    }
-
-    // 4. Put the returned units back on the shelf and mark them returned.
-    for (const line of doc.items) {
-      if (line.qcResult === 'FAILED') continue;
-      const idx = returnedLineIndex(order, line);
-      if (idx >= 0) {
-        order.items[idx].returnedQuantity = (Number(order.items[idx].returnedQuantity) || 0) + line.quantity;
+      if (storeCoinsToTakeBack > 0) {
+        const taken = await debitVendorCashbackCoins({
+          session,
+          vendorId: doc.vendorId,
+          ownerZeebacId: vendor?.zeebacId,
+          amount: storeCoinsToTakeBack,
+          category: 'return_reversal',
+          description: `Points redeemed on returned items taken back (${doc.returnId}, order ${doc.orderCode})`,
+          referenceId: doc._id,
+          referenceType: 'ReturnRequest',
+          alertOnShortfall: false,
+        });
+        storeCoinsTaken = taken.amount;
       }
-      if (line.productId) {
-        await adjustProductStock(
-          { productId: line.productId, variantId: order.items[idx]?.variantId, delta: line.quantity },
-          { session }
-        );
+
+      cashRefund = r2(Math.max(0, doc.refund.totalAmount - pointsShortfall));
+
+      // 3. The cash.
+      if (method === 'WALLET' && cashRefund > 0) {
+        await creditWallet({
+          session,
+          ownerId: doc.customerId,
+          ownerType: 'User',
+          ownerZeebacId: customer?.zeebacId,
+          amount: cashRefund,
+          category: 'refund',
+          description: `Refund for returned items from ${doc.storeName} (${doc.returnId})`,
+          referenceId: doc._id,
+          referenceType: 'ReturnRequest',
+        });
       }
-    }
-    await order.save(session ? { session } : {});
-  });
 
-  const cashRefund = r2(Math.max(0, doc.refund.totalAmount - pointsShortfall));
+      // 4. The seller is not paid for goods that came back. Their credit is
+      //    still held for the return window, so this comes out of held money.
+      if (doc.refund.totalAmount > 0) {
+        await reverseOrderCredit({
+          order,
+          amount: doc.refund.totalAmount,
+          reason: `Return ${doc.returnId} refunded to the customer`,
+          idempotencyKey: `RETURN_REVERSAL_${doc._id}`,
+          actorId: byId,
+          session,
+        });
+      }
 
-  // 5. An online payment goes back to source, outside the transaction because
-  //    it calls Razorpay.
-  if (doc.refund.bearer === 'ADMIN' && cashRefund > 0) {
-    try {
-      const record = await initiateOrderRefund({
-        order,
-        amount: cashRefund,
-        reason: `Return ${doc.returnId}`,
-        sellerReversal: cashRefund,
-        actorId: byId,
-      });
-      doc.refund.razorpayRefundId = record.refundId;
-      await order.save();
-      // The seller does not keep the money for goods that came back.
-      await reverseOrderCredit({
-        order,
-        amount: cashRefund,
-        reason: `Return ${doc.returnId} refunded to the customer`,
-        idempotencyKey: `RETURN_REVERSAL_${doc._id}`,
-        actorId: byId,
-      });
-    } catch (err) {
-      doc.refund.status = 'FAILED';
-      doc.refund.failureReason = err.message;
-      await doc.save();
-      return { ok: false, code: 'REFUND_FAILED', message: `Refund could not be sent: ${err.message}` };
-    }
+      // 5. Put the returned units back on the shelf and mark them returned.
+      for (const line of doc.items) {
+        if (line.qcResult === 'FAILED') continue;
+        const idx = returnedLineIndex(order, line);
+        if (idx >= 0) {
+          order.items[idx].returnedQuantity = (Number(order.items[idx].returnedQuantity) || 0) + line.quantity;
+        }
+        if (line.productId) {
+          await adjustProductStock(
+            { productId: line.productId, variantId: order.items[idx]?.variantId, delta: line.quantity },
+            { session }
+          );
+        }
+      }
+      if (cashRefund > 0) {
+        order.refunds.push({
+          refundId: method === 'WALLET' ? `WALLET-${doc.returnId}` : `${method}-${reference}`,
+          amount: cashRefund,
+          status: 'PROCESSED',
+          reason: `Return ${doc.returnId} (${method})`,
+          sellerReversal: r2(doc.refund.totalAmount),
+          initiatedBy: byId,
+          createdAt: new Date(),
+          processedAt: new Date(),
+        });
+        order.refundedAmount = r2(Number(order.refundedAmount || 0) + cashRefund);
+      }
+      await order.save(session ? { session } : {});
+    });
+  } catch (err) {
+    doc.refund.status = 'FAILED';
+    doc.refund.failureReason = err.message;
+    await doc.save();
+    logger.error(`Return ${doc.returnId}: refund failed: ${err.message}`);
+    return { ok: false, code: 'REFUND_FAILED', message: `Refund could not be completed: ${err.message}` };
   }
 
   doc.refund.status = 'COMPLETED';
   doc.refund.completedAt = new Date();
   doc.refund.totalAmount = cashRefund;
-  transition(doc, 'COMPLETED', { by, byId, note: 'Refund completed' });
+  doc.refund.cashbackReversed = cashbackToReverse;
+  doc.refund.cashbackShortfallRecovered = pointsShortfall;
+  doc.refund.storeCoinsReversed = storeCoinsTaken;
+  doc.refund.processedById = byId;
+  doc.refund.transactionReference = reference || undefined;
+  doc.refund.note = String(note || '').slice(0, 500);
+  const coinNote =
+    storeCoinsTaken < storeCoinsToTakeBack
+      ? ` Store had only ${storeCoinsTaken} of ${storeCoinsToTakeBack} redeemed coins left to take back.`
+      : '';
+  transition(doc, 'COMPLETED', {
+    by,
+    byId,
+    note: `₹${cashRefund} refunded by ${method}${reference ? ` (ref ${reference})` : ''}.${coinNote}`,
+  });
   await doc.save();
   await syncOrderSummary(doc);
+
+  // The return is finished, so the order's held credit may be due now.
+  releaseOrderHoldIfClear(doc.orderId).catch((e) => logger.warn(`release hold after return ${doc.returnId}: ${e.message}`));
+
+  // Tell the customer where their money went.
+  User.findById(doc.customerId)
+    .select('fcmTokens preferences')
+    .lean()
+    .then((customer) =>
+      sendNotification({
+        recipientId: doc.customerId,
+        recipientType: 'customer',
+        fcmTokens: customer?.fcmTokens || [],
+        recipientPreferences: customer?.preferences,
+        type: 'credit',
+        icon: 'currency_rupee',
+        title: 'Return refund sent',
+        message:
+          method === 'WALLET'
+            ? `₹${cashRefund} for return #${doc.returnId} has been credited to your ZeeBac wallet.`
+            : `₹${cashRefund} for return #${doc.returnId} has been sent to your ${method === 'UPI' ? 'UPI ID' : 'bank account'} (ref ${reference}).`,
+        referenceId: doc.orderId,
+        referenceType: 'Order',
+        url: `/orders/${doc.orderCode}`,
+        data: { orderId: String(doc.orderCode), returnId: String(doc.returnId), role: 'customer' },
+      })
+    )
+    .catch(() => {});
 
   return {
     ok: true,
     amount: cashRefund,
     message:
-      doc.refund.method === 'ORIGINAL'
-        ? `₹${cashRefund} refunded to the original payment method`
-        : `₹${cashRefund} credited to the customer's Zeebac wallet`,
+      method === 'WALLET'
+        ? `₹${cashRefund} credited to the customer's ZeeBac wallet`
+        : `₹${cashRefund} recorded as paid by ${method} (ref ${reference})`,
   };
 };
 
-/** Seller or admin pushes the refund through by hand. */
+/** Admin pays a return's refund by wallet, UPI or bank. Sellers cannot. */
 export const processReturnRefund = async (req, res) => {
   try {
+    if (req.user.role !== 'admin') {
+      return fail(res, 403, 'Refunds are processed by admin. It is queued for them.', 'ADMIN_PROCESSES_REFUNDS');
+    }
     const doc = await loadForReview(req);
     if (!doc) return fail(res, 404, 'Return request not found');
 
-    // A seller-borne refund is the seller's money; only admin may push an
-    // admin-borne (online) refund through the payment gateway.
-    if (doc.refund.bearer === 'ADMIN' && req.user.role === 'vendor') {
-      return fail(
-        res,
-        403,
-        'This order was paid online, so admin processes the refund. It is queued for them.',
-        'ADMIN_BEARS_REFUND'
-      );
-    }
-
-    const outcome = await settleReturnRefund(doc, { by: actorRole(req), byId: req.user.id });
+    const method = String(req.body?.method || '').trim().toUpperCase();
+    const outcome = await settleReturnRefund(doc, {
+      by: 'ADMIN',
+      byId: req.user.id,
+      method,
+      transactionReference: req.body?.transactionReference,
+      note: req.body?.note,
+    });
     if (!outcome.ok) {
       const status = outcome.code === 'REFUND_FAILED' ? 502 : 400;
       return fail(res, status, outcome.message, outcome.code);

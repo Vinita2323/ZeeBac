@@ -58,7 +58,8 @@ router.post('/:returnId/assign-rider', protect, requireRole('vendor', 'admin'), 
 // In-store drop-off: the counter handover that stands in for the whole rider leg.
 router.post('/:returnId/receive-in-store', protect, requireRole('vendor', 'admin'), receiveInStoreReturn);
 router.post('/:returnId/quality-check', protect, requireRole('vendor', 'admin'), qualityCheckReturn);
-router.post('/:returnId/refund', protect, requireRole('vendor', 'admin'), processReturnRefund);
+// Admin only: pays the refund by wallet, UPI or bank (sellers never push refunds).
+router.post('/:returnId/refund', protect, requireRole('admin'), processReturnRefund);
 // Seller-direct orders (their own UPI, counter UPI, pickup cash): the seller
 // refunds the customer in person and records it here. No ZeeBac money moves.
 router.post('/:returnId/seller-refund', protect, requireRole('vendor', 'admin'), recordSellerDirectRefund);

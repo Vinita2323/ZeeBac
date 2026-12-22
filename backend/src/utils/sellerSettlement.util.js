@@ -4,7 +4,10 @@ import SellerPayoutRequest from '../models/SellerPayoutRequest.js';
 import AdminAuditLog from '../models/AdminAuditLog.js';
 import Vendor from '../models/Vendor.js';
 import RewardConfig from '../models/RewardConfig.js';
+import Product from '../models/Product.js';
+import ReturnRequest, { TERMINAL_RETURN_STATUSES } from '../models/ReturnRequest.js';
 import { computeSellerShare, r2 } from './orderPricing.util.js';
+import { evaluateOrderReturnEligibility } from './returnPolicy.util.js';
 import logger from './logger.js';
 
 export class SettlementError extends Error {
@@ -61,8 +64,50 @@ export const getCollectionMode = (order) => {
 };
 
 /**
+ * Which part of this order can still come back, and until when.
+ *
+ * Only items that actually have a return window hold the seller's money; the
+ * rest of the order is paid out as usual. `heldShare` is the returnable lines'
+ * share of the order's item value (0–1), `holdUntil` when the last of them
+ * stops being returnable. Both are empty when nothing on the order can return.
+ */
+export const resolveReturnHold = async (order, { rewardConfig, session = null, now = new Date() } = {}) => {
+  const none = { holdUntil: null, heldShare: 0 };
+  if (rewardConfig?.enableReturns === false) return none;
+  const ids = (order.items || []).map((i) => i.productId).filter(Boolean);
+  if (!ids.length) return none;
+  const products = await withSession(Product.find({ _id: { $in: ids } }).select('returnPolicy'), session).lean();
+  const byId = new Map(products.map((p) => [String(p._id), p]));
+  // Just delivered: if nothing recorded the moment yet, it is now.
+  const asDelivered = order.riderDetails?.deliveredAt || order.deliveredAt
+    ? order
+    : { ...(order.toObject ? order.toObject() : order), deliveredAt: now };
+  const verdict = evaluateOrderReturnEligibility({ order: asDelivered, products: byId, rewardConfig, now });
+  if (!verdict.eligible) return none;
+
+  const lineValue = (item) => (Number(item?.price) || 0) * (Number(item?.quantity) || 0);
+  const items = order.items || [];
+  const total = items.reduce((s, it) => s + lineValue(it), 0);
+  const returnable = verdict.lines.filter((l) => l.returnable).reduce((s, l) => s + lineValue(items[l.index]), 0);
+  const heldShare = total > 0 ? Math.min(1, returnable / total) : 1;
+  return { holdUntil: verdict.windowExpiresAt, heldShare };
+};
+
+/** When the order's returnable items stop being returnable, or null. */
+export const resolveReturnHoldUntil = async (order, opts = {}) => (await resolveReturnHold(order, opts)).holdUntil;
+
+/**
  * Credit the seller's share for a delivered order. Idempotent per order.
  * Mutates order.financials — caller must save the order (same session).
+ *
+ * The share is written as up to two entries:
+ *   ORDER_CREDIT:<id>      — the part for items with no return window. Paid out
+ *                            straight away (COD: once admin confirms the cash).
+ *   ORDER_CREDIT_HELD:<id> — the part for items that can still be returned
+ *                            (returnHoldPart). Held until their return window
+ *                            closes and no return is open, so a refund comes out
+ *                            of this and the seller is never paid for goods that
+ *                            came back.
  */
 export const creditSellerForDeliveredOrder = async (order, { session = null } = {}) => {
   const mode = getCollectionMode(order);
@@ -77,7 +122,10 @@ export const creditSellerForDeliveredOrder = async (order, { session = null } = 
   const commissionPercent = order.financials.commissionPercent ?? Number(config?.sellerCommissionPercent || 0);
   const gatewayFee = mode === 'ONLINE' ? Number(order.razorpay?.fee || 0) : 0;
   const share = computeSellerShare({ order, gatewayFee, commissionPercent });
-  const status = mode === 'COD' ? 'ON_HOLD' : 'AVAILABLE';
+  const { holdUntil, heldShare } = await resolveReturnHold(order, { rewardConfig: config, session });
+  const codPending = mode === 'COD';
+  const heldAmount = holdUntil ? r2(share.sellerPayable * heldShare) : 0;
+  const freeAmount = r2(share.sellerPayable - heldAmount);
 
   Object.assign(order.financials, {
     grossTotal: share.grossTotal,
@@ -89,32 +137,53 @@ export const creditSellerForDeliveredOrder = async (order, { session = null } = 
     gatewayFee: share.gatewayFee,
     sellerPayable: share.sellerPayable,
     adminShare: share.adminShare,
-    settlementStatus: status === 'ON_HOLD' ? 'ON_HOLD' : 'CREDITED',
+    // ON_HOLD on the order means "COD cash not yet confirmed" (the admin COD
+    // list reads it), so a return-window hold alone still reads CREDITED here.
+    settlementStatus: codPending ? 'ON_HOLD' : 'CREDITED',
     creditedAt: new Date(),
+    returnHoldUntil: heldAmount > 0 ? holdUntil : undefined,
+    returnHoldAmount: heldAmount,
   });
 
+  const codNote = `COD order ${order.orderId}: on hold until admin confirms cash collection.`;
+  const base = {
+    vendorId: order.vendorId,
+    type: 'ORDER_CREDIT',
+    codPending,
+    orderId: order._id,
+    orderCode: order.orderId,
+    paymentMode: mode,
+  };
+  const entries = [
+    {
+      ...base,
+      // Always written, even at ₹0, so every credited order has its one main entry.
+      amount: freeAmount,
+      status: codPending ? 'ON_HOLD' : 'AVAILABLE',
+      breakdown: { ...share, returnHeldAmount: heldAmount },
+      note:
+        (codPending ? codNote : `Order ${order.orderId} delivered.`) +
+        (heldAmount > 0 ? ` ₹${heldAmount} for returnable items is held separately.` : ''),
+      idempotencyKey: `ORDER_CREDIT:${order._id}`,
+    },
+  ];
+  if (heldAmount > 0) {
+    entries.push({
+      ...base,
+      amount: heldAmount,
+      status: 'ON_HOLD',
+      holdUntil,
+      returnHoldPart: true,
+      note:
+        `Order ${order.orderId}: ₹${heldAmount} for returnable items, held until the return window closes on ` +
+        `${holdUntil.toISOString().slice(0, 10)}.` + (codPending ? ' COD cash also awaiting confirmation.' : ''),
+      idempotencyKey: `ORDER_CREDIT_HELD:${order._id}`,
+    });
+  }
+
   try {
-    const [entry] = await SellerLedger.create(
-      [
-        {
-          vendorId: order.vendorId,
-          type: 'ORDER_CREDIT',
-          amount: share.sellerPayable,
-          status,
-          orderId: order._id,
-          orderCode: order.orderId,
-          paymentMode: mode,
-          breakdown: share,
-          note:
-            mode === 'COD'
-              ? `COD order ${order.orderId}: on hold until admin confirms cash collection`
-              : `Order ${order.orderId} delivered`,
-          idempotencyKey: `ORDER_CREDIT:${order._id}`,
-        },
-      ],
-      { session }
-    );
-    return entry;
+    const created = await SellerLedger.create(entries, { session, ordered: true });
+    return created[0];
   } catch (err) {
     if (isDuplicateKey(err)) return null; // already credited
     throw err;
@@ -151,6 +220,64 @@ export const releaseCodCreditsForRider = async ({ riderId, cashInHand, adminId =
   return releaseCodCredits({ orderIds: toRelease, adminId });
 };
 
+/**
+ * Is this ledger entry still waiting on COD cash? Entries written before
+ * `codPending` existed carried ON_HOLD for COD alone, so a missing flag with no
+ * return-window date means COD.
+ */
+const isCodPending = (entry) => entry.codPending === true || (entry.codPending == null && !entry.holdUntil);
+
+/**
+ * Make an order's held credit withdrawable where nothing still holds it. Each
+ * held entry is judged on its own:
+ *   - COD cash not yet confirmed → stays held;
+ *   - no return window on it (the non-returnable part, or a reversal of it)
+ *     → released;
+ *   - a return-window part → released once the window has closed and no return
+ *     on the order is still open.
+ * Safe to call at any time; it only ever releases.
+ *
+ * @returns {Promise<boolean>} whether anything was released
+ */
+export const releaseOrderHoldIfClear = async (orderId, { now = new Date(), session = null } = {}) => {
+  const held = await withSession(SellerLedger.find({ orderId, status: 'ON_HOLD', type: { $in: ['ORDER_CREDIT', 'ORDER_REVERSAL'] } }), session).lean();
+  if (!held.length) return false;
+  const clear = held.filter((e) => !isCodPending(e));
+  const toRelease = clear.filter((e) => !e.holdUntil).map((e) => e._id);
+  const windowHeld = clear.filter((e) => e.holdUntil);
+
+  if (windowHeld.length) {
+    const until = windowHeld.reduce((latest, e) => (!latest || e.holdUntil > latest ? e.holdUntil : latest), null);
+    const openReturn = await withSession(ReturnRequest.exists({ orderId, status: { $nin: TERMINAL_RETURN_STATUSES } }), session);
+    if (!openReturn && until <= now) {
+      // Measured again rather than trusted: the window is worked out from the
+      // delivery time, and a customer must never be able to return goods the
+      // seller has already been paid for.
+      const Order = mongoose.model('Order');
+      const order = await withSession(Order.findById(orderId), session);
+      const config = order ? await withSession(RewardConfig.findOne(), session) : null;
+      const stillOpen = order ? await resolveReturnHoldUntil(order, { rewardConfig: config, session, now }) : null;
+      if (stillOpen && stillOpen > now) {
+        await SellerLedger.updateMany(
+          { _id: { $in: windowHeld.map((e) => e._id) } },
+          { $set: { holdUntil: stillOpen } },
+          session ? { session } : {}
+        );
+      } else {
+        toRelease.push(...windowHeld.map((e) => e._id));
+      }
+    }
+  }
+
+  if (!toRelease.length) return false;
+  const r = await SellerLedger.updateMany(
+    { _id: { $in: toRelease }, status: 'ON_HOLD' },
+    { $set: { status: 'AVAILABLE', releasedAt: now } },
+    session ? { session } : {}
+  );
+  return r.modifiedCount > 0;
+};
+
 /** Admin confirms COD cash was collected → release on-hold credits. */
 export const releaseCodCredits = async ({ orderIds, adminId, session = null }) => {
   const Order = mongoose.model('Order');
@@ -160,17 +287,38 @@ export const releaseCodCredits = async ({ orderIds, adminId, session = null }) =
   const released = [];
   const skipped = [];
   for (const order of orders) {
-    const r = await SellerLedger.updateMany(
-      { orderId: order._id, type: { $in: ['ORDER_CREDIT', 'ORDER_REVERSAL'] }, status: 'ON_HOLD' },
-      { $set: { status: 'AVAILABLE', releasedAt: new Date() } },
-      { session }
-    );
-    if (r.modifiedCount > 0) {
+    const pending = await withSession(
+      SellerLedger.find({ orderId: order._id, type: { $in: ['ORDER_CREDIT', 'ORDER_REVERSAL'] }, status: 'ON_HOLD' }),
+      session
+    ).lean();
+    const codHeld = pending.filter(isCodPending);
+    if (codHeld.length > 0) {
+      await SellerLedger.updateMany(
+        { _id: { $in: codHeld.map((e) => e._id) } },
+        { $set: { codPending: false } },
+        { session }
+      );
       if (order.financials.settlementStatus === 'ON_HOLD') order.financials.settlementStatus = 'CREDITED';
       order.financials.codConfirmedAt = new Date();
       order.financials.codConfirmedBy = adminId;
       await order.save({ session });
-      released.push({ orderId: order.orderId, vendorId: order.vendorId, amount: order.financials.sellerPayable });
+      // The cash is in; the credit is withdrawable now unless the return
+      // window (or an open return) still holds it.
+      await releaseOrderHoldIfClear(order._id, { session });
+      const stillHeld = await withSession(
+        SellerLedger.find({ orderId: order._id, status: 'ON_HOLD', type: { $in: ['ORDER_CREDIT', 'ORDER_REVERSAL'] } }),
+        session
+      ).lean();
+      const heldAmount = r2(stillHeld.reduce((sum, e) => sum + e.amount, 0));
+      released.push({
+        orderId: order.orderId,
+        vendorId: order.vendorId,
+        amount: order.financials.sellerPayable,
+        // What became withdrawable now, and what the return window still holds.
+        availableNow: r2(Number(order.financials.sellerPayable || 0) - heldAmount),
+        heldAmount,
+        heldUntil: heldAmount > 0 ? order.financials.returnHoldUntil || null : null,
+      });
     } else {
       skipped.push({ orderId: order.orderId, reason: `settlement is ${order.financials?.settlementStatus || 'PENDING'}` });
     }
@@ -180,39 +328,65 @@ export const releaseCodCredits = async ({ orderIds, adminId, session = null }) =
   return { released, skipped };
 };
 
-/** Claw back (part of) a seller's credit after a refund. Idempotent per key. */
+/**
+ * Claw back (part of) a seller's credit after a refund. Idempotent per key.
+ *
+ * Taken from the held return-window part first — that is what it is held for —
+ * and only then from the rest. Each reversal names the credit entry it comes out
+ * of and copies its hold, so it nets out of that entry and is released with it.
+ */
 export const reverseOrderCredit = async ({ order, amount, reason, idempotencyKey, actorId, session = null }) => {
-  const credited = await withSession(SellerLedger.findOne({ orderId: order._id, type: 'ORDER_CREDIT' }), session);
-  if (!credited) return null; // nothing credited yet → nothing to reverse
-  const already = await SellerLedger.aggregate([
-    { $match: { orderId: order._id, type: 'ORDER_REVERSAL' } },
-    { $group: { _id: null, t: { $sum: '$amount' } } },
-  ]).session(session || null);
-  const remaining = r2(credited.amount + (already[0]?.t || 0));
-  const amt = r2(Math.min(Math.max(0, Number(amount) || 0), remaining));
-  if (amt <= 0) return null;
+  const credits = await withSession(SellerLedger.find({ orderId: order._id, type: 'ORDER_CREDIT' }).sort({ createdAt: 1 }), session).lean();
+  if (!credits.length) return null; // nothing credited yet → nothing to reverse
+  if (await withSession(SellerLedger.exists({ idempotencyKey }), session)) return null;
+
+  const reversals = await withSession(SellerLedger.find({ orderId: order._id, type: 'ORDER_REVERSAL' }), session).lean();
+  const main = credits.find((c) => !c.returnHoldPart) || credits[0];
+  const remainingOf = (credit) =>
+    r2(
+      credit.amount +
+        reversals
+          // Reversals written before entries were split all belong to the one credit.
+          .filter((rv) => (rv.creditEntryId ? String(rv.creditEntryId) === String(credit._id) : credit === main))
+          .reduce((s, rv) => s + rv.amount, 0)
+    );
+  const ordered = [...credits.filter((c) => c.returnHoldPart), ...credits.filter((c) => !c.returnHoldPart)];
+  const totalRemaining = r2(ordered.reduce((s, c) => s + Math.max(0, remainingOf(c)), 0));
+  let left = r2(Math.min(Math.max(0, Number(amount) || 0), totalRemaining));
+  if (left <= 0) return null;
+
+  const rows = [];
+  for (const credit of ordered) {
+    if (left <= 0) break;
+    const take = r2(Math.min(left, Math.max(0, remainingOf(credit))));
+    if (take <= 0) continue;
+    rows.push({
+      vendorId: order.vendorId,
+      type: 'ORDER_REVERSAL',
+      amount: -take,
+      // A reversal of a held credit stays held, for the same reasons, so it
+      // nets out of the held amount and is released with it.
+      status: credit.status,
+      codPending: credit.codPending,
+      holdUntil: credit.holdUntil,
+      creditEntryId: credit._id,
+      orderId: order._id,
+      orderCode: order.orderId,
+      paymentMode: credit.paymentMode,
+      note: reason,
+      idempotencyKey: rows.length === 0 ? idempotencyKey : `${idempotencyKey}:${rows.length + 1}`,
+      createdBy: actorId,
+    });
+    left = r2(left - take);
+  }
+  if (!rows.length) return null;
+
   try {
     await lockVendor(order.vendorId, session);
-    const [entry] = await SellerLedger.create(
-      [
-        {
-          vendorId: order.vendorId,
-          type: 'ORDER_REVERSAL',
-          amount: -amt,
-          // Reversing an on-hold COD credit stays on hold so it nets out of the held amount
-          status: credited.status,
-          orderId: order._id,
-          orderCode: order.orderId,
-          paymentMode: credited.paymentMode,
-          note: reason,
-          idempotencyKey,
-          createdBy: actorId,
-        },
-      ],
-      { session }
-    );
-    if (amt >= remaining) order.financials.settlementStatus = 'REVERSED';
-    return entry;
+    const created = await SellerLedger.create(rows, { session, ordered: true });
+    const reversed = r2(rows.reduce((s, row) => s - row.amount, 0));
+    if (reversed >= totalRemaining) order.financials.settlementStatus = 'REVERSED';
+    return created[0];
   } catch (err) {
     if (isDuplicateKey(err)) return null;
     throw err;

@@ -1532,7 +1532,8 @@ export const OrderAPI = {
     (await apiClient.post(`/returns/${returnId}/receive-in-store`, payload)).data,
   qualityCheckReturn: async (returnId, payload) =>
     (await apiClient.post(`/returns/${returnId}/quality-check`, payload)).data,
-  processReturnRefund: async (returnId) => (await apiClient.post(`/returns/${returnId}/refund`)).data,
+  // Admin only: { method: 'WALLET' | 'UPI' | 'BANK', transactionReference, note }
+  processReturnRefund: async (returnId, payload = {}) => (await apiClient.post(`/returns/${returnId}/refund`, payload)).data,
   // Orders paid straight to the seller: they refund at the counter by UPI or
   // cash, and record it here. No ZeeBac wallet credit, no gateway refund.
   recordSellerDirectRefund: async (returnId, payload) =>

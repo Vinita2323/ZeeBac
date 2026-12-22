@@ -14,6 +14,7 @@ import SubscriptionPayment from '../models/SubscriptionPayment.js';
 import SupportTicket from '../models/SupportTicket.js';
 import Order from '../models/Order.js';
 import DeliveryPartner from '../models/DeliveryPartner.js';
+import ReturnRequest, { ADMIN_ACTION_RETURN_QUERY } from '../models/ReturnRequest.js';
 import Review from '../models/Review.js';
 import logger from '../utils/logger.js';
 import { enrichOrderItems } from '../utils/orderItemEnricher.util.js';
@@ -48,6 +49,8 @@ export const getDashboardStats = async (req, res) => {
     const pendingRiderApplications = await DeliveryPartner.countDocuments({
       applicationStatus: { $in: ['PENDING_REVIEW', 'UNDER_REVIEW', 'RESUBMITTED'] },
     });
+    // Returns waiting on an admin, for the "Returns & Refunds" sidebar badge.
+    const pendingReturns = await ReturnRequest.countDocuments(ADMIN_ACTION_RETURN_QUERY);
 
     const totalTransactions = await Transaction.countDocuments({ status: { $in: ['Approved', 'Success'] } });
     const revenueAggregation = await Transaction.aggregate([
@@ -257,6 +260,7 @@ export const getDashboardStats = async (req, res) => {
         pendingVendors,
         pendingVendorApplications,
         pendingRiderApplications,
+        pendingReturns,
         openSupportTickets,
         totalTransactions,
         totalRevenue,

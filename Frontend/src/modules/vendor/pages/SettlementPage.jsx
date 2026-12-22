@@ -113,7 +113,7 @@ export default function SettlementPage() {
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <Stat label="Withdrawable" value={money(b.withdrawable)} tone="green" sub="Available to request now" />
-        <Stat label="On hold (COD)" value={money(b.onHold)} tone="amber" sub="Released when ZeeBac confirms rider cash" />
+        <Stat label="On hold" value={money(b.onHold)} tone="amber" sub="Released after the return window (and COD cash) clears" />
         <Stat label="In open requests" value={money(b.reservedForRequests)} tone="purple" />
         <Stat label="Paid to you (lifetime)" value={money(b.totalPaidOut)} />
       </div>
