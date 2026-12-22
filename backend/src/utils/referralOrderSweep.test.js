@@ -124,3 +124,29 @@ describe('Admin referral settings', () => {
     expect(await recordReferralSignup({ referrerDoc: referrer, referralCode: 'RAHU1', user: another })).toBeNull();
   });
 });
+
+describe('Referral on/off switch for the app', () => {
+  const call = async (fn, query = {}) => {
+    const res = { statusCode: 200, body: null, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; } };
+    await fn({ query }, res);
+    return res;
+  };
+
+  it('reports the programme and its amounts, and refuses codes while it is off', async () => {
+    const { getReferralProgramStatus, validateReferralCode } = await import('../controllers/referral.controller.js');
+    const cfg = await RewardConfig.create({ referralReward: 90, refereeReward: 30, referralMinOrderAmount: 200 });
+    await User.create({ zeebacId: 'ZBC-9', name: 'Rahul K', phone: '8600000009', status: 'Active', referralCode: 'RAHUL9' });
+
+    let res = await call(getReferralProgramStatus);
+    expect(res.body.data).toEqual({ enabled: true, referrerReward: 90, refereeReward: 30, minOrderAmount: 200 });
+    expect((await call(validateReferralCode, { code: 'RAHUL9' })).statusCode).toBe(200);
+
+    cfg.referralEnabled = false;
+    await cfg.save();
+    res = await call(getReferralProgramStatus);
+    expect(res.body.data).toMatchObject({ enabled: false, referrerReward: 0, refereeReward: 0 });
+    const blocked = await call(validateReferralCode, { code: 'RAHUL9' });
+    expect(blocked.statusCode).toBe(410);
+    expect(blocked.body.code).toBe('REFERRAL_DISABLED');
+  });
+});

@@ -196,6 +196,11 @@ export const AuthAPI = {
     const res = await apiClient.post('/auth/send-otp', data);
     return res.data;
   },
+  // Public: { enabled, referrerReward, refereeReward, minOrderAmount }
+  getReferralStatus: async () => {
+    const res = await apiClient.get('/auth/referral/status');
+    return res.data;
+  },
   validateReferralCode: async (code) => {
     const res = await apiClient.get('/auth/referral/validate', { params: { code } });
     return res.data; // { success, data: { code, referrerName } }

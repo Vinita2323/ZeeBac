@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
 import useLanguageStore from '../../../../store/useLanguageStore';
+import useReferralStatus from '../../../../hooks/useReferralStatus';
 
 // Website footer — shown only on tablet/desktop (md+). Every link points to an existing route.
 const sections = [
@@ -33,6 +34,8 @@ const sections = [
 ];
 
 export default function SiteFooter() {
+  // Refer & Earn is listed only while admin has the programme switched on.
+  const referral = useReferralStatus();
   const { t } = useLanguageStore();
 
   return (
@@ -64,7 +67,7 @@ export default function SiteFooter() {
             <div key={section.title} className="space-y-3">
               <h4 className="font-display text-[13px] font-black text-slate-900">{t(section.title)}</h4>
               <ul className="space-y-2">
-                {section.links.map((link) => (
+                {section.links.filter((link) => link.to !== '/refer-earn' || referral.enabled).map((link) => (
                   <li key={link.label}>
                     <Link
                       to={link.to}

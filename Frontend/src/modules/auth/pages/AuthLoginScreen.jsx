@@ -2,11 +2,15 @@ import { useState, useEffect } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import useAuthStore from '../../../store/useAuthStore';
 import { AuthAPI } from '../../../services/api';
+import useReferralStatus from '../../../hooks/useReferralStatus';
 
 export default function AuthLoginScreen({ role = 'customer', initialMode = 'login' }) {
   const navigate = useNavigate();
   const location = useLocation();
   const isVendor = role === 'vendor';
+  // Referral code field only while admin has refer & earn switched on.
+  const referral = useReferralStatus();
+  const referralOn = !isVendor && referral.enabled;
 
   // Determine initial mode from URL or prop
   const [authMode, setAuthMode] = useState(() => {
@@ -96,7 +100,7 @@ export default function AuthLoginScreen({ role = 'customer', initialMode = 'logi
 
       // Validate referral code first so a typo is caught before an OTP is sent
       const cleanReferral = referralCode.trim().toUpperCase();
-      if (!isVendor && cleanReferral) {
+      if (referralOn && cleanReferral) {
         try {
           await AuthAPI.validateReferralCode(cleanReferral);
         } catch (refErr) {
@@ -119,7 +123,7 @@ export default function AuthLoginScreen({ role = 'customer', initialMode = 'logi
           mobileNumber,
           flow: authMode,
           role,
-          referralCode: referralCode.trim().toUpperCase(),
+          referralCode: referralOn ? referralCode.trim().toUpperCase() : '',
           fullName: !isVendor && authMode === 'register' ? fullName.trim() : '',
           expiresInSeconds: otpRes?.expiresInSeconds,
           resendAfterSeconds: otpRes?.resendAfterSeconds,
@@ -267,8 +271,8 @@ export default function AuthLoginScreen({ role = 'customer', initialMode = 'logi
             </div>
           </div>
 
-          {/* Referral Code (Optional for Customer) */}
-          {!isVendor && (
+          {/* Referral Code (Optional for Customer) — hidden while the programme is off */}
+          {referralOn && (
             <div>
               {referralCode ? (
                 <div className="flex items-center justify-between px-3 py-2 bg-purple-50 border border-purple-100 rounded-xl text-xs text-purple-700">

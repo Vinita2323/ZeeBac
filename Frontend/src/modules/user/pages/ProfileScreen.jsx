@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import useReferralStatus from '../../../hooks/useReferralStatus';
 import { useNavigate, useLocation, useParams } from 'react-router-dom';
 import { UserAPI, SupportAPI } from '../../../services/api';
 import BottomNavBar from '../components/common/BottomNavBar';
@@ -31,6 +32,8 @@ const realEmail = (email) => {
 };
 
 export default function ProfileScreen({ forcedSection = null }) {
+  // Admin's refer & earn switch: off hides the entry and the page.
+  const referral = useReferralStatus();
   const navigate = useNavigate();
   const location = useLocation();
   const logout = useAuthStore((state) => state.logout);
@@ -444,7 +447,22 @@ export default function ProfileScreen({ forcedSection = null }) {
     );
   }
 
-  // SUBVIEW 5: REFER & EARN
+  // SUBVIEW 5: REFER & EARN (only while the programme is on)
+  if (subView === 'refer-earn' && !referral.loading && !referral.enabled) {
+    return (
+      <div className="min-h-[60vh] flex flex-col items-center justify-center gap-3 px-6 text-center">
+        <span className="material-symbols-outlined text-[40px] text-outline">card_giftcard</span>
+        <p className="font-bold text-on-surface">{t('Refer & Earn is not available right now')}</p>
+        <button
+          type="button"
+          onClick={() => (forcedSection ? navigate('/profile') : setSubView(null))}
+          className="px-5 h-10 rounded-xl bg-primary text-white text-[13px] font-bold cursor-pointer"
+        >
+          {t('Back to Profile')}
+        </button>
+      </div>
+    );
+  }
   if (subView === 'refer-earn') {
     return (
       <ReferEarnSubView
@@ -729,6 +747,7 @@ export default function ProfileScreen({ forcedSection = null }) {
               <span className="material-symbols-outlined text-outline text-[18px]">chevron_right</span>
             </div>
 
+            {referral.enabled && (
             <div 
               onClick={() => setSubView('refer-earn')}
               className="p-md hover:bg-[#7c3aed]/5 cursor-pointer flex items-center justify-between transition-colors"
@@ -737,11 +756,14 @@ export default function ProfileScreen({ forcedSection = null }) {
                 <span className="material-symbols-outlined text-[#7c3aed]">card_giftcard</span>
                 <div>
                   <p className="font-title-md text-on-surface font-bold text-body-sm">{t('Refer & Earn')}</p>
-                  <p className="font-caption text-[11px] text-on-surface-variant">{t('Get ₹150 reward for each friend you invite')}</p>
+                  <p className="font-caption text-[11px] text-on-surface-variant">
+                    {`${t('Get')} ₹${referral.referrerReward} ${t('reward for each friend you invite')}`}
+                  </p>
                 </div>
               </div>
               <span className="material-symbols-outlined text-outline text-[18px]">chevron_right</span>
             </div>
+            )}
           </div>
         </div>
 
@@ -1952,7 +1974,9 @@ function ReferEarnSubView({ profile, onBack, t }) {
             invited: res.data.stats?.totalInvited || 0,
             earned: res.data.stats?.totalEarned || 0,
             code: res.data.referralCode || profile?.referralCode || 'ZEEBAC',
-            rewardAmount: res.data.rewardAmount || 150,
+            rewardAmount: res.data.rewardAmount ?? 150,
+            refereeReward: Number(res.data.refereeReward || 0),
+            minOrderAmount: Number(res.data.minOrderAmount || 0),
             history: res.data.history || [],
             referredBy: res.data.referredBy || null
           });
@@ -2031,6 +2055,12 @@ function ReferEarnSubView({ profile, onBack, t }) {
               <p className="text-[11px] text-white/90 mt-1 leading-relaxed">
                 {t ? t('When your friend’s order is delivered and its return period ends without a return, the reward is credited to your wallet. Their first store bill counts too.', 'When your friend’s order is delivered and its return period ends without a return, the reward is credited to your wallet. Their first store bill counts too.') : `When your friend signs up and completes their first bill cashback or QR payment, ₹${stats.rewardAmount} is directly deposited into your rewards wallet.`}
               </p>
+              {(stats.refereeReward > 0 || stats.minOrderAmount > 0) && (
+                <p className="text-[11px] text-amber-200 font-bold mt-1">
+                  {stats.refereeReward > 0 && `${t ? t('Your friend also gets') : 'Your friend also gets'} ₹${stats.refereeReward}. `}
+                  {stats.minOrderAmount > 0 && `${t ? t('Their order must be at least') : 'Their order must be at least'} ₹${stats.minOrderAmount}.`}
+                </p>
+              )}
             </div>
           </div>
 

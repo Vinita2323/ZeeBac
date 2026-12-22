@@ -1,9 +1,13 @@
 import { useState, useEffect } from 'react';
+import useReferralStatus from '../../../hooks/useReferralStatus';
 import { useNavigate } from 'react-router-dom';
 
 export default function WelcomeScreen() {
   const navigate = useNavigate();
   const [currentStep, setCurrentStep] = useState(0);
+  // The Refer & Earn slide is shown only while admin has the programme on.
+  const referral = useReferralStatus();
+  const lastStep = referral.enabled ? 2 : 1;
   const [isLoaded, setIsLoaded] = useState(false);
   const [tiltStyle, setTiltStyle] = useState({});
 
@@ -12,7 +16,7 @@ export default function WelcomeScreen() {
   }, []);
 
   const handleNext = () => {
-    if (currentStep < 2) {
+    if (currentStep < lastStep) {
       setCurrentStep(currentStep + 1);
     } else {
       navigate('/login');
@@ -53,7 +57,7 @@ export default function WelcomeScreen() {
 
       {/* Top Header */}
       <header className="relative z-10 w-full flex justify-end items-center px-container-margin h-16 shrink-0">
-        {currentStep < 2 && (
+        {currentStep < lastStep && (
           <button 
             onClick={handleSkip}
             className="font-title-md text-on-surface-variant hover:opacity-80 transition-opacity cursor-pointer text-caption"
@@ -180,7 +184,7 @@ export default function WelcomeScreen() {
         )}
 
         {/* Step 3: Refer & Earn */}
-        {currentStep === 2 && (
+        {currentStep === 2 && referral.enabled && (
           <div className="w-full flex flex-col items-center animate-reveal">
             {/* Referral Illustration Area */}
             <div className="relative w-full max-w-[320px] aspect-[4/3] flex items-center justify-center mb-6">
@@ -226,7 +230,9 @@ export default function WelcomeScreen() {
         <div className="flex gap-sm">
           <div className={`h-2 rounded-full transition-all duration-300 ${currentStep === 0 ? 'w-8 bg-primary' : 'w-2 bg-outline-variant'}`}></div>
           <div className={`h-2 rounded-full transition-all duration-300 ${currentStep === 1 ? 'w-8 bg-primary' : 'w-2 bg-outline-variant'}`}></div>
-          <div className={`h-2 rounded-full transition-all duration-300 ${currentStep === 2 ? 'w-8 bg-primary' : 'w-2 bg-outline-variant'}`}></div>
+          {referral.enabled && (
+            <div className={`h-2 rounded-full transition-all duration-300 ${currentStep === 2 ? 'w-8 bg-primary' : 'w-2 bg-outline-variant'}`}></div>
+          )}
         </div>
 
         {/* Action Button */}
@@ -235,7 +241,7 @@ export default function WelcomeScreen() {
             onClick={handleNext}
             className="w-full h-14 btn-primary-gradient text-white rounded-xl font-title-md flex items-center justify-center gap-sm shadow-lg active:scale-95 transition-transform duration-100 cursor-pointer"
           >
-            {currentStep === 2 ? 'Get Started' : 'Next'}
+            {currentStep === lastStep ? 'Get Started' : 'Next'}
             <span className="material-symbols-outlined text-body-lg">arrow_forward</span>
           </button>
 

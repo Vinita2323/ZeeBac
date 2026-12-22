@@ -190,8 +190,40 @@ export const getReferralStats = async (req, res) => {
 };
 
 // Public: check a referral code before signup (no OTP consumed). Returns only the referrer's first name.
+/**
+ * Public: is refer & earn on, and what does it pay? The app reads this to show
+ * or hide every referral screen (also before login), so admin's switch takes
+ * effect everywhere at once.
+ */
+export const getReferralProgramStatus = async (req, res) => {
+  try {
+    const config = await RewardConfig.findOne().lean();
+    const enabled = config?.referralEnabled !== false;
+    res.status(200).json({
+      success: true,
+      data: {
+        enabled,
+        referrerReward: enabled ? Number(config?.referralReward ?? 150) : 0,
+        refereeReward: enabled ? Number(config?.refereeReward || 0) : 0,
+        minOrderAmount: Number(config?.referralMinOrderAmount || 0),
+      },
+    });
+  } catch (error) {
+    logger.error(`Error in getReferralProgramStatus: ${error.message}`);
+    res.status(500).json({ success: false, message: 'Server Error' });
+  }
+};
+
 export const validateReferralCode = async (req, res) => {
   try {
+    const config = await RewardConfig.findOne().select('referralEnabled').lean();
+    if (config?.referralEnabled === false) {
+      return res.status(410).json({
+        success: false,
+        code: 'REFERRAL_DISABLED',
+        message: 'The referral programme is currently paused. You can continue without a code.',
+      });
+    }
     const code = String(req.query.code || '').trim().toUpperCase();
     if (!code) {
       return res.status(400).json({ success: false, code: 'INVALID_REFERRAL_CODE', message: 'Please enter a referral code.' });
