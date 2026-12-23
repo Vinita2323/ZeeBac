@@ -11,6 +11,7 @@ import PointsTopupRequest from '../models/PointsTopupRequest.js';
 import { creditWallet, isBucketedWallet } from './wallet.util.js';
 import { runInTransaction } from './sellerSettlement.util.js';
 import { r2 } from './orderPricing.util.js';
+import { notifyAdmins } from './adminNotification.js';
 
 export class TopupError extends Error {
   constructor(message, code = 'TOPUP_ERROR', status = 400) {
@@ -33,8 +34,9 @@ export const submitTopupRequest = async ({ ownerType, owner, utr, amount, refId 
   const legacy = await WalletTransaction.findOne({ description: new RegExp(`UTR: ${cleanUtr}\\b`) }).select('_id');
   if (legacy) throw new TopupError('This UPI Reference ID has already been used.', 'DUPLICATE_UTR', 409);
 
+  let request;
   try {
-    return await PointsTopupRequest.create({
+    request = await PointsTopupRequest.create({
       ownerType,
       ownerId: owner._id,
       ownerZeebacId: owner.zeebacId,
@@ -50,6 +52,17 @@ export const submitTopupRequest = async ({ ownerType, owner, utr, amount, refId 
     if (isDuplicateKey(err)) throw new TopupError('This UPI Reference ID has already been submitted.', 'DUPLICATE_UTR', 409);
     throw err;
   }
+
+  // Not awaited: the request is saved, so an alert problem must not fail the submission.
+  // notifyAdmins catches and logs its own errors.
+  const isVendor = ownerType === 'Vendor';
+  notifyAdmins(
+    'COIN_TOPUP_REQUEST',
+    isVendor ? 'New Coin Purchase Request' : 'New Wallet Top-up Request',
+    `${request.ownerName || request.ownerZeebacId || (isVendor ? 'A vendor' : 'A customer')} submitted ₹${request.amount} by UPI (UTR ${request.utr}). Check the bank statement, then approve or reject.`,
+    { referenceId: request._id, referenceType: 'PointsTopupRequest', url: '/admin/coins' }
+  );
+  return request;
 };
 
 export const approveTopupRequest = async ({ requestId, adminId, note }) =>

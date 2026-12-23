@@ -14,7 +14,7 @@ const notificationSchema = new mongoose.Schema(
     type: {
       type: String,
       required: true,
-      enum: ['approval', 'credit', 'cashback_credited', 'referral', 'system', 'promotion', 'VENDOR_KYC', 'RIDER_KYC', 'NEW_USER', 'FRAUD_ALERT', 'SUPPORT_TICKET', 'PAYOUT_REQUEST', 'RIDER_CASH_DEPOSIT', 'HIGH_VALUE_REQUEST', 'INVENTORY_EXPIRY_ALERT', 'RETURN_REQUEST', 'RETURN_PICKUP_PAID', 'RETURN_REFUND_DUE', 'rider_order', 'rider_payout', 'rider_account', 'rider_cash', 'announcement', 'admin_message'],
+      enum: ['approval', 'credit', 'cashback_credited', 'referral', 'system', 'promotion', 'VENDOR_KYC', 'RIDER_KYC', 'NEW_USER', 'FRAUD_ALERT', 'SUPPORT_TICKET', 'PAYOUT_REQUEST', 'RIDER_CASH_DEPOSIT', 'COIN_TOPUP_REQUEST', 'HIGH_VALUE_REQUEST', 'INVENTORY_EXPIRY_ALERT', 'RETURN_REQUEST', 'RETURN_PICKUP_PAID', 'RETURN_REFUND_DUE', 'rider_order', 'rider_payout', 'rider_account', 'rider_cash', 'announcement', 'admin_message'],
     },
     title: {
       type: String,

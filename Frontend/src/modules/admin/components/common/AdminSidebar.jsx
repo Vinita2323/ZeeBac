@@ -17,6 +17,8 @@ export default function AdminSidebar({ isCollapsed, onToggleCollapse, onMobileCl
   // Returns waiting on an admin (new requests, paid pickups with no rider,
   // online refunds only admin can push), for the Returns & Refunds badge.
   const [pendingReturnCount, setPendingReturnCount] = useState(0);
+  // UPI coin purchases / wallet top-ups waiting for UTR verification.
+  const [pendingCoinCount, setPendingCoinCount] = useState(0);
   const [openGroups, setOpenGroups] = useState({});
   const [pageSearch, setPageSearch] = useState('');
 
@@ -32,6 +34,7 @@ export default function AdminSidebar({ isCollapsed, onToggleCollapse, onMobileCl
         setPendingVendorCount(Number(data.pendingVendorApplications) || 0);
         setPendingRiderCount(Number(data.pendingRiderApplications) || 0);
         setPendingReturnCount(Number(data.pendingReturns) || 0);
+        setPendingCoinCount(Number(data.pendingCoinTopups) || 0);
       } catch {
         // Leave the last known counts alone: a transient failure should not
         // flash the badges away as if the queues had been cleared.
@@ -46,10 +49,13 @@ export default function AdminSidebar({ isCollapsed, onToggleCollapse, onMobileCl
     // A return notification arriving over the socket, or an admin acting on a
     // return, refreshes the counts straight away.
     window.addEventListener('zeebac:returns-changed', fetchCounts);
+    // Same for coin top-up requests.
+    window.addEventListener('zeebac:coin-topups-changed', fetchCounts);
     return () => {
       cancelled = true;
       clearInterval(id);
       window.removeEventListener('zeebac:returns-changed', fetchCounts);
+      window.removeEventListener('zeebac:coin-topups-changed', fetchCounts);
     };
   }, [location.pathname]);
 
@@ -59,7 +65,7 @@ export default function AdminSidebar({ isCollapsed, onToggleCollapse, onMobileCl
     { label: 'Vendors', icon: 'storefront', path: '/admin/vendors', badge: pendingVendorCount > 0 ? pendingVendorCount : null },
     { label: 'Products', icon: 'inventory_2', path: '/admin/products' },
     { label: 'Vendor Settlements', icon: 'account_balance', path: '/admin/seller-settlements' },
-    { label: 'Zeebac Coins', icon: 'toll', path: '/admin/coins' },
+    { label: 'Zeebac Coins', icon: 'toll', path: '/admin/coins', badge: pendingCoinCount > 0 ? pendingCoinCount : null },
     {
       label: 'Delivery Partners',
       icon: 'two_wheeler',

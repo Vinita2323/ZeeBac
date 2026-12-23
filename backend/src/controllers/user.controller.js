@@ -1301,7 +1301,7 @@ export const getFavoriteProducts = async (req, res) => {
     if (!ids.length) return res.status(200).json({ success: true, data: [] });
 
     const products = await Product.find({ _id: { $in: ids } })
-      .select('name image images price mrp discountPrice unit stock variants category vendorId isActive productId')
+      .select('name image images price mrp discountPrice unit stock variants category vendorId isActive productId ratingAvg ratingCount')
       .lean();
     const vendors = await Vendor.find({ _id: { $in: [...new Set(products.map((p) => String(p.vendorId)))] } })
       .select('storeName zeebacId storeLogo category address city status cashbackRate')

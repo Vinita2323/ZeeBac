@@ -7,6 +7,8 @@ import useLanguageStore from '../../../store/useLanguageStore';
 import { effectiveCashbackRate } from '../../../utils/cashbackRate';
 import useProductWishlistStore from '../../../store/useProductWishlistStore';
 import ProductWishlistButton from '../components/ProductWishlistButton';
+import ProductReviews from '../components/ProductReviews';
+import StarRow from '../../../components/common/StarRow';
 
 const fmt = (val) => {
   const num = Math.round((Number(val) || 0) * 100) / 100;
@@ -316,6 +318,17 @@ export default function ProductDetailScreen() {
           )}
           <p className="text-[11px] uppercase tracking-wider text-slate-400 font-bold">{product.category || 'General'}</p>
           <h2 className="font-display font-black text-[19px] lg:text-[26px] text-slate-900 leading-snug">{product.name}</h2>
+          {product.ratingCount > 0 && (
+            <button
+              type="button"
+              onClick={() => document.getElementById('product-reviews')?.scrollIntoView({ behavior: 'smooth' })}
+              className="flex items-center gap-1.5 text-[12px] font-bold text-slate-700 cursor-pointer"
+            >
+              <StarRow value={product.ratingAvg} />
+              <span>{Number(product.ratingAvg).toFixed(1)}</span>
+              <span className="text-slate-500 font-medium">({product.ratingCount})</span>
+            </button>
+          )}
 
           <div className="flex items-baseline gap-2 flex-wrap">
             {/* Before an option is chosen the headline is a "from" price, so a
@@ -489,6 +502,8 @@ export default function ProductDetailScreen() {
             platform fees are added at checkout.
           </p>
         </div>
+
+        {product._id && <ProductReviews key={product._id} productId={product._id} />}
 
         {/* Store */}
         {vendor && (

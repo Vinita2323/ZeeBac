@@ -20,6 +20,7 @@ const ADMIN_TYPE_ROUTES = {
   RETURN_PICKUP_PAID: '/admin/returns',
   PAYOUT_REQUEST: '/admin/payouts',
   RIDER_CASH_DEPOSIT: '/admin/rider-settlements',
+  COIN_TOPUP_REQUEST: '/admin/coins',
   INVENTORY_EXPIRY_ALERT: '/admin/supply-chain',
 };
 

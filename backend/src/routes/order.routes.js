@@ -25,6 +25,7 @@ import {
   abandonOrderPayment,
   razorpayOrderCallback,
 } from '../controllers/order.controller.js';
+import { getOrderProductReviews, submitProductReview } from '../controllers/productReview.controller.js';
 import { protect, requireRole } from '../middlewares/auth.middleware.js';
 
 const router = express.Router();
@@ -34,6 +35,8 @@ router.post('/', protect, requireRole('customer'), createOrder);
 router.post('/quote', protect, requireRole('customer'), quoteOrder);
 router.get('/my-orders', protect, requireRole('customer'), getMyCustomerOrders);
 router.post('/:orderId/feedback', protect, requireRole('customer'), submitOrderFeedback);
+router.get('/:orderId/product-reviews', protect, requireRole('customer'), getOrderProductReviews);
+router.post('/:orderId/product-reviews', protect, requireRole('customer'), submitProductReview);
 router.post('/:orderId/verify-upi', protect, verifyOrderUpiPayment);
 router.get('/:orderId/razorpay/checkout', protect, requireRole('customer'), getOrderRazorpayCheckout);
 router.post('/:orderId/razorpay/callback', razorpayOrderCallback);

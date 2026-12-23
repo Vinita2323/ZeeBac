@@ -12,6 +12,7 @@ const TYPE_ROUTES = {
   SUPPORT_TICKET: '/admin/support',
   PAYOUT_REQUEST: '/admin/payouts',
   RIDER_CASH_DEPOSIT: '/admin/rider-settlements',
+  COIN_TOPUP_REQUEST: '/admin/coins',
 };
 
 const MAX_IN_DRAWER = 30;

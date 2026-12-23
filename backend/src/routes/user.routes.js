@@ -45,6 +45,7 @@ import {
 import { saveUserFcmToken } from '../controllers/notification.controller.js';
 import { getVendorMedia, getVendorPromotions } from '../controllers/storefront.controller.js';
 import { getVendorReviews, createReview, deleteReview } from '../controllers/review.controller.js';
+import { getProductReviews } from '../controllers/productReview.controller.js';
 import { getMyReferrals } from '../controllers/referral.controller.js';
 import { getRechargePlans, processMobileRecharge, getMyRecharges } from '../controllers/recharge.controller.js';
 import { protect, requireRole } from '../middlewares/auth.middleware.js';
@@ -86,6 +87,7 @@ router.post('/favorite-products/:productId', toggleFavoriteProduct);
 router.get('/favorite-products', getFavoriteProducts);
 router.get('/vendors/:vendorId/products', getVendorProducts);
 router.get('/products/:productId', getProductDetail);
+router.get('/products/:productId/reviews', getProductReviews);
 
 // Reviews (Phase 7)
 router.get('/vendors/:vendorId/reviews', getVendorReviews);

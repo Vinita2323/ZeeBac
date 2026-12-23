@@ -66,13 +66,19 @@ function TopupsTab() {
     load();
   }, [load]);
 
+  // A new request arriving, or one being reviewed here, refreshes this list and the sidebar badge.
+  useEffect(() => {
+    window.addEventListener('zeebac:coin-topups-changed', load);
+    return () => window.removeEventListener('zeebac:coin-topups-changed', load);
+  }, [load]);
+
   const approve = async (r) => {
     if (!window.confirm(`Approve ₹${r.amount} for ${r.ownerName || r.ownerZeebacId}?\n\nOnly approve after confirming UTR ${r.utr} for ₹${r.amount} in Zeebac's bank / UPI statement.`)) return;
     setBusyId(r._id);
     try {
       const res = await AdminAPI.approveCoinTopup(r._id);
       toast.success(res.message || 'Approved');
-      load();
+      window.dispatchEvent(new Event('zeebac:coin-topups-changed'));
     } catch (err) {
       toast.error(err.response?.data?.message || 'Approve failed');
     } finally {
@@ -87,7 +93,7 @@ function TopupsTab() {
       await AdminAPI.rejectCoinTopup(rejecting.id, rejecting.note.trim());
       toast.success('Rejected');
       setRejecting(null);
-      load();
+      window.dispatchEvent(new Event('zeebac:coin-topups-changed'));
     } catch (err) {
       toast.error(err.response?.data?.message || 'Reject failed');
     } finally {

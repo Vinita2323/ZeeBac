@@ -299,6 +299,9 @@ const productSchema = new mongoose.Schema({
     enum: ['PENDING', 'COMPLETED'],
     default: 'COMPLETED',
   },
+  // Kept in step with ProductReview by refreshProductRating; never set by hand.
+  ratingAvg: { type: Number, default: 0, min: 0, max: 5 },
+  ratingCount: { type: Number, default: 0, min: 0 },
   lastPutawayAt: Date,
   lastPutawayBy: String,
 }, { 

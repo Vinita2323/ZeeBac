@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { OrderAPI, UserAPI } from '../../../services/api';
 import useCartStore from '../../../store/useCartStore';
 import CancelOrderDialog, { mayShowCancel } from './CancelOrderDialog';
+import RateProductsModal from './RateProductsModal';
 import {
   getReturnStatusMeta,
   isOrderOnReturn,
@@ -51,6 +52,9 @@ export default function OnlineOrdersSubView({ onBack, t = (k, d) => d || k }) {
   // The order whose cancel dialog is open, or null. The dialog itself loads the
   // preview and performs the cancellation — see CancelOrderDialog.
   const [cancelOrderTarget, setCancelOrderTarget] = useState(null);
+
+  // orderId whose products are being rated, or null.
+  const [rateProductsOrderId, setRateProductsOrderId] = useState(null);
 
   // Feedback Modal State
   const [feedbackModal, setFeedbackModal] = useState({
@@ -766,6 +770,21 @@ export default function OnlineOrdersSubView({ onBack, t = (k, d) => d || k }) {
                     </div>
                   </div>
 
+                  {isDelivered && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setRateProductsOrderId(order.orderId);
+                      }}
+                      className="w-full px-3 py-2 bg-amber-50/70 hover:bg-amber-50 border-t border-amber-100 text-amber-900 text-[11px] font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined text-amber-500 text-[15px]" style={{ fontVariationSettings: "'FILL' 1" }}>star</span>
+                      <span>Rate the products you received</span>
+                      <span className="material-symbols-outlined text-[15px] ml-auto">chevron_right</span>
+                    </button>
+                  )}
+
                   {/* Compact Footer Actions
                       Kept deliberately thin: this list is a summary. Live map, rider
                       details, the handover OTP, the tax invoice and the return flow all
@@ -811,7 +830,7 @@ export default function OnlineOrdersSubView({ onBack, t = (k, d) => d || k }) {
                           }`}
                         >
                           <span className="material-symbols-outlined text-amber-500 text-[13px]" style={{ fontVariationSettings: "'FILL' 1" }}>star</span>
-                          <span>{order.vendorFeedback?.rating ? `${order.vendorFeedback.rating}/5` : 'Rate'}</span>
+                          <span>{order.vendorFeedback?.rating ? `${order.vendorFeedback.rating}/5` : 'Rate Store'}</span>
                         </button>
                       )}
 
@@ -836,6 +855,10 @@ export default function OnlineOrdersSubView({ onBack, t = (k, d) => d || k }) {
           </div>
         )}
       </main>
+
+      {rateProductsOrderId && (
+        <RateProductsModal orderId={rateProductsOrderId} onClose={() => setRateProductsOrderId(null)} />
+      )}
 
       {/* ── Order Feedback Modal ── */}
       {feedbackModal.isOpen && feedbackModal.order && createPortal(

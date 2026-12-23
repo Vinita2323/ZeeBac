@@ -762,6 +762,13 @@ export default function DeliveryDashboardScreen() {
 
   // Step 2: Confirm Store Pickup via 4-Digit Pickup OTP
   const handleVerifyPickupOtp = async () => {
+    const orderItems = activeOrder?.items || [];
+    const allItemsVerified = orderItems.length === 0 || orderItems.every((_, i) => Boolean(checkedItems[i]));
+    if (!allItemsVerified) {
+      toast.error('Please verify and tick all order items before entering Pickup OTP');
+      return;
+    }
+
     const enteredOtp = pickupOtpDigits.join('').trim();
     if (enteredOtp.length !== 4) {
       toast.error('Please enter the 4-digit Pickup OTP provided by the merchant');
@@ -1274,16 +1281,47 @@ export default function DeliveryDashboardScreen() {
                   {/* ────────────────────────────────────────────────────────
                       STEP 2: AT STORE - VERIFY ITEMS & ENTER STORE PICKUP OTP
                   ──────────────────────────────────────────────────────── */}
-                  {isStep2 && (
+                  {isStep2 && (() => {
+                    const checkedItemCount = itemsList.filter((_, i) => Boolean(checkedItems[i])).length;
+                    const allItemsChecked = itemsList.length === 0 || checkedItemCount === itemsList.length;
+
+                    return (
                     <div className="space-y-4">
-                      <div className="bg-amber-50 rounded-2xl p-3.5 border border-amber-300">
-                        <h4 className="font-display font-black text-sm text-amber-950 flex items-center gap-1.5">
-                          <span className="material-symbols-outlined text-[18px] text-amber-700">inventory_2</span>
-                          <span>Verify Order Items with Kitchen / Counter</span>
-                        </h4>
-                        <p className="text-[11px] text-amber-800 mt-0.5">
-                          Tick each item as you pack it into your delivery bag:
-                        </p>
+                      <div className={`rounded-2xl p-3.5 border transition-colors ${
+                        allItemsChecked
+                          ? 'bg-emerald-50/70 border-emerald-300'
+                          : 'bg-amber-50 border-amber-300'
+                      }`}>
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <h4 className={`font-display font-black text-sm flex items-center gap-1.5 ${
+                              allItemsChecked ? 'text-emerald-950' : 'text-amber-950'
+                            }`}>
+                              <span className={`material-symbols-outlined text-[18px] shrink-0 ${
+                                allItemsChecked ? 'text-emerald-600' : 'text-amber-700'
+                              }`}>
+                                {allItemsChecked ? 'check_circle' : 'inventory_2'}
+                              </span>
+                              <span>Verify Order Items with Kitchen / Counter</span>
+                            </h4>
+                            <p className={`text-[11px] mt-0.5 ${
+                              allItemsChecked ? 'text-emerald-800' : 'text-amber-800'
+                            }`}>
+                              {allItemsChecked
+                                ? 'All items verified! You can now enter the Pickup OTP below.'
+                                : 'Tick each item as you pack it to unlock Pickup OTP:'}
+                            </p>
+                          </div>
+                          {itemsList.length > 0 && (
+                            <span className={`px-2 py-0.5 rounded-full text-[10.5px] font-black whitespace-nowrap shrink-0 ${
+                              allItemsChecked
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-amber-200 text-amber-950'
+                            }`}>
+                              {checkedItemCount}/{itemsList.length}
+                            </span>
+                          )}
+                        </div>
 
                         <div className="mt-2.5 space-y-2">
                           {itemsList.map((itm, i) => (
@@ -1299,17 +1337,28 @@ export default function DeliveryDashboardScreen() {
                         </div>
                       </div>
 
-                      {/* Store Pickup OTP Input Box */}
-                      <div className="bg-gradient-to-b from-purple-50 to-white rounded-2xl p-4 border-2 border-purple-300 text-center space-y-3">
+                      {/* Store Pickup OTP Input Box (locked until all items are ticked) */}
+                      <div className={`rounded-2xl p-4 border-2 text-center space-y-3 transition-all ${
+                        allItemsChecked
+                          ? 'bg-gradient-to-b from-purple-50 to-white border-purple-300'
+                          : 'bg-slate-50 border-dashed border-slate-300 opacity-70'
+                      }`}>
                         <div>
-                          <span className="px-2.5 py-0.5 rounded-full bg-purple-200 text-purple-900 text-[10px] font-black uppercase tracking-wider">
-                            MANDATORY PICKUP OTP
+                          <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${
+                            allItemsChecked
+                              ? 'bg-purple-200 text-purple-900'
+                              : 'bg-slate-200 text-slate-600'
+                          }`}>
+                            {!allItemsChecked && <span className="material-symbols-outlined text-[12px]">lock</span>}
+                            {allItemsChecked ? 'MANDATORY PICKUP OTP' : 'LOCKED — TICK ITEMS FIRST'}
                           </span>
                           <h3 className="font-display font-black text-base text-slate-900 mt-1">
                             Ask Restaurant for 4-Digit Pickup OTP
                           </h3>
                           <p className="text-xs text-slate-500 mt-0.5">
-                            Restaurant partner screen displays this 4-digit code.
+                            {allItemsChecked
+                              ? 'Restaurant partner screen displays this 4-digit code.'
+                              : `Verify all ${itemsList.length} order item${itemsList.length === 1 ? '' : 's'} above to enable OTP entry.`}
                           </p>
                         </div>
 
@@ -1323,6 +1372,7 @@ export default function DeliveryDashboardScreen() {
                               inputMode="numeric"
                               pattern="[0-9]*"
                               maxLength={1}
+                              disabled={!allItemsChecked}
                               value={digit}
                               onChange={(e) =>
                                 handleDigitChange(idx, e.target.value, pickupOtpDigits, setPickupOtpDigits, pickupOtpRefs)
@@ -1330,31 +1380,46 @@ export default function DeliveryDashboardScreen() {
                               onKeyDown={(e) =>
                                 handleDigitKeyDown(idx, e, pickupOtpDigits, pickupOtpRefs)
                               }
-                              className="w-12 h-14 text-center font-mono font-black text-2xl text-purple-950 bg-white border-2 border-purple-300 rounded-xl focus:border-purple-600 focus:ring-2 focus:ring-purple-400 outline-none shadow-xs"
+                              className={`w-12 h-14 text-center font-mono font-black text-2xl rounded-xl outline-none shadow-xs transition-all border-2 ${
+                                allItemsChecked
+                                  ? 'text-purple-950 bg-white border-purple-300 focus:border-purple-600 focus:ring-2 focus:ring-purple-400'
+                                  : 'text-slate-400 bg-slate-100 border-slate-200 cursor-not-allowed'
+                              }`}
                             />
                           ))}
                         </div>
 
                         <p className="text-[10.5px] text-slate-400 font-medium">
-                          Ask the store for the code shown on their dashboard
+                          {allItemsChecked
+                            ? 'Ask the store for the code shown on their dashboard'
+                            : 'Complete the item checklist above to unlock'}
                         </p>
                       </div>
 
                       <button
                         type="button"
                         onClick={handleVerifyPickupOtp}
-                        disabled={isVerifyingPickupOtp || pickupOtpDigits.join('').length !== 4}
-                        className={`w-full py-4 rounded-2xl font-display font-black text-sm sm:text-base shadow-lg transition-all active:scale-98 cursor-pointer flex items-center justify-center gap-2 ${
-                          pickupOtpDigits.join('').length === 4
-                            ? 'bg-purple-700 hover:bg-purple-800 text-white shadow-purple-700/30'
+                        disabled={isVerifyingPickupOtp || !allItemsChecked || pickupOtpDigits.join('').length !== 4}
+                        className={`w-full py-4 rounded-2xl font-display font-black text-sm sm:text-base shadow-lg transition-all active:scale-98 flex items-center justify-center gap-2 ${
+                          allItemsChecked && pickupOtpDigits.join('').length === 4
+                            ? 'bg-purple-700 hover:bg-purple-800 text-white shadow-purple-700/30 cursor-pointer'
                             : 'bg-slate-200 text-slate-400 cursor-not-allowed'
                         }`}
                       >
-                        <span className="material-symbols-outlined text-[20px]">verified</span>
-                        <span>{isVerifyingPickupOtp ? 'Verifying OTP...' : 'Verify OTP & Start Delivery 🚀'}</span>
+                        <span className="material-symbols-outlined text-[20px]">
+                          {allItemsChecked ? 'verified' : 'lock'}
+                        </span>
+                        <span>
+                          {!allItemsChecked
+                            ? `Tick All Items First (${checkedItemCount}/${itemsList.length})`
+                            : isVerifyingPickupOtp
+                            ? 'Verifying OTP...'
+                            : 'Verify OTP & Start Delivery 🚀'}
+                        </span>
                       </button>
                     </div>
-                  )}
+                    );
+                  })()}
 
                   {/* ────────────────────────────────────────────────────────
                       STEP 3: OUT FOR DELIVERY - CUSTOMER DETAILS UNLOCKED!

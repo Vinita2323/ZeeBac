@@ -11,6 +11,7 @@
 import User from '../models/User.js';
 import DeliveryPartner from '../models/DeliveryPartner.js';
 import Order from '../models/Order.js';
+import ProductReview from '../models/ProductReview.js';
 import Wallet from '../models/Wallet.js';
 import WalletTransaction from '../models/WalletTransaction.js';
 import CashbackRequest from '../models/CashbackRequest.js';
@@ -201,6 +202,7 @@ export const anonymiseCustomer = async (user) => {
     { customerId: id },
     { $set: { customerName: 'Deleted User', customerPhone: 'deleted', deliveryAddress: '' } }
   );
+  await ProductReview.updateMany({ customerId: id }, { $set: { customerName: 'Deleted User' } }, { timestamps: false });
   if (originalPhone) {
     await Referral.updateMany({ referredUserId: id }, { $set: { referredPhone: '' } }).catch(() => {});
   }

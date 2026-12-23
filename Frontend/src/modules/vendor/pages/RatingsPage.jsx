@@ -8,6 +8,7 @@ import { safeNavigateBack } from '../../../utils/navigationUtils';
 export default function RatingsPage() {
   const navigate = useNavigate();
   const { t } = useLanguageStore();
+  const [source, setSource] = useState('store'); // 'store' | 'products'
   const [filter, setFilter] = useState('All');
   const [reviews, setReviews] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -20,28 +21,47 @@ export default function RatingsPage() {
   const currentUser = useAuthStore((state) => state.currentUser) || {};
   const statsFromUser = currentUser.stats || { avgRating: 0, totalReviews: 0 };
 
-  const fetchReviews = async () => {
+  const loadReviews = () =>
+    source === 'products' ? VendorAPI.getMyProductReviews() : VendorAPI.getMyReviews();
+
+  const fetchReviews = async (isCurrent = () => true) => {
     try {
-      const res = await VendorAPI.getMyReviews();
-      if (res.success) {
+      const res = await loadReviews();
+      if (res.success && isCurrent()) {
         setReviews(res.data);
       }
     } catch (err) {
       console.error("Failed to fetch reviews", err);
     } finally {
-      setIsLoading(false);
+      if (isCurrent()) setIsLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchReviews();
-  }, []);
+    // Ignore a slow response for the tab the seller has already left.
+    let alive = true;
+    fetchReviews(() => alive);
+    return () => {
+      alive = false;
+    };
+  }, [source]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const switchSource = (next) => {
+    if (next === source) return;
+    setSource(next);
+    setReviews([]);
+    setIsLoading(true);
+    setReplyingTo(null);
+    setReplyText('');
+  };
 
   const handleReplySubmit = async (reviewId) => {
     if (!replyText.trim()) return;
     setIsSubmittingReply(true);
     try {
-      const res = await VendorAPI.replyToReview(reviewId, replyText);
+      const res = source === 'products'
+        ? await VendorAPI.replyToProductReview(reviewId, replyText)
+        : await VendorAPI.replyToReview(reviewId, replyText);
       if (res.success) {
         setReplyingTo(null);
         setReplyText('');
@@ -79,6 +99,23 @@ export default function RatingsPage() {
 
       <div className="space-y-6 pt-1">
         
+        {/* Store / Product switch */}
+        <div className="grid grid-cols-2 gap-1 p-1 bg-surface-container rounded-xl">
+          {[['store', 'Store Ratings'], ['products', 'Product Ratings']].map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={source === id}
+              onClick={() => switchSource(id)}
+              className={`py-2 rounded-lg font-bold text-[13px] cursor-pointer transition-all ${
+                source === id ? 'bg-white text-primary shadow-sm' : 'text-on-surface-variant'
+              }`}
+            >
+              {t(label)}
+            </button>
+          ))}
+        </div>
+
         {/* Rating Summary Card */}
         <div className="bg-white p-4 sm:p-5 rounded-2xl border border-outline-variant/10 shadow-[0_2px_10px_rgba(0,0,0,0.02)] space-y-4">
           <div className="flex flex-col sm:flex-row items-center sm:items-start gap-4 sm:gap-5">
@@ -140,7 +177,7 @@ export default function RatingsPage() {
                   </div>
                   <div>
                     <h4 className="font-bold text-[14px] text-on-surface">{review.customerName || t('Unknown User')}</h4>
-                    <p className="text-on-surface-variant text-[11px] mt-0.5">{new Date(review.createdAt).toLocaleDateString()}</p>
+                    <p className="text-on-surface-variant text-[11px] mt-0.5">{new Date(source === 'products' ? review.updatedAt : review.createdAt).toLocaleDateString()}</p>
                   </div>
                 </div>
                 
@@ -161,6 +198,13 @@ export default function RatingsPage() {
                 </div>
               </div>
               
+              {review.productName && (
+                <p className="flex items-center gap-1.5 text-[12px] font-bold text-primary">
+                  <span className="material-symbols-outlined text-[15px]">inventory_2</span>
+                  <span className="truncate">{review.productName}</span>
+                </p>
+              )}
+
               {review.text && (
                 <p className="text-on-surface-variant text-[14px] leading-relaxed">
                   "{review.text}"

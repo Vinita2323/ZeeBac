@@ -65,6 +65,7 @@ import {
   UPLOAD_FIELDS as APPLICATION_UPLOAD_FIELDS,
 } from '../controllers/vendor.controller.js';
 import { getVendorReviews, replyToReview } from '../controllers/review.controller.js';
+import { getVendorProductReviews, replyToProductReview } from '../controllers/productReview.controller.js';
 import { getMyMedia, uploadMedia, deleteMedia, getMyPromotions, createPromotion, togglePromotion, deletePromotion } from '../controllers/storefront.controller.js';
 import { saveVendorFcmToken } from '../controllers/notification.controller.js';
 import { createTicket, getUserTickets } from '../controllers/support.controller.js';
@@ -204,6 +205,8 @@ router.post('/requests/:id/unhold', requireApprovedVendor, unholdCashbackTransac
 // Reviews (Phase 7)
 router.get('/reviews', requireApprovedVendor, getVendorReviews);
 router.post('/reviews/:id/reply', requireApprovedVendor, replyToReview);
+router.get('/product-reviews', requireApprovedVendor, getVendorProductReviews);
+router.post('/product-reviews/:id/reply', requireApprovedVendor, replyToProductReview);
 
 // Storefront Media (Phase 9B)
 router.route('/media')

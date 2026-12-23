@@ -16,6 +16,9 @@ import Order from '../models/Order.js';
 import DeliveryPartner from '../models/DeliveryPartner.js';
 import ReturnRequest, { ADMIN_ACTION_RETURN_QUERY } from '../models/ReturnRequest.js';
 import Review from '../models/Review.js';
+import ProductReview from '../models/ProductReview.js';
+import { refreshProductRating } from '../utils/productRating.util.js';
+import PointsTopupRequest from '../models/PointsTopupRequest.js';
 import logger from '../utils/logger.js';
 import { enrichOrderItems } from '../utils/orderItemEnricher.util.js';
 import { sendNotification } from '../services/notification.service.js';
@@ -51,6 +54,8 @@ export const getDashboardStats = async (req, res) => {
     });
     // Returns waiting on an admin, for the "Returns & Refunds" sidebar badge.
     const pendingReturns = await ReturnRequest.countDocuments(ADMIN_ACTION_RETURN_QUERY);
+    // UPI coin purchases / wallet top-ups waiting on UTR verification, for the "Zeebac Coins" badge.
+    const pendingCoinTopups = await PointsTopupRequest.countDocuments({ status: 'PENDING' });
 
     const totalTransactions = await Transaction.countDocuments({ status: { $in: ['Approved', 'Success'] } });
     const revenueAggregation = await Transaction.aggregate([
@@ -261,6 +266,7 @@ export const getDashboardStats = async (req, res) => {
         pendingVendorApplications,
         pendingRiderApplications,
         pendingReturns,
+        pendingCoinTopups,
         openSupportTickets,
         totalTransactions,
         totalRevenue,
@@ -1114,12 +1120,16 @@ export const deleteUser = async (req, res) => {
       return res.status(404).json({ success: false, message: 'User not found' });
     }
 
+    const ratedProductIds = await ProductReview.distinct('productId', { customerId: user._id });
+
     await Promise.all([
       Wallet.deleteMany({ ownerId: user._id, ownerType: 'User' }),
       WalletTransaction.deleteMany({ ownerId: user._id }),
       Review.deleteMany({ customerId: user._id }),
+      ProductReview.deleteMany({ customerId: user._id }),
       User.deleteOne({ _id: user._id }),
     ]);
+    await Promise.all(ratedProductIds.map(refreshProductRating));
 
     res.status(200).json({
       success: true,

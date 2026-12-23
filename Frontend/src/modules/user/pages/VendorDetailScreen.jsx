@@ -1012,6 +1012,14 @@ export default function VendorDetailScreen() {
                         {product.name}
                       </h3>
 
+                      {product.ratingCount > 0 && (
+                        <p className="flex items-center gap-1 text-[11px] font-bold text-slate-700">
+                          <span className="material-symbols-outlined text-amber-400 text-[14px]" style={{ fontVariationSettings: "'FILL' 1" }}>star</span>
+                          {Number(product.ratingAvg).toFixed(1)}
+                          <span className="text-slate-400 font-medium">({product.ratingCount})</span>
+                        </p>
+                      )}
+
                       {/* Price row */}
                       <div className="flex items-baseline gap-1.5 pt-0.5">
                         <span className="font-black text-[16px] text-slate-900">

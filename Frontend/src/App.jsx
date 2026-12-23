@@ -494,6 +494,10 @@ function App() {
       ) {
         window.dispatchEvent(new Event('zeebac:returns-changed'));
       }
+      // A new UPI coin purchase / top-up: refresh the admin Zeebac Coins badge and list.
+      if (notif.type === 'COIN_TOPUP_REQUEST' && notif.recipientType === 'admin') {
+        window.dispatchEvent(new Event('zeebac:coin-topups-changed'));
+      }
 
       const panel = panelOf(role);
       // Only show a notification addressed to the panel we are signed in to.

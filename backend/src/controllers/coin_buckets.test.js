@@ -5,6 +5,8 @@ import Wallet from '../models/Wallet.js';
 import WalletTransaction from '../models/WalletTransaction.js';
 import WithdrawalRequest from '../models/WithdrawalRequest.js';
 import PointsTopupRequest from '../models/PointsTopupRequest.js';
+import Notification from '../models/Notification.js';
+import { sendNotification } from '../services/notification.service.js';
 import Order from '../models/Order.js';
 import {
   creditWallet,
@@ -233,6 +235,19 @@ describe('UPI top-up approval', () => {
     expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
     expect(await buckets(v)).toEqual({ balance: 500, purchased: 500, earned: 0, cash: 0 });
     expect(await WalletTransaction.countDocuments({ category: 'reserve_topup' })).toBe(1);
+  });
+
+  it('alerts active admins about a new request, with a type the Notification model accepts', async () => {
+    const adminId = oid();
+    await mongoose.connection.collection('adminusers').insertOne({ _id: adminId, name: 'A', email: 'a@test.dev', isActive: true });
+    const v = await makeVendor({});
+    sendNotification.mockClear();
+    const req = await submitTopupRequest({ ownerType: 'Vendor', owner: await owner(v), utr: '555566667777', amount: 100 });
+    await vi.waitFor(() => expect(sendNotification).toHaveBeenCalledTimes(1));
+    const sent = sendNotification.mock.calls[0][0];
+    expect(sent).toMatchObject({ recipientId: adminId, recipientType: 'admin', type: 'COIN_TOPUP_REQUEST', url: '/admin/coins', referenceId: req._id });
+    expect(sent.message).toContain('555566667777');
+    expect(new Notification(sent).validateSync()).toBeUndefined();
   });
 
   it('a UTR can back only one request; rejection frees it for a genuine resubmission', async () => {

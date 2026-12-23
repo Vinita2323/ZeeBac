@@ -50,6 +50,7 @@ const ADMIN_TYPE_STYLES = {
   NEW_USER: { icon: 'person_add', color: '#0891b2' },
   PAYOUT_REQUEST: { icon: 'payments', color: '#d97706' },
   RIDER_CASH_DEPOSIT: { icon: 'account_balance_wallet', color: '#059669' },
+  COIN_TOPUP_REQUEST: { icon: 'toll', color: '#d97706' },
 };
 
 export default function NotificationItemCard({ notif, onMarkAsRead, onCardClick, to }) {

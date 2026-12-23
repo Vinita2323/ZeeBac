@@ -998,6 +998,9 @@ export const VendorAPI = {
   },
 
   // Reviews
+  getMyProductReviews: async () => (await apiClient.get('/vendor/product-reviews')).data,
+  replyToProductReview: async (reviewId, text) =>
+    (await apiClient.post(`/vendor/product-reviews/${reviewId}/reply`, { text })).data,
   getMyReviews: async () => { const res = await apiClient.get('/vendor/reviews'); return res.data; },
   replyToReview: async (reviewId, text) => { const res = await apiClient.post(`/vendor/reviews/${reviewId}/reply`, { text }); return res.data; },
 
@@ -1306,6 +1309,10 @@ export const UserAPI = {
     const res = await apiClient.get(`/user/products/${productId}`);
     return res.data;
   },
+  getProductReviews: async (productId, page = 1) => {
+    const res = await apiClient.get(`/user/products/${productId}/reviews`, { params: { page } });
+    return res.data;
+  },
   // Reviews
   getVendorReviews: async (vendorId) => {
     const res = await apiClient.get(`/user/vendors/${vendorId}/reviews`);
@@ -1553,6 +1560,10 @@ export const OrderAPI = {
     (await apiClient.post(`/returns/${returnId}/rider/not-same`, payload)).data,
   riderHandoverReturn: async (returnId, payload) =>
     (await apiClient.post(`/returns/${returnId}/rider/handover`, payload)).data,
+  getOrderProductReviews: async (orderId) =>
+    (await apiClient.get(`/orders/${orderId}/product-reviews`)).data,
+  submitProductReview: async (orderId, payload) =>
+    (await apiClient.post(`/orders/${orderId}/product-reviews`, payload)).data,
   submitOrderFeedback: async (orderId, feedbackData) => {
     const res = await apiClient.post(`/orders/${orderId}/feedback`, feedbackData);
     return res.data;

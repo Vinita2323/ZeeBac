@@ -17,6 +17,7 @@ import CancelOrderDialog, { mayShowCancel } from '../components/CancelOrderDialo
 import ReturnRequestModal from '../components/ReturnRequestModal';
 import ReturnStatusCard from '../components/ReturnStatusCard';
 import OrderInvoiceModal from '../components/OrderInvoiceModal';
+import RateProductsModal from '../components/RateProductsModal';
 import {
   isActiveReturnStatus,
   isOrderOnReturn,
@@ -58,6 +59,7 @@ export default function OrderTrackingScreen() {
   const [pendingRazorpay, setPendingRazorpay] = useState(() => location.state?.pendingRazorpay || null);
   const [showLiveMap, setShowLiveMap] = useState(false);
   const [showCancel, setShowCancel] = useState(false);
+  const [showRateProducts, setShowRateProducts] = useState(false);
   const [showReturn, setShowReturn] = useState(false);
   const [showInvoice, setShowInvoice] = useState(false);
   // Ticks so the live ETA counts down between GPS pushes.
@@ -1020,6 +1022,17 @@ export default function OrderTrackingScreen() {
             ))}
           </div>
 
+          {isDelivered && (
+            <button
+              type="button"
+              onClick={() => setShowRateProducts(true)}
+              className="w-full py-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-bold text-[12px] flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <span className="material-symbols-outlined text-amber-500 text-[16px]" style={{ fontVariationSettings: "'FILL' 1" }}>star</span>
+              <span>Rate Products</span>
+            </button>
+          )}
+
           <div className="pt-2 border-t border-slate-100 space-y-1 text-[12px]">
             <div className="flex justify-between text-slate-600">
               <span>Items Subtotal:</span>
@@ -1173,6 +1186,9 @@ export default function OrderTrackingScreen() {
             refreshOrder();
           }}
         />
+      )}
+      {showRateProducts && isDelivered && (
+        <RateProductsModal orderId={order.orderId} onClose={() => setShowRateProducts(false)} />
       )}
       {showCancel && (
         <CancelOrderDialog
