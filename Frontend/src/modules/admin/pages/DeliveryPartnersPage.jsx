@@ -48,6 +48,7 @@ export default function DeliveryPartnersPage() {
     minPayout: 30,
     surgeBonus: 0,
     nightSurgeBonus: 0,
+    cancelledReturnCharge: 0,
     maxCashInHandLimit: 1500,
     notes: '',
   });
@@ -109,6 +110,7 @@ export default function DeliveryPartnersPage() {
           minPayout: res.data.minPayout ?? 30,
           surgeBonus: res.data.surgeBonus ?? 0,
           nightSurgeBonus: res.data.nightSurgeBonus ?? 0,
+          cancelledReturnCharge: res.data.cancelledReturnCharge ?? 0,
           maxCashInHandLimit: res.data.maxCashInHandLimit ?? 1500,
           notes: res.data.notes || '',
         });
@@ -1748,6 +1750,29 @@ export default function DeliveryPartnersPage() {
                       </div>
                       <p className="text-[10px] text-slate-400 truncate">
                         When a rider's COD floating cash reaches this limit, order assignment is paused and withdrawals are locked.
+                      </p>
+                    </div>
+
+                    {/* Cancelled order: taking the parcel back to the store */}
+                    <div className="space-y-1">
+                      <label htmlFor="cancelled-return-charge" className="text-[11px] font-bold text-slate-600 flex items-center gap-1">
+                        <span className="material-symbols-outlined text-[15px] text-rose-600">assignment_return</span>
+                        <span>Cancelled Order Return Charge (₹)</span>
+                      </label>
+                      <div className="relative">
+                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs text-slate-400 font-bold">₹</span>
+                        <input
+                          id="cancelled-return-charge"
+                          type="number"
+                          min="0"
+                          step="5"
+                          value={payoutForm.cancelledReturnCharge}
+                          onChange={(e) => setPayoutForm({ ...payoutForm, cancelledReturnCharge: Number(e.target.value) })}
+                          className="w-full pl-7 pr-3 py-1.5 bg-white rounded-xl border border-slate-200 text-sm font-bold text-slate-900 focus:outline-none focus:border-[#7c3aed]"
+                        />
+                      </div>
+                      <p className="text-[10px] text-slate-400">
+                        Extra paid to the rider, on top of the delivery earning, for bringing a cancelled or refused parcel back to the store.
                       </p>
                     </div>
 

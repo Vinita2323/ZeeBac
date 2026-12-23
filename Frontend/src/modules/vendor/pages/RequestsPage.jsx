@@ -559,7 +559,8 @@ export default function RequestsPage() {
                 const st = order.orderStatus;
                 const isDelivered = st === 'DELIVERED';
                 const isCancelled = st === 'CANCELLED';
-                const isTerminal = isDelivered || isCancelled;
+                const isTerminal = isDelivered || isCancelled || st === 'FAILED_DELIVERY';
+                const parcelWithRider = order.parcelReturn?.status === 'WITH_RIDER';
                 // The rider handover code, only meaningful while the parcel is
                 // still with the store AND a rider is actually coming for it.
                 // A self-pickup order has no rider, so it is never shown there.
@@ -578,7 +579,8 @@ export default function RequestsPage() {
                   ARRIVED_AT_PICKUP: { label: 'Rider At Store', sub: 'Share OTP and hand over the parcel', cls: 'bg-amber-500 text-white animate-pulse', icon: 'pin_drop' },
                   OUT_FOR_DELIVERY: { label: 'Out for Delivery', sub: 'On the way to the customer', cls: 'bg-indigo-600 text-white', icon: 'local_shipping' },
                   DELIVERED: { label: 'Delivered', sub: order.deliveredAt ? `Completed • ${formatOrderTime(order.deliveredAt)}` : 'Order completed', cls: 'bg-emerald-100 text-emerald-800', icon: 'check_circle' },
-                  CANCELLED: { label: 'Cancelled', sub: order.cancellationReason || 'This order was cancelled', cls: 'bg-rose-100 text-rose-800', icon: 'cancel' },
+                  CANCELLED: { label: 'Cancelled', sub: parcelWithRider ? 'Parcel is with the rider, coming back to your store' : order.cancellationReason || 'This order was cancelled', cls: 'bg-rose-100 text-rose-800', icon: 'cancel' },
+                  FAILED_DELIVERY: { label: 'Not Delivered', sub: parcelWithRider ? 'Parcel is with the rider, coming back to your store' : order.cancellationReason || 'Could not be delivered', cls: 'bg-rose-100 text-rose-800', icon: 'assignment_return' },
                 }[st] || { label: (st || 'Processing').replace(/_/g, ' '), sub: 'In progress', cls: 'bg-slate-100 text-slate-700', icon: 'schedule' };
 
                 const itemCount = order.items?.length || 0;
@@ -849,6 +851,11 @@ export default function RequestsPage() {
                                 ['CONFIRMED', 'PREPARING', 'READY_FOR_PICKUP', 'RIDER_ASSIGNED', 'ARRIVED_AT_PICKUP'].includes(order.orderStatus) && (
                                 <span className="bg-amber-100 text-amber-950 border border-amber-300 px-1.5 py-0.2 rounded text-[10px] font-mono font-black">
                                   OTP: {pickupOtp || '----'}
+                                </span>
+                              )}
+                              {order.parcelReturn?.status === 'WITH_RIDER' && (
+                                <span className="bg-amber-100 text-amber-950 border border-amber-300 px-1.5 py-0.2 rounded text-[10px] font-bold">
+                                  Parcel coming back with rider
                                 </span>
                               )}
                             </div>

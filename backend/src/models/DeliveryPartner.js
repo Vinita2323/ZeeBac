@@ -303,6 +303,7 @@ const deliveryPartnerSchema = new mongoose.Schema(
           billableDistanceKm: Number,
           distancePayout: Number,
           surgeBonus: Number,
+          returnCharge: Number, // cancelled order: extra for taking the parcel back
         },
         date: { type: Date, default: Date.now },
         // Withdrawal lifecycle (WITHDRAWAL entries start PENDING until admin pays).

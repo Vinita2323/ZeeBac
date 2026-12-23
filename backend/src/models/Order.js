@@ -563,6 +563,28 @@ const orderSchema = new mongoose.Schema(
       balanceAfter: Number,
     },
 
+    // Cancelled or refused while the rider had the parcel: the way back to the store.
+    parcelReturn: {
+      status: { type: String, enum: ['WITH_RIDER', 'RETURNED'], index: true },
+      // Read out by the store when it has the parcel. Never loaded unless asked
+      // for, so it cannot reach the rider or customer by accident.
+      otp: { type: String, select: false },
+      otpAttempts: { type: Number, default: undefined },
+      lockedUntil: Date,
+      riderId: { type: mongoose.Schema.Types.ObjectId, ref: 'DeliveryPartner' },
+      riderName: String,
+      riderPhone: String,
+      startedAt: Date,
+      returnedAt: Date,
+      closedBy: { type: String, enum: ['RIDER', 'ADMIN'] },
+      closedById: mongoose.Schema.Types.Mixed,
+      note: String,
+      // Frozen at cancellation: riderEarning = deliveryPay + returnCharge (admin setting)
+      deliveryPay: Number,
+      returnCharge: Number,
+      riderEarning: Number,
+    },
+
     // ── Rider Dynamic Payout & Distance ──
     deliveryDistanceKm: {
       type: Number,

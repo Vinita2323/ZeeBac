@@ -2,7 +2,7 @@
  * Single cancellation path used by admin, store, customer and rider ("customer refused / returned").
  * In one transaction:
  *   1. refund of points the customer redeemed on this order
- *   2. status change + rider released
+ *   2. status change + rider released, or sent back to the store if they hold the parcel
  *   3. refund of an online payment to the customer's Zeebac wallet, less any charge
  *   4. the rest of the charge deducted from points
  * The charge applies only after Out for Delivery, see pointsPolicy.util.js.
@@ -12,12 +12,13 @@ import User from '../models/User.js';
 import Vendor from '../models/Vendor.js';
 import DeliveryPartner from '../models/DeliveryPartner.js';
 import { creditWallet } from './wallet.util.js';
-import { applyLateCancellationPenalty, computeLateCancellationPenalty, onlineAmountHeld, LATE_CANCEL_STAGES } from './pointsPolicy.util.js';
+import { applyLateCancellationPenalty, computeLateCancellationPenalty, onlineAmountHeld } from './pointsPolicy.util.js';
 import { restoreOrderStock } from './orderStock.util.js';
 import { runInTransaction } from './sellerSettlement.util.js';
 import { sendNotification } from '../services/notification.service.js';
 import logger from './logger.js';
 import { notifyRider } from './riderNotify.util.js';
+import { announceParcelReturnStarted, beginParcelReturn, PARCEL_WITH_RIDER_STAGES } from './parcelReturn.util.js';
 
 export class CancellationError extends Error {
   constructor(message, code = 'CANCEL_NOT_ALLOWED', status = 400) {
@@ -49,6 +50,7 @@ export const cancelOrder = async ({ order, cancelledBy, reason, chargeCustomer, 
   let penalty = { applied: false, amount: 0, fromPayment: 0, fromPoints: 0 };
   let pointsRefunded = 0;
   let walletRefunded = 0;
+  let parcelReturning = false;
 
   await runInTransaction(async (session) => {
     // Re-read inside the transaction so two concurrent cancels can't both pass.
@@ -58,7 +60,6 @@ export const cancelOrder = async ({ order, cancelledBy, reason, chargeCustomer, 
     }
 
     const stage = fresh.orderStatus;
-    const parcelIsOut = LATE_CANCEL_STAGES.includes(stage);
     const charge = chargeCustomer ? computeLateCancellationPenalty(fresh, vendor) : null;
     if (charge && maxCharge !== undefined && charge.amount > maxCharge) {
       throw new CancellationError(
@@ -102,17 +103,19 @@ export const cancelOrder = async ({ order, cancelledBy, reason, chargeCustomer, 
     fresh.cancellationReason = String(reason || '').trim();
     fresh.cancelledBy = cancelledBy;
     fresh.cancelledAt = new Date();
+    // The rider has the parcel: they stay on the job until the store has it back.
+    parcelReturning = PARCEL_WITH_RIDER_STAGES.includes(stage) && (await beginParcelReturn({ order: fresh, session }));
     await fresh.save(session ? { session } : {});
 
-    // Release the rider (if any) so they can take the next order.
+    // Otherwise release the rider (if any) so they can take the next order.
     const riderPhone = fresh.riderDetails?.phone;
-    if (riderPhone) {
+    if (riderPhone && !parcelReturning) {
       const rider = await DeliveryPartner.findOne({ phone: riderPhone, activeOrderId: fresh._id })
         .select('isOnline')
         .session(session || null);
       if (rider) {
         if (finalStatus === 'CANCELLED') {
-          notifyRider({ riderId: rider._id, type: 'rider_order', title: `Order #${fresh.orderId} cancelled`, message: `${fresh.cancellationReason || 'The order was cancelled'}. ${parcelIsOut ? 'Please bring the parcel back to the store.' : 'You are free to take the next order.'}`, referenceId: fresh._id, referenceType: 'Order' });
+          notifyRider({ riderId: rider._id, type: 'rider_order', title: `Order #${fresh.orderId} cancelled`, message: `${fresh.cancellationReason || 'The order was cancelled'}. You are free to take the next order.`, referenceId: fresh._id, referenceType: 'Order' });
         }
         await DeliveryPartner.updateOne(
           { _id: rider._id, activeOrderId: fresh._id },
@@ -166,6 +169,10 @@ export const cancelOrder = async ({ order, cancelledBy, reason, chargeCustomer, 
     order.set(fresh.toObject());
   });
 
+  if (parcelReturning) {
+    announceParcelReturnStarted(order).catch((err) => logger.warn(`[Cancel] parcel return alerts failed: ${err.message}`));
+  }
+
   if (walletRefunded > 0) {
     sendNotification({
       recipientId: order.customerId,
@@ -178,5 +185,5 @@ export const cancelOrder = async ({ order, cancelledBy, reason, chargeCustomer, 
     }).catch((err) => logger.warn(`[Cancel] refund notification failed: ${err.message}`));
   }
 
-  return { order, penalty, pointsRefunded, walletRefunded };
+  return { order, penalty, pointsRefunded, walletRefunded, parcelReturning };
 };

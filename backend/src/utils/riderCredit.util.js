@@ -1,9 +1,6 @@
 import mongoose from 'mongoose';
 import DeliveryPartner from '../models/DeliveryPartner.js';
 import Order from '../models/Order.js';
-import DeliveryPayoutConfig from '../models/DeliveryPayoutConfig.js';
-import { calculateDeliveryPayout } from './deliveryPayout.util.js';
-import { notifyRider } from './riderNotify.util.js';
 import logger from './logger.js';
 
 // ─────────────────────────────────────────────────────────────
@@ -72,23 +69,14 @@ export const creditRiderForDeliveredOrder = async ({ riderId, order, deliveryPay
 };
 
 /**
- * The rider made the trip but the customer cancelled, refused or was unavailable: pay the trip
- * like a delivery, so admin settles it in the normal payout run (no tip, no delivery count).
+ * The rider brought a cancelled or refused parcel back to the store: pay that order's
+ * delivery earning plus the admin's return charge, both frozen on order.parcelReturn.
+ * Admin settles it in the normal payout run (no tip, no delivery count).
  * Idempotent per order.
- * @returns the trip payout amount
  */
-export const creditRiderForReturnTrip = async ({ riderId, order, reason }) => {
-  let payout = Number(order.deliveryPayout);
-  if (!payout || payout <= 0) {
-    const info = calculateDeliveryPayout(order.deliveryDistanceKm || 2.0, await DeliveryPayoutConfig.getEffectiveConfig());
-    payout = info.totalPayout;
-    order.deliveryPayout = payout;
-    order.deliveryDistanceKm = info.distanceKm;
-    order.deliveryPayoutBreakdown = info;
-    await order.save();
-  }
-  payout = r2(payout);
-  const result = await DeliveryPartner.updateOne(
+export const creditRiderForReturnTrip = async ({ order, session = null }) => {
+  const { riderId, riderEarning, returnCharge } = order.parcelReturn;
+  await DeliveryPartner.updateOne(
     { _id: riderId, earningsLedger: { $not: { $elemMatch: { orderId: order.orderId, type: 'DELIVERY_PAYOUT' } } } },
     {
       $push: {
@@ -96,24 +84,21 @@ export const creditRiderForReturnTrip = async ({ riderId, order, reason }) => {
           $each: [
             {
               orderId: order.orderId,
-              amount: payout,
+              amount: r2(riderEarning),
               type: 'DELIVERY_PAYOUT',
-              description: `Return trip payout for Order #${order.orderId} (${order.storeName}) • ${reason}`,
+              description: `Order #${order.orderId} cancelled, parcel returned to ${order.storeName || 'store'}${returnCharge > 0 ? ` (incl. ₹${returnCharge} return charge)` : ''}`,
               distanceKm: order.deliveryDistanceKm || 2.0,
-              breakdown: { ...(order.deliveryPayoutBreakdown || {}), tipAmount: 0, failedDelivery: true },
+              breakdown: { ...(order.deliveryPayoutBreakdown || {}), returnCharge: r2(returnCharge) },
               date: new Date(),
             },
           ],
           $position: 0,
         },
       },
-      $inc: { totalEarnings: payout },
-    }
+      $inc: { totalEarnings: r2(riderEarning) },
+    },
+    session ? { session } : {}
   );
-  if (result.modifiedCount) {
-    notifyRider({ riderId, type: 'rider_payout', title: `Return trip paid: ₹${payout}`, message: `Order #${order.orderId} was returned (${reason}). The trip is added to your earnings.`, referenceId: order._id, referenceType: 'Order' });
-  }
-  return payout;
 };
 
 // Only repair recent misses, so very old historical/test orders are never re-credited.

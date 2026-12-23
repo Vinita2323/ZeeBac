@@ -45,6 +45,7 @@ function breakdownText(b) {
   if (b.baseFare != null) parts.push(`Base ${fmtMoney(b.baseFare)}`);
   if (b.distancePayout != null) parts.push(`Distance ${fmtMoney(b.distancePayout)}`);
   if (b.surgeBonus) parts.push(`Surge ${fmtMoney(b.surgeBonus)}`);
+  if (b.returnCharge) parts.push(`Return charge ${fmtMoney(b.returnCharge)}`);
   if (b.tip) parts.push(`Tip ${fmtMoney(b.tip)}`);
   return parts.join(' + ');
 }

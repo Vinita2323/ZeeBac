@@ -217,14 +217,15 @@ describe('Customer cancel', () => {
     expect(await balanceOf(o.customerId)).toBe(0);
   });
 
-  it('after Out for Delivery the rider is paid and freed, and cannot reopen the order', async () => {
+  it('after Out for Delivery the rider keeps the job until the parcel is returned, and cannot reopen the order', async () => {
     const o = await setup({ balance: 0, riderPhone: '9555555555' });
     const riderId = await makeRider('9555555555', o._id);
     await Order.updateOne({ _id: o._id }, { $set: { deliveryPayout: 35, 'riderDetails.riderId': riderId, 'riderDetails.deliveryOtp': '4321' } });
     expect((await cancel(o, { acceptedCharge: 40 })).statusCode).toBe(200);
 
     const rider = await DeliveryPartner.findById(riderId);
-    expect(rider).toMatchObject({ totalEarnings: 135, activeOrderId: null, status: 'AVAILABLE' });
+    expect(rider).toMatchObject({ totalEarnings: 100, status: 'BUSY' });
+    expect(String(rider.activeOrderId)).toBe(String(o._id));
 
     for (const status of ['ARRIVED_AT_PICKUP', 'OUT_FOR_DELIVERY', 'ARRIVED_AT_CUSTOMER', 'DELIVERED']) {
       const res = makeRes();
@@ -232,7 +233,7 @@ describe('Customer cancel', () => {
       expect(res.statusCode).toBe(409);
     }
     expect((await Order.findById(o._id)).orderStatus).toBe('CANCELLED');
-    expect((await DeliveryPartner.findById(riderId)).totalEarnings).toBe(135);
+    expect((await DeliveryPartner.findById(riderId)).totalEarnings).toBe(100);
   });
 
   it("another customer cannot cancel someone else's order", async () => {
@@ -250,7 +251,7 @@ describe('Rider: customer not reachable / not found / not available / refused', 
     return res;
   };
 
-  it('restaurant: deducts the full order amount (balance goes negative), pays the rider, frees the rider', async () => {
+  it('restaurant: deducts the full order amount (balance goes negative), rider is paid only after the return', async () => {
     const o = await setup({ category: 'Restaurants & Cafes', balance: 10, totalAmount: 540, riderPhone: '9111111111' });
     await Order.updateOne({ _id: o._id }, { $set: { deliveryPayout: 35 } });
     const riderId = await makeRider('9111111111', o._id);
@@ -265,17 +266,16 @@ describe('Rider: customer not reachable / not found / not available / refused', 
     expect(saved.cancellationReason).toMatch(/not answering calls/);
 
     const rider = await DeliveryPartner.findById(riderId);
-    expect(rider.totalEarnings).toBe(135);
-    expect(rider.earningsLedger).toHaveLength(1);
-    expect(rider.earningsLedger[0]).toMatchObject({ orderId: o.orderId, amount: 35, type: 'DELIVERY_PAYOUT' });
-    expect(rider.activeOrderId).toBeNull();
-    expect(rider.status).toBe('AVAILABLE');
+    expect(rider.totalEarnings).toBe(100);
+    expect(rider.earningsLedger).toHaveLength(0);
+    expect(String(rider.activeOrderId)).toBe(String(o._id));
+    expect(saved.parcelReturn).toMatchObject({ status: 'WITH_RIDER', riderEarning: 35 });
 
     // repeat call: no second deduction, no second payout
     const again = await markReturn(o, riderId, { reasonCode: 'NOT_ANSWERING' });
     expect(again.statusCode).toBe(400);
     expect(await balanceOf(o.customerId)).toBe(-530);
-    expect((await DeliveryPartner.findById(riderId)).totalEarnings).toBe(135);
+    expect((await DeliveryPartner.findById(riderId)).totalEarnings).toBe(100);
     expect(await WalletTransaction.countDocuments({ category: 'cancellation_penalty' })).toBe(1);
   });
 
@@ -295,7 +295,12 @@ describe('Rider: customer not reachable / not found / not available / refused', 
     expect(saved.refunds).toHaveLength(0);
     expect(saved.paymentStatus).toBe('PAID');
 
-    const toStore = notifyMock.mock.calls.find(([a]) => a.recipientType === 'vendor');
+    // Sent just after the response, once the store's details are loaded.
+    const toStore = await vi.waitFor(() => {
+      const call = notifyMock.mock.calls.find(([a]) => a.recipientType === 'vendor');
+      expect(call).toBeTruthy();
+      return call;
+    });
     expect(toStore[0].title).toMatch(/being returned/);
     const toCustomer = notifyMock.mock.calls.find(([a]) => a.recipientType === 'customer');
     expect(toCustomer[0].message).toMatch(/not refundable/);

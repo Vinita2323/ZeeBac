@@ -356,6 +356,10 @@ export const AdminAPI = {
     const res = await apiClient.get('/admin/delivery/payout-config');
     return res.data;
   },
+  markParcelReturned: async (orderId, note = '') => {
+    const res = await apiClient.post(`/admin/delivery/orders/${orderId}/parcel-returned`, { note });
+    return res.data;
+  },
   updateDeliveryPayoutConfig: async (data) => {
     const res = await apiClient.put('/admin/delivery/payout-config', data);
     return res.data;
@@ -1758,6 +1762,10 @@ export const DeliveryAPI = {
   },
   resubmit: async (data) => {
     const res = await apiClient.post('/delivery/resubmit', data);
+    return res.data;
+  },
+  returnParcelToStore: async (id, otp) => {
+    const res = await apiClient.post(`/delivery/orders/${id}/return-to-store`, { otp });
     return res.data;
   },
   rejectOrder: async (id, reason) => {

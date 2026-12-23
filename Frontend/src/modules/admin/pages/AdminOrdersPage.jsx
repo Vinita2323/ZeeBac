@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { toast } from 'react-hot-toast';
 import { AdminAPI } from '../../../services/api';
 import { connectSocket, getSocket } from '../../../services/socket';
@@ -100,6 +101,16 @@ export default function AdminOrdersPage() {
     loadOrderDetail(ord.orderId);
   };
 
+  // A notification links straight to one order: /admin/orders?order=<orderId>
+  const [searchParams, setSearchParams] = useSearchParams();
+  const linkedOrderId = searchParams.get('order');
+  useEffect(() => {
+    if (!linkedOrderId) return;
+    openOrderIdRef.current = linkedOrderId;
+    loadOrderDetail(linkedOrderId);
+    setSearchParams({}, { replace: true });
+  }, [linkedOrderId, loadOrderDetail, setSearchParams]);
+
   const closeFullOrder = () => {
     openOrderIdRef.current = null;
     setSelectedOrder(null);
@@ -167,6 +178,7 @@ export default function AdminOrdersPage() {
       'order:paid',
       'order:delivered',
       'order:cancelled',
+      'order:returning',
     ];
     events.forEach((evt) => socket.on(evt, handleOrderEvent));
     return () => events.forEach((evt) => socket.off(evt, handleOrderEvent));
@@ -422,6 +434,11 @@ export default function AdminOrdersPage() {
                         ) : (
                           <span className={`px-2.5 py-1 rounded-full text-[10.5px] font-bold ${stage.cls}`}>
                             {stage.label}
+                          </span>
+                        )}
+                        {ord.parcelReturn?.status === 'WITH_RIDER' && (
+                          <span className="block w-fit mt-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900">
+                            Parcel with rider
                           </span>
                         )}
                         {stage.isProcessing && ord.estimatedPrepTime && (

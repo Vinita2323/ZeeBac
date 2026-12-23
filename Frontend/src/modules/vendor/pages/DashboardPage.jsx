@@ -4,6 +4,7 @@ import OrderDuesBanner from '../components/OrderDuesBanner';
 import { createPortal } from 'react-dom';
 import useAuthStore from '../../../store/useAuthStore';
 import { VendorAPI, PosAPI, OrderAPI, API_BASE_URL } from '../../../services/api';
+import ParcelReturnNotice from '../../../components/vendor/ParcelReturnNotice';
 import VendorQRModal from '../components/VendorQRModal';
 import StoreHeroIllustration from '../components/StoreHeroIllustration';
 import StoreStoriesModal from '../components/StoreStoriesModal';
@@ -258,10 +259,19 @@ export default function DashboardPage() {
       }
     };
 
+    // Parcels coming back stay listed until they are here, also after a refresh.
+    const loadReturning = () =>
+      OrderAPI.getVendorOrders({ parcelReturn: 'WITH_RIDER', limit: 50 })
+        .then((res) => res.success && setReturningOrders(res.data || []))
+        .catch(() => {});
+    loadReturning();
+    const handleParcelReturned = (data) => {
+      if (data?.parcelReturned) loadReturning();
+    };
     const handleOrderReturning = (data) => {
       if (!data?.orderId) return;
-      setReturningOrders((prev) => [data, ...prev.filter((r) => r.orderId !== data.orderId)]);
-      setDashboardOrders((prev) => prev.map((o) => (o.orderId === data.orderId ? { ...o, orderStatus: 'FAILED_DELIVERY' } : o)));
+      loadReturning();
+      setDashboardOrders((prev) => prev.map((o) => (o.orderId === data.orderId ? { ...o, orderStatus: data.orderStatus || o.orderStatus } : o)));
     };
 
     const handleNewCashRequest = (data) => {
@@ -304,6 +314,8 @@ export default function DashboardPage() {
     socket.on('delivery:rider_declined', handleRiderDeclined);
     socket.on('order:cancelled', handleOrderCancelled);
     socket.on('order:returning', handleOrderReturning);
+    socket.on('order:status_update', handleParcelReturned);
+    socket.on('connect', loadReturning);
     socket.on('new_cash_request', handleNewCashRequest);
     socket.on('cash_request_verified', handleCashVerified);
 
@@ -316,6 +328,8 @@ export default function DashboardPage() {
       socket.off('delivery:rider_declined', handleRiderDeclined);
       socket.off('order:cancelled', handleOrderCancelled);
       socket.off('order:returning', handleOrderReturning);
+      socket.off('order:status_update', handleParcelReturned);
+      socket.off('connect', loadReturning);
       socket.off('new_cash_request', handleNewCashRequest);
       socket.off('cash_request_verified', handleCashVerified);
     };
@@ -1015,33 +1029,7 @@ export default function DashboardPage() {
 
       {/* Packages coming back to the store */}
       {returningOrders.map((r) => (
-        <div key={r.orderId} className="p-4 rounded-2xl bg-amber-50 border-2 border-amber-300 flex items-start gap-3">
-          <span className="material-symbols-outlined text-amber-700 text-[24px]">assignment_return</span>
-          <div className="flex-1 min-w-0 text-[13px] text-amber-950">
-            <p className="font-black">Order #{r.orderId} is being returned to your store</p>
-            <p className="mt-0.5">{r.reason}</p>
-            {r.items?.length > 0 && (
-              <p className="mt-1 text-[12px] text-amber-900">
-                {r.items.map((i) => `${i.quantity} × ${i.name}`).join(', ')}
-              </p>
-            )}
-            <p className="mt-1 text-[12px]">
-              Rider: <strong>{r.riderName}</strong>
-              {r.riderPhone && (
-                <a href={`tel:${r.riderPhone}`} className="ml-2 font-bold text-amber-800 underline">
-                  Call
-                </a>
-              )}
-            </p>
-          </div>
-          <button
-            onClick={() => setReturningOrders((prev) => prev.filter((x) => x.orderId !== r.orderId))}
-            className="w-8 h-8 rounded-full hover:bg-amber-100 flex items-center justify-center cursor-pointer shrink-0"
-            aria-label="Dismiss"
-          >
-            <span className="material-symbols-outlined text-[18px]">close</span>
-          </button>
-        </div>
+        <ParcelReturnNotice key={r.orderId} order={r} onOpen={() => navigate(`/vendor/orders/${r.orderId}`)} />
       ))}
 
       {/* Monthly free-order usage for the current billing cycle */}

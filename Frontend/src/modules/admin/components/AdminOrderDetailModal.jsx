@@ -1,3 +1,5 @@
+import AdminParcelReturn from './AdminParcelReturn';
+
 const money = (n) =>
   `₹${Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -199,6 +201,8 @@ export default function AdminOrderDetailModal({ order, onClose, isRefreshing = f
 
         {/* Body */}
         <div className="p-5 overflow-y-auto space-y-4 bg-[#f8f9fc]">
+          <AdminParcelReturn key={order._id} order={order} />
+
           {/* Processing Lifecycle Stepper */}
           {order.orderStatus !== 'CANCELLED' && (
             <div className="bg-white rounded-2xl p-4 border border-slate-200/80 space-y-2">

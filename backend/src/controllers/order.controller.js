@@ -42,8 +42,7 @@ import { settleDeliveredOrderCoins } from '../utils/coinFlows.util.js';
 import { submitTopupRequest, TopupError } from '../utils/pointsTopup.util.js';
 import PointsTopupRequest from '../models/PointsTopupRequest.js';
 import { runInTransaction } from '../utils/sellerSettlement.util.js';
-import { creditRiderForReturnTrip } from '../utils/riderCredit.util.js';
-import { computeLateCancellationPenalty, onlineAmountHeld, getMinRedeemablePoints, redemptionBlockedReason, LATE_CANCEL_STAGES } from '../utils/pointsPolicy.util.js';
+import { computeLateCancellationPenalty, onlineAmountHeld, getMinRedeemablePoints, redemptionBlockedReason } from '../utils/pointsPolicy.util.js';
 import { createRazorpayCheckoutOrder, applyCapturedOrderPayment, initiateOrderRefund } from '../utils/orderPayment.util.js';
 import { getRazorpayInstance, verifyRazorpaySignature } from '../utils/razorpay.util.js';
 
@@ -93,6 +92,8 @@ const toCustomerOrder = (order) => {
     obj.storeLocation = { ...obj.storeLocation };
     delete obj.storeLocation.phone;
   }
+  // The parcel's way back is between rider, store and admin.
+  delete obj.parcelReturn;
   if (isHandoverCodeVisibleToCustomer(obj)) return obj;
   if (obj.riderDetails) {
     obj.riderDetails = { ...obj.riderDetails };
@@ -1438,8 +1439,9 @@ export const updateOrderStatus = async (req, res) => {
       const cancelledByRole = req.user.role === 'vendor' ? 'VENDOR' : isAdminActor ? 'ADMIN' : 'CUSTOMER';
       // Admin cancelling on the customer's behalf after Out for Delivery can apply the points penalty.
       const chargeCustomer = isAdminActor && (req.body.chargeCustomer === true || req.body.chargeCustomer === 'true');
+      let parcelReturning = false;
       try {
-        await cancelOrder({ order, cancelledBy: cancelledByRole, reason, chargeCustomer, actor: 'ADMIN', actorId: req.user.id });
+        ({ parcelReturning } = await cancelOrder({ order, cancelledBy: cancelledByRole, reason, chargeCustomer, actor: 'ADMIN', actorId: req.user.id }));
       } catch (cancelErr) {
         if (cancelErr instanceof CancellationError) {
           return res.status(cancelErr.status).json({ success: false, code: cancelErr.code, message: cancelErr.message });
@@ -1473,6 +1475,8 @@ export const updateOrderStatus = async (req, res) => {
           reason: order.cancellationReason,
           cancelledBy: order.cancelledBy === 'VENDOR' ? 'the store' : 'admin',
         },
+        // cancelOrder has already told the store, and where the parcel is.
+        ...(parcelReturning ? { audience: ['customer'] } : {}),
       });
 
       return res.status(200).json({
@@ -1654,7 +1658,7 @@ export const getOrderById = async (req, res) => {
     const rawOrder = await Order.findOne(query).populate(
       'items.productId',
       'image images sku unit warehouseLocation barcode batchNumber expiryDate'
-    );
+    ).select('+parcelReturn.otp');
     if (!rawOrder) return res.status(404).json({ success: false, message: 'Order not found' });
 
     const orderVendorId = rawOrder.vendorId?._id ? rawOrder.vendorId._id.toString() : rawOrder.vendorId.toString();
@@ -1680,6 +1684,7 @@ export const getOrderById = async (req, res) => {
     const order = isCustomerView
       ? toCustomerOrder(rawOrder)
       : (rawOrder.toObject ? rawOrder.toObject() : rawOrder);
+    if (order.parcelReturn && !isVendor && !isAdmin) delete order.parcelReturn.otp;
     if (Array.isArray(order.items)) {
       order.items = enrichOrderItems(order.items);
     }
@@ -1773,8 +1778,11 @@ export const getVendorOrders = async (req, res) => {
       ],
     };
     if (status) query.orderStatus = status;
+    // Parcels still on their way back to this store
+    if (req.query.parcelReturn === 'WITH_RIDER') query['parcelReturn.status'] = 'WITH_RIDER';
 
     const rawOrders = await Order.find(query)
+      .select('+parcelReturn.otp')
       .populate('customerId', 'name phone location')
       .populate('riderDetails.riderId', 'name phone vehicleNo currentLocation')
       .populate('items.productId', 'image images sku unit warehouseLocation barcode batchNumber expiryDate')
@@ -2781,7 +2789,7 @@ export const cancelOrderByCustomer = async (req, res) => {
       });
     }
     const reason = String(req.body?.reason || 'Cancelled by customer').trim().slice(0, 300);
-    const { penalty, pointsRefunded, walletRefunded } = await cancelOrder({
+    const { penalty, pointsRefunded, walletRefunded, parcelReturning } = await cancelOrder({
       order,
       cancelledBy: 'CUSTOMER',
       reason,
@@ -2793,41 +2801,29 @@ export const cancelOrderByCustomer = async (req, res) => {
       actor: 'CUSTOMER',
       actorId: req.user.id,
     });
-    // The stage recorded inside the transaction: the rider may have left with the
-    // parcel after the order was loaded above.
-    const parcelIsOut = LATE_CANCEL_STAGES.includes(order.lateCancellationPenalty?.stage);
-
     const payload = {
       orderId: order.orderId,
       reason: order.cancellationReason,
       cancelledBy: 'Customer',
       refundedPoints: pointsRefunded,
       pointsDeducted: penalty.fromPoints,
-      message: `Order #${order.orderId} was cancelled by the customer${reason ? `: "${reason}"` : ''}${parcelIsOut ? '. The parcel is coming back to the store.' : ''}`,
+      message: `Order #${order.orderId} was cancelled by the customer${reason ? `: "${reason}"` : ''}${parcelReturning ? '. The parcel is coming back to the store.' : ''}`,
     };
     safeSocketEmit(`vendor_${order.vendorId}`, 'order:cancelled', payload);
     safeSocketEmit(`vendor:${order.vendorId}`, 'order:cancelled', payload);
     const riderId = order.riderDetails?.riderId;
-    if (parcelIsOut && riderId) {
-      // The cancellation is already committed, so a payout problem must not
-      // turn it into an error for the customer.
-      try {
-        await creditRiderForReturnTrip({ riderId, order, reason: 'Cancelled by customer' });
-      } catch (payErr) {
-        logger.error(`[cancelOrderByCustomer] return trip payout failed for ${order.orderId}: ${payErr.message}`);
-      }
-    }
     if (riderId) {
       safeSocketEmit(`rider_${riderId}`, 'order:cancelled', payload);
       safeSocketEmit(`rider:${riderId}`, 'order:cancelled', payload);
     }
     broadcastOrderStatus(order, { updatedBy: 'customer', cancellationReason: order.cancellationReason });
-    // The store must be told its order is off, even with the app backgrounded.
-    notifyOrderStatusChange({
+    // The store must be told its order is off, even with the app backgrounded. With
+    // the parcel out, cancelOrder has already told it so, and where the parcel is.
+    if (!parcelReturning) notifyOrderStatusChange({
       order,
       status: 'CANCELLED',
       extra: {
-        reason: parcelIsOut ? `${order.cancellationReason}. The rider is bringing the parcel back to your store.` : order.cancellationReason,
+        reason: order.cancellationReason,
         cancelledBy: 'the customer',
       },
       audience: ['vendor'],

@@ -12,7 +12,7 @@ import { creditWallet, debitWallet } from '../utils/wallet.util.js';
 import { recordCashbackIssuance } from '../utils/cashbackSettlement.util.js';
 import logger from '../utils/logger.js';
 import { notifyAdmins } from '../utils/adminNotification.js';
-import { creditRiderForDeliveredOrder, creditRiderForReturnTrip, reconcileRiderDeliveredOrders } from '../utils/riderCredit.util.js';
+import { creditRiderForDeliveredOrder, reconcileRiderDeliveredOrders } from '../utils/riderCredit.util.js';
 import {
   validateAadhaar, validatePan, validateDrivingLicence, validateVehicleNo,
   validateIfsc, validateAccountNumber, validateUpi, collectDocumentErrors,
@@ -31,6 +31,7 @@ const releaseStoreCashCredits = (rider, adminId = null) =>
   );
 import { recordCompletedOrderUsage } from '../utils/orderUsage.util.js';
 import { cancelOrder, CancellationError } from '../utils/orderCancellation.util.js';
+import { ParcelReturnError, returnParcelByAdmin, returnParcelWithCode } from '../utils/parcelReturn.util.js';
 import { settleDeliveredOrderCoins } from '../utils/coinFlows.util.js';
 import { LATE_CANCEL_STAGES } from '../utils/pointsPolicy.util.js';
 import { getIO } from '../socket/index.js';
@@ -91,7 +92,7 @@ const riderOrderResponse = async (order) => {
   try {
     if (typeof order.populate === 'function') {
       await order.populate([
-        { path: 'vendorId', select: 'storeName phone address location storeLogo city' },
+        { path: 'vendorId', select: 'storeName phone businessContactNumber address location storeLogo city' },
         { path: 'items.productId', select: RIDER_ITEM_POPULATE },
       ]);
     }
@@ -104,6 +105,8 @@ const riderOrderResponse = async (order) => {
     obj.vendor = obj.vendorId;
   }
   obj.items = Array.isArray(obj.items) ? enrichOrderItems(obj.items) : [];
+  // The rider has to get the return code from the store.
+  if (obj.parcelReturn) delete obj.parcelReturn.otp;
   return obj;
 };
 
@@ -868,7 +871,8 @@ export const updateDeliveryLocation = async (req, res) => {
           safeSocketEmit(`order:${activeOrder.orderId}`, 'delivery:location_update', locPayload);
 
           // Broadcast to customer and vendor rooms
-          if (activeOrder.customerId) {
+          // (a parcel going back to the store is no longer the customer's to follow)
+          if (activeOrder.customerId && activeOrder.parcelReturn?.status !== 'WITH_RIDER') {
             safeSocketEmit(`user_${activeOrder.customerId}`, 'delivery:location_update', locPayload);
             safeSocketEmit(`user:${activeOrder.customerId}`, 'delivery:location_update', locPayload);
           }
@@ -904,14 +908,24 @@ export const getDeliveryOrders = async (req, res) => {
 
     const payoutConfig = await DeliveryPayoutConfig.getEffectiveConfig();
 
+    // A parcel that still has to go back to its store is an open job.
+    if (!rider.activeOrderId) {
+      const carried = await Order.findOne({ 'parcelReturn.riderId': rider._id, 'parcelReturn.status': 'WITH_RIDER' }).select('_id').lean();
+      if (carried) {
+        rider.activeOrderId = carried._id;
+        rider.status = 'BUSY';
+        await rider.save();
+      }
+    }
+
     let activeOrder = null;
     if (rider.activeOrderId) {
       activeOrder = await Order.findById(rider.activeOrderId)
-        .populate('vendorId', 'storeName phone address location storeLogo city')
+        .populate('vendorId', 'storeName phone businessContactNumber address location storeLogo city')
         .populate('items.productId', RIDER_ITEM_POPULATE)
         .lean();
 
-      if (activeOrder && ['DELIVERED', 'CANCELLED', 'FAILED_DELIVERY'].includes(activeOrder.orderStatus)) {
+      if (activeOrder && activeOrder.parcelReturn?.status !== 'WITH_RIDER' && ['DELIVERED', 'CANCELLED', 'FAILED_DELIVERY'].includes(activeOrder.orderStatus)) {
         rider.activeOrderId = null;
         rider.status = rider.isOnline ? 'AVAILABLE' : 'OFFLINE';
         await rider.save();
@@ -1091,7 +1105,13 @@ export const getDeliveryOrders = async (req, res) => {
       updatedAt: { $gte: startOfToday },
     }).lean();
 
-    const todayEarnings = todayOrders.reduce((sum, o) => sum + (o.deliveryPayout || 0), 0);
+    const todayReturns = await Order.find({ 'parcelReturn.riderId': rider._id, 'parcelReturn.returnedAt': { $gte: startOfToday } })
+      .select('parcelReturn.riderEarning')
+      .lean();
+
+    const todayEarnings =
+      todayOrders.reduce((sum, o) => sum + (o.deliveryPayout || 0), 0) +
+      todayReturns.reduce((sum, o) => sum + (o.parcelReturn.riderEarning || 0), 0);
     const todayDeliveriesCount = todayOrders.length;
     const todayDistanceKm = todayOrders.reduce((sum, o) => sum + (o.deliveryDistanceKm || 0), 0);
 
@@ -1388,6 +1408,41 @@ const orderClosedResponse = (res) =>
     message: 'This order was cancelled. If you have the parcel, please return it to the store.',
   });
 
+const parcelReturnFailed = (res, err) => {
+  if (err instanceof ParcelReturnError) {
+    return res.status(err.status).json({ success: false, code: err.code, message: err.message });
+  }
+  logger.error(`[parcelReturn] ${err.message}`);
+  return res.status(500).json({ success: false, message: 'Could not save. Please try again.' });
+};
+
+/** POST /delivery/orders/:id/return-to-store { otp } — a cancelled parcel is back at the store. */
+export const returnParcelToStore = async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ success: false, message: 'Order not found' });
+    const order = await returnParcelWithCode({ orderId: req.params.id, riderId: req.user.id, code: String(req.body?.otp || '').trim() });
+    const rider = await DeliveryPartner.findById(req.user.id).select('totalEarnings').lean();
+    return res.status(200).json({
+      success: true,
+      message: `Parcel returned. ₹${order.parcelReturn.riderEarning} added to your earnings.`,
+      data: { orderId: order.orderId, earnedAmount: order.parcelReturn.riderEarning, totalEarnings: rider?.totalEarnings },
+    });
+  } catch (err) {
+    return parcelReturnFailed(res, err);
+  }
+};
+
+/** POST /admin/delivery/orders/:id/parcel-returned { note } — admin confirms it without the code. */
+export const adminMarkParcelReturned = async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ success: false, message: 'Order not found' });
+    const order = await returnParcelByAdmin({ orderId: req.params.id, adminId: req.user.id, note: String(req.body?.note || '').trim().slice(0, 300) });
+    return res.status(200).json({ success: true, message: `Parcel marked as returned. ₹${order.parcelReturn.riderEarning} paid to ${order.parcelReturn.riderName}.`, data: { parcelReturn: order.parcelReturn } });
+  } catch (err) {
+    return parcelReturnFailed(res, err);
+  }
+};
+
 // ─────────────────────────────────────────────────────────────
 // 12. UPDATE ORDER STEPPER STATUS (ARRIVED, PICKED UP, DELIVERED)
 // ─────────────────────────────────────────────────────────────
@@ -1430,7 +1485,7 @@ export const updateDeliveryOrderStatus = async (req, res) => {
       }
       const reason = REASONS[code] ? `${REASONS[code]}${note ? ` — ${note}` : ''}` : note;
       try {
-        const { penalty, walletRefunded } = await cancelOrder({
+        const { penalty, walletRefunded, parcelReturning } = await cancelOrder({
           order,
           cancelledBy: 'CUSTOMER',
           reason: `Returned at delivery: ${reason}`,
@@ -1439,14 +1494,6 @@ export const updateDeliveryOrderStatus = async (req, res) => {
           actor: 'RIDER',
           actorId: rider._id,
         });
-        const tripPayout = await creditRiderForReturnTrip({ riderId: rider._id, order, reason });
-        await DeliveryPartner.updateOne(
-          { _id: rider._id },
-          { $set: { activeOrderId: null, status: rider.isOnline ? 'AVAILABLE' : 'OFFLINE' } }
-        );
-        const updatedRider = await DeliveryPartner.findById(rider._id).select('totalEarnings');
-        rider.totalEarnings = updatedRider?.totalEarnings;
-
         const payload = {
           orderId: order.orderId,
           _id: order._id,
@@ -1459,29 +1506,7 @@ export const updateDeliveryOrderStatus = async (req, res) => {
           safeSocketEmit(room, 'order:status_update', payload);
         }
 
-        // Tell the store the package is coming back.
-        const returningPayload = {
-          orderId: order.orderId,
-          _id: order._id,
-          riderName: rider.name,
-          riderPhone: rider.phone,
-          reason,
-          items: (order.items || []).map((i) => ({ name: i.name, quantity: i.quantity })),
-          message: `Order #${order.orderId} could not be delivered (${reason}). Rider ${rider.name} is bringing the package back to your store.`,
-        };
-        safeSocketEmit(`vendor_${order.vendorId}`, 'order:returning', returningPayload);
-        safeSocketEmit(`vendor:${order.vendorId}`, 'order:returning', returningPayload);
-        sendNotification({
-          recipientId: order.vendorId,
-          recipientType: 'vendor',
-          type: 'system',
-          title: `Order #${order.orderId} is being returned`,
-          message: returningPayload.message,
-          referenceId: order._id,
-          referenceType: 'Order',
-          url: `/vendor/orders/${order.orderId}`,
-          data: { orderId: String(order.orderId), role: 'vendor' },
-        }).catch(() => {});
+        // cancelOrder has told the store and admin that the parcel is coming back.
         sendNotification({
           recipientId: order.customerId,
           recipientType: 'customer',
@@ -1498,8 +1523,8 @@ export const updateDeliveryOrderStatus = async (req, res) => {
         }).catch(() => {});
         return res.status(200).json({
           success: true,
-          message: `Order marked as returned. ₹${tripPayout} added to your earnings. Bring the package back to the store.`,
-          data: { order, pointsDeducted: payload.pointsDeducted, earnedAmount: tripPayout, totalEarnings: rider.totalEarnings },
+          message: `Take the parcel back to ${order.storeName || 'the store'} and enter the store's return OTP to get your earning.`,
+          data: { order: parcelReturning ? await riderOrderResponse(order) : null, pointsDeducted: payload.pointsDeducted },
         });
       } catch (err) {
         if (err instanceof CancellationError) return res.status(err.status).json({ success: false, code: err.code, message: err.message });
@@ -2541,6 +2566,10 @@ export const adminCancelDeliveryAssignment = async (req, res) => {
     const { orderId } = req.body;
     const order = await Order.findById(orderId);
     if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
+    // Unassigning puts the order back to PREPARING, which must not reopen a closed one.
+    if (['DELIVERED', 'CANCELLED', 'FAILED_DELIVERY'].includes(order.orderStatus)) {
+      return res.status(400).json({ success: false, message: 'This order is already closed.' });
+    }
 
     if (order.riderDetails?.phone) {
       const rider = await DeliveryPartner.findOne({ phone: order.riderDetails.phone });
@@ -2619,6 +2648,7 @@ export const updateAdminDeliveryPayoutConfig = async (req, res) => {
       minPayout,
       surgeBonus,
       nightSurgeBonus,
+      cancelledReturnCharge,
       maxDeliveryRadiusKm,
       freeDeliveryRadiusKm,
       maxCashInHandLimit,
@@ -2635,6 +2665,10 @@ export const updateAdminDeliveryPayoutConfig = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Minimum payout must be a positive number' });
     }
 
+    if (cancelledReturnCharge !== undefined && !(Number(cancelledReturnCharge) >= 0 && Number.isFinite(Number(cancelledReturnCharge)))) {
+      return res.status(400).json({ success: false, message: 'Return charge must be 0 or more' });
+    }
+
     const config = await DeliveryPayoutConfig.getEffectiveConfig();
 
     // Record change history snapshot
@@ -2645,6 +2679,7 @@ export const updateAdminDeliveryPayoutConfig = async (req, res) => {
       perKmRate: config.perKmRate,
       minPayout: config.minPayout,
       surgeBonus: config.surgeBonus,
+      cancelledReturnCharge: config.cancelledReturnCharge,
       changedBy: req.user?.name || req.user?.email || 'Super Admin',
       changedAt: new Date(),
     });
@@ -2655,6 +2690,7 @@ export const updateAdminDeliveryPayoutConfig = async (req, res) => {
     if (minPayout !== undefined) config.minPayout = Number(minPayout);
     if (surgeBonus !== undefined) config.surgeBonus = Math.max(0, Number(surgeBonus));
     if (nightSurgeBonus !== undefined) config.nightSurgeBonus = Math.max(0, Number(nightSurgeBonus));
+    if (cancelledReturnCharge !== undefined) config.cancelledReturnCharge = Number(cancelledReturnCharge);
     if (maxDeliveryRadiusKm !== undefined) config.maxDeliveryRadiusKm = Math.max(1, Number(maxDeliveryRadiusKm));
     if (freeDeliveryRadiusKm !== undefined) config.freeDeliveryRadiusKm = Math.max(0, Number(freeDeliveryRadiusKm));
     if (maxCashInHandLimit !== undefined) config.maxCashInHandLimit = Math.max(100, Number(maxCashInHandLimit));
@@ -4151,6 +4187,7 @@ export const adminGetRiderEarningsLedger = async (req, res) => {
               billableDistanceKm: e.breakdown?.billableDistanceKm ?? null,
               perKmRate: e.breakdown?.perKmRate ?? null,
               surgeBonus: e.breakdown?.surgeBonus ?? null,
+              returnCharge: e.breakdown?.returnCharge ?? null,
               tip,
               deliveryFee: round2(amt - tip),
             }

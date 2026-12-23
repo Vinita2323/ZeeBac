@@ -99,6 +99,7 @@ import {
   adminGetLiveDeliveryOperations,
   adminAssignDeliveryOrder,
   adminCancelDeliveryAssignment,
+  adminMarkParcelReturned,
   getAdminDeliveryPayoutConfig,
   updateAdminDeliveryPayoutConfig,
   adminSettleRiderCash,
@@ -340,6 +341,8 @@ router.get('/broadcasts/filters', getBroadcastFilterOptions);
 router.post('/broadcasts/preview', previewBroadcast);
 router.post('/broadcasts', createBroadcast);
 router.post('/broadcasts/:id/cancel', cancelBroadcast);
+
+router.post('/delivery/orders/:id/parcel-returned', adminMarkParcelReturned);
 
 // Dynamic Payout Configuration
 router.get('/delivery/payout-config', getAdminDeliveryPayoutConfig);

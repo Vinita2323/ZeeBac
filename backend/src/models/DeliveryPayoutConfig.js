@@ -34,6 +34,13 @@ const deliveryPayoutConfigSchema = new mongoose.Schema(
       default: 0,
       min: 0,
     },
+    // Cancelled / refused after pickup: paid to the rider for taking the parcel
+    // back to the store, on top of that order's normal delivery earning (₹)
+    cancelledReturnCharge: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
     // Night hours surge bonus (₹)
     nightSurgeBonus: {
       type: Number,
@@ -84,6 +91,7 @@ const deliveryPayoutConfigSchema = new mongoose.Schema(
         perKmRate: Number,
         minPayout: Number,
         surgeBonus: Number,
+        cancelledReturnCharge: Number,
         changedBy: String,
         changedAt: { type: Date, default: Date.now },
       },

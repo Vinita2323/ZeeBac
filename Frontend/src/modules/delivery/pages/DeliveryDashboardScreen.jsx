@@ -8,6 +8,7 @@ import reverseGeocode from '../../../utils/reverseGeocode';
 import { chooseWorkingZone, detectWorkingZone } from '../utils/workingZone';
 import { calculateDistance } from '../../../utils/distance';
 import OrderItemRow from '../components/OrderItemRow';
+import ParcelReturnCard from '../components/ParcelReturnCard';
 import RiderDropPinMap from '../components/RiderDropPinMap';
 import { toast } from 'react-hot-toast';
 import { getSocket } from '../../../services/socket';
@@ -569,7 +570,11 @@ export default function DeliveryDashboardScreen() {
   // Toggle availability (Online / Offline)
   const handleToggleOnline = async () => {
     if (isOnline && activeOrder) {
-      toast.error('You cannot go offline while delivering an active order!');
+      toast.error(
+        activeOrder.parcelReturn?.status === 'WITH_RIDER'
+          ? 'Return the parcel to the store before going offline.'
+          : 'You cannot go offline while delivering an active order!'
+      );
       return;
     }
 
@@ -751,7 +756,8 @@ export default function DeliveryDashboardScreen() {
         setReturnSheetOpen(false);
         setReturnReasonCode('');
         setReturnNote('');
-        setActiveOrder(null);
+        // The order comes back as "return the parcel to the store"
+        fetchDashboardData();
       }
     } catch (err) {
       toast.error(err.response?.data?.message || 'Failed to mark the order as returned');
@@ -1168,8 +1174,23 @@ export default function DeliveryDashboardScreen() {
 
             const storeName = activeOrder.vendor?.storeName || activeOrder.vendorName || activeOrder.storeName || 'Partner Store';
             const storeAddr = resolveStoreAddress(activeOrder);
-            const storePhone = activeOrder.vendor?.phone || activeOrder.vendorPhone;
+            const storePhone = activeOrder.vendor?.businessContactNumber || activeOrder.vendor?.phone || activeOrder.vendorPhone;
             const storeCoords = extractLatLng(activeOrder.pickupCoordinates || activeOrder.vendor?.location || activeOrder.vendorId?.location);
+
+            // Cancelled or refused with the parcel in hand: the only job left is the way back.
+            if (activeOrder.parcelReturn?.status === 'WITH_RIDER') {
+              return (
+                <ParcelReturnCard
+                  key={activeOrder._id}
+                  order={activeOrder}
+                  storeName={storeName}
+                  storeAddress={storeAddr}
+                  storePhone={storePhone}
+                  onNavigate={() => openMaps(storeAddr, storeName, storeCoords)}
+                  onReturned={fetchDashboardData}
+                />
+              );
+            }
 
             const customerName = activeOrder.customerName || activeOrder.deliveryAddress?.receiverName || 'Customer';
             const customerAddr = resolveCustomerAddress(activeOrder);

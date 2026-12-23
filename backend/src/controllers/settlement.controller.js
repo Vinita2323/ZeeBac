@@ -308,7 +308,7 @@ export const adminGetOrderFinancials = async (req, res) => {
         .limit(limit)
         .populate('items.productId', 'image images sku unit warehouseLocation barcode')
         .select(
-          'orderId storeName vendorId vendorZeebacId customerName customerPhone deliveryAddress deliverySchedule orderNotes items totalCashbackPoints cashbackSettled cashbackIssued estimatedPrepTime packingStatus fulfillmentType paymentMethod paymentStatus orderStatus itemTotal packagingCharge deliveryCharge platformFee taxAmount tipAmount pointsRedeemed finalPayableAmount razorpay.status razorpay.paymentId razorpay.fee razorpay.tax refundedAmount refunds financials createdAt riderDetails.name riderDetails.phone riderDetails.vehicleNo riderDetails.deliveredAt'
+          'orderId storeName vendorId vendorZeebacId customerName customerPhone deliveryAddress deliverySchedule orderNotes items totalCashbackPoints cashbackSettled cashbackIssued estimatedPrepTime packingStatus fulfillmentType paymentMethod paymentStatus orderStatus itemTotal packagingCharge deliveryCharge platformFee taxAmount tipAmount pointsRedeemed finalPayableAmount razorpay.status razorpay.paymentId razorpay.fee razorpay.tax refundedAmount refunds financials createdAt riderDetails.name riderDetails.phone riderDetails.vehicleNo riderDetails.deliveredAt parcelReturn.status'
         )
         .lean(),
       Order.countDocuments(filter),

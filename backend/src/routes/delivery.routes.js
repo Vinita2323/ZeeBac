@@ -16,6 +16,7 @@ import {
   acceptDeliveryOrder,
   rejectDeliveryOrder,
   updateDeliveryOrderStatus,
+  returnParcelToStore,
   getDeliveryHistory,
   getDeliveryEarnings,
   getDeliveryPayoutConfig,
@@ -70,6 +71,8 @@ router.get('/orders', getDeliveryOrders);
 router.post('/orders/:id/accept', acceptDeliveryOrder);
 router.post('/orders/:id/reject', rejectDeliveryOrder);
 router.patch('/orders/:id/status', upload.single('pickupProof'), updateDeliveryOrderStatus);
+
+router.post('/orders/:id/return-to-store', returnParcelToStore);
 
 router.get('/history', getDeliveryHistory);
 router.get('/earnings', getDeliveryEarnings);

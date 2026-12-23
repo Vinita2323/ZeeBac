@@ -16,6 +16,7 @@ import { formatDisplayAddress } from '../../../utils/addressUtils';
 import LiveOrderTrackingModal from '../../../components/common/LiveOrderTrackingModal';
 import DarkStorePickerModal from '../../../components/vendor/DarkStorePickerModal';
 import StoreBillingModal from '../../../components/vendor/StoreBillingModal';
+import ParcelReturnNotice from '../../../components/vendor/ParcelReturnNotice';
 import UpiPaymentConfirm from '../../../components/vendor/UpiPaymentConfirm';
 import { isStoreUpiUnconfirmed } from '../../../utils/orderBill';
 import { ReturnDetailModal } from '../../../components/common/ReturnManagementBoard';
@@ -331,6 +332,7 @@ export default function VendorOrderDetailPage() {
       'order:out_for_delivery',
       'order:delivered',
       'order:cancelled',
+      'order:returning',
     ];
     reconciledEvents.forEach((evt) => socket.on(evt, reconcile));
     socket.io?.on?.('reconnect', handleReconnect);
@@ -1179,6 +1181,8 @@ export default function VendorOrderDetailPage() {
           ))}
         </div>
       )}
+
+      <ParcelReturnNotice order={order} />
 
       {/* Cancelled Banner */}
       {isCancelled && (
