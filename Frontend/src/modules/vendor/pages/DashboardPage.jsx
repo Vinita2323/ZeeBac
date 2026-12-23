@@ -589,7 +589,7 @@ export default function DashboardPage() {
               </ul>
               <div className="mt-3">
                 <button
-                  onClick={() => navigate('/vendor/profile')}
+                  onClick={() => navigate('/vendor/profile?tab=bank')}
                   className="inline-flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-[#16082f] to-[#6000da] hover:opacity-95 text-white text-[12px] font-bold rounded-xl shadow-xs active:scale-95 transition-all cursor-pointer"
                 >
                   <span className="material-symbols-outlined text-[15px]">add_card</span>
@@ -613,7 +613,7 @@ export default function DashboardPage() {
                 {t('It works, but buyers see a caution next to it because it has not been confirmed by OTP.')}
               </p>
               <button
-                onClick={() => navigate('/vendor/profile')}
+                onClick={() => navigate('/vendor/profile?tab=bank')}
                 className="mt-2 text-[12px] font-black text-amber-900 underline cursor-pointer"
               >
                 {t('Confirm now')}
