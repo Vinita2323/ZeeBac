@@ -15,6 +15,12 @@ import { getStoreTypeConfig, getCategoryFallbackImage } from '../data/storeCateg
 import ReviewsTab from '../components/vendor-detail/ReviewsTab';
 import { effectiveCashbackRate } from '../../../utils/cashbackRate';
 
+// Original price to strike through, or 0 when the product is not discounted.
+// Sellers save it as `mrp`; some older products carry it in `discountPrice`.
+const strikePrice = (product) =>
+  [product?.mrp, product?.discountPrice].map(Number).find((v) => v > Number(product.price)) || 0;
+const roundMoney = (v) => Math.round(v * 100) / 100;
+
 // Blinkit / Zepto Style Visual Category Hierarchy matching user reference interface
 const BLINKIT_CATEGORY_SECTIONS = [
   {
@@ -958,6 +964,7 @@ export default function VendorDetailScreen() {
                 const qty = getItemQuantity(product._id || product.id);
                 const rate = effectiveCashbackRate(product, vendor);
                 const cashbackPoints = Math.round(product.price * (rate / 100) * 100) / 100;
+                const originalPrice = strikePrice(product);
 
                 return (
                   <div
@@ -981,9 +988,9 @@ export default function VendorDetailScreen() {
                         className="w-full h-full object-cover group-hover/img:scale-105 transition-transform duration-300"
                         loading="lazy"
                       />
-                      {product.discountPrice && product.discountPrice > product.price && (
+                      {originalPrice > 0 && (
                         <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded-md bg-amber-400 text-purple-950 font-black text-[9.5px] uppercase tracking-wider shadow-xs">
-                          SAVE ₹{product.discountPrice - product.price}
+                          SAVE ₹{roundMoney(originalPrice - product.price)}
                         </span>
                       )}
                       <ProductWishlistButton product={product} className="absolute top-2 right-2 z-10" />
@@ -1012,22 +1019,20 @@ export default function VendorDetailScreen() {
                         {product.name}
                       </h3>
 
-                      {product.ratingCount > 0 && (
-                        <p className="flex items-center gap-1 text-[11px] font-bold text-slate-700">
-                          <span className="material-symbols-outlined text-amber-400 text-[14px]" style={{ fontVariationSettings: "'FILL' 1" }}>star</span>
-                          {Number(product.ratingAvg).toFixed(1)}
-                          <span className="text-slate-400 font-medium">({product.ratingCount})</span>
-                        </p>
-                      )}
+                      <p className="flex items-center gap-1 text-[11px] font-bold text-slate-700">
+                        <span className="material-symbols-outlined text-amber-400 text-[14px]" style={{ fontVariationSettings: "'FILL' 1" }}>star</span>
+                        {(Number(product.ratingAvg) || 0).toFixed(1)}
+                        <span className="text-slate-400 font-medium">({product.ratingCount || 0})</span>
+                      </p>
 
                       {/* Price row */}
-                      <div className="flex items-baseline gap-1.5 pt-0.5">
+                      <div className="flex flex-col pt-0.5 leading-tight">
                         <span className="font-black text-[16px] text-slate-900">
                           ₹{product.price}
                         </span>
-                        {product.discountPrice && product.discountPrice > product.price && (
+                        {originalPrice > 0 && (
                           <span className="text-[11.5px] text-slate-400 line-through font-medium">
-                            ₹{product.discountPrice}
+                            ₹{originalPrice}
                           </span>
                         )}
                       </div>
@@ -1224,9 +1229,9 @@ export default function VendorDetailScreen() {
                   <span className="font-black text-[17px] text-white">
                     ₹{lightboxProduct.price}
                   </span>
-                  {lightboxProduct.discountPrice && lightboxProduct.discountPrice > lightboxProduct.price && (
+                  {strikePrice(lightboxProduct) > 0 && (
                     <span className="text-[12px] text-slate-400 line-through">
-                      ₹{lightboxProduct.discountPrice}
+                      ₹{strikePrice(lightboxProduct)}
                     </span>
                   )}
                   {(() => {
