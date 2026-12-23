@@ -3,20 +3,17 @@
  * No DB writes — the controllers do that. Kept pure so it is cheap to test.
  */
 import { r2 } from './orderPricing.util.js';
-import { isRestaurantVendor } from './pointsPolicy.util.js';
-
-/** Stages at which a customer may still cancel a non-restaurant order. */
-export const CUSTOMER_CANCELLABLE_STAGES = ['PLACED', 'CONFIRMED', 'PREPARING', 'READY_FOR_PICKUP'];
 
 /**
- * Restaurants start cooking immediately, so they stay cancel-on-PLACED-only.
- * Every other merchant lets the customer cancel until a rider has the parcel.
+ * A customer may cancel any order that is still open. From Out for Delivery it
+ * costs them — see computeLateCancellationPenalty in pointsPolicy.util.js.
  */
-export const customerCancellableStages = (vendor) =>
-  isRestaurantVendor(vendor) ? ['PLACED'] : CUSTOMER_CANCELLABLE_STAGES;
+export const CUSTOMER_CANCELLABLE_STAGES = [
+  'PLACED', 'CONFIRMED', 'PREPARING', 'READY_FOR_PICKUP', 'RIDER_ASSIGNED',
+  'ARRIVED_AT_PICKUP', 'PICKED_UP', 'OUT_FOR_DELIVERY', 'ARRIVED_AT_CUSTOMER',
+];
 
-export const canCustomerCancel = (order, vendor) =>
-  customerCancellableStages(vendor).includes(order?.orderStatus);
+export const canCustomerCancel = (order) => CUSTOMER_CANCELLABLE_STAGES.includes(order?.orderStatus);
 
 /**
  * The return window for one order line.

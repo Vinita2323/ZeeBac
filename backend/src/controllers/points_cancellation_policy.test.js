@@ -38,7 +38,7 @@ const makeRes = () => {
 };
 
 let seq = 0;
-const setup = async ({ category = 'Groceries & Supermarkets', status = 'OUT_FOR_DELIVERY', paymentMethod = 'CASH', deliveryCharge = 40, totalAmount = 540, pointsRedeemed = 0, balance = 0, riderPhone } = {}) => {
+const setup = async ({ category = 'Groceries & Supermarkets', status = 'OUT_FOR_DELIVERY', paymentMethod = 'CASH', deliveryCharge = 40, totalAmount = 540, itemTotal, pointsRedeemed = 0, paidOnline = false, balance = 0, riderPhone } = {}) => {
   const customerId = oid();
   const vendorId = oid();
   await mongoose.connection.collection('users').insertOne({ _id: customerId, zeebacId: `ZU-${++seq}`, name: 'C', phone: `90000${seq}` });
@@ -56,11 +56,13 @@ const setup = async ({ category = 'Groceries & Supermarkets', status = 'OUT_FOR_
     customerPhone: '9000000000',
     items: [],
     fulfillmentType: 'delivery',
-    paymentMethod,
-    paymentStatus: 'PENDING',
+    paymentMethod: paidOnline ? 'ONLINE' : paymentMethod,
+    paymentStatus: paidOnline ? 'PAID' : 'PENDING',
     orderStatus: status,
     deliveryCharge,
-    totalAmount,
+    // Orders placed from the cart store only the item total in totalAmount.
+    totalAmount: itemTotal ?? totalAmount,
+    ...(paidOnline ? { razorpay: { status: 'CAPTURED', paymentId: 'pay_x', amountPaid: totalAmount - pointsRedeemed } } : {}),
     finalPayableAmount: totalAmount - pointsRedeemed,
     pointsRedeemed,
     totalCashbackPoints: 0,
@@ -75,22 +77,45 @@ const balanceOf = async (customerId) => (await Wallet.findOne({ ownerId: custome
 describe('Penalty calculation rules', () => {
   const order = (o) => ({ fulfillmentType: 'delivery', paymentMethod: 'CASH', orderStatus: 'OUT_FOR_DELIVERY', deliveryCharge: 40, totalAmount: 540, ...o });
 
-  it('full order amount for every store type after Out for Delivery', () => {
-    expect(computeLateCancellationPenalty(order(), { category: 'Groceries & Supermarkets' })).toMatchObject({ applies: true, amount: 540, basis: 'ENTIRE_ORDER' });
-    expect(computeLateCancellationPenalty(order(), { category: 'Restaurants & Cafes' })).toMatchObject({ applies: true, amount: 540 });
-    expect(computeLateCancellationPenalty(order({ orderStatus: 'ARRIVED_AT_CUSTOMER' }), {}).amount).toBe(540);
+  const food = { category: 'Restaurants & Cafes' };
+  const grocery = { category: 'Groceries & Supermarkets' };
+
+  it('restaurants: the full order amount; other stores: the delivery charge only', () => {
+    expect(computeLateCancellationPenalty(order(), food)).toMatchObject({ applies: true, amount: 540, fromPoints: 540, fromPayment: 0, basis: 'ENTIRE_ORDER' });
+    expect(computeLateCancellationPenalty(order(), grocery)).toMatchObject({ applies: true, amount: 40, fromPoints: 40, basis: 'DELIVERY_CHARGE' });
+    expect(computeLateCancellationPenalty(order({ orderStatus: 'ARRIVED_AT_CUSTOMER' }), food).amount).toBe(540);
   });
 
-  it('no deduction before Out for Delivery, for non-COD, or for pickup orders', () => {
+  it('the full order amount is the whole bill, not just the items', () => {
+    expect(computeLateCancellationPenalty(order({ totalAmount: 450, finalPayableAmount: 440, pointsRedeemed: 100 }), food).amount).toBe(540);
+  });
+
+  it('free delivery: nothing is charged', () => {
+    expect(computeLateCancellationPenalty(order({ deliveryCharge: 0 }), grocery)).toMatchObject({ applies: false, amount: 0 });
+  });
+
+  it('an online payment covers the charge first, points only the rest', () => {
+    const paid = { paymentMethod: 'ONLINE', paymentStatus: 'PAID', finalPayableAmount: 440, pointsRedeemed: 100, razorpay: { status: 'CAPTURED', amountPaid: 440 } };
+    expect(computeLateCancellationPenalty(order(paid), food)).toMatchObject({ amount: 540, fromPayment: 440, fromPoints: 100 });
+    expect(computeLateCancellationPenalty(order(paid), grocery)).toMatchObject({ amount: 40, fromPayment: 40, fromPoints: 0 });
+  });
+
+  it('nothing before Out for Delivery, for unpaid online orders, or for pickup orders', () => {
     for (const st of ['PLACED', 'CONFIRMED', 'PREPARING', 'READY_FOR_PICKUP', 'RIDER_ASSIGNED', 'ARRIVED_AT_PICKUP', 'PICKED_UP']) {
-      expect(computeLateCancellationPenalty(order({ orderStatus: st }), {}).applies).toBe(false);
+      expect(computeLateCancellationPenalty(order({ orderStatus: st }), food).applies).toBe(false);
     }
-    expect(computeLateCancellationPenalty(order({ paymentMethod: 'ONLINE' }), {}).applies).toBe(false);
-    expect(computeLateCancellationPenalty(order({ fulfillmentType: 'pickup' }), {}).applies).toBe(false);
+    expect(computeLateCancellationPenalty(order({ paymentMethod: 'ONLINE' }), food).applies).toBe(false);
+    expect(computeLateCancellationPenalty(order({ fulfillmentType: 'pickup' }), food).applies).toBe(false);
   });
 });
 
-describe('Customer cancel (window depends on the merchant type)', () => {
+const makeRider = async (phone, activeOrderId) => {
+  const _id = oid();
+  await DeliveryPartner.collection.insertOne({ _id, riderId: `RID-${phone}`, phone, name: 'R', isOnline: true, status: 'BUSY', activeOrderId, totalEarnings: 100, earningsLedger: [] });
+  return _id;
+};
+
+describe('Customer cancel', () => {
   it('PLACED order: cancelled, no points deducted, redeemed points returned', async () => {
     const o = await setup({ status: 'PLACED', balance: 0, pointsRedeemed: 30 });
     const res = makeRes();
@@ -101,44 +126,113 @@ describe('Customer cancel (window depends on the merchant type)', () => {
     expect((await Order.findById(o._id)).orderStatus).toBe('CANCELLED');
   });
 
-  // Client decision (14 Dec 2026): every merchant except instant food lets the
-  // customer cancel until a rider actually has the parcel.
-  it('a non-restaurant customer can still cancel after the store accepts', async () => {
-    for (const st of ['CONFIRMED', 'PREPARING', 'READY_FOR_PICKUP']) {
-      const o = await setup({ status: st, balance: 0, category: 'Groceries & Supermarkets' });
-      const preview = makeRes();
-      await getCustomerCancelPreview({ params: { orderId: o.orderId }, user: { id: String(o.customerId) } }, preview);
-      expect(preview.body.data.canCancel).toBe(true);
-      const res = makeRes();
-      await cancelOrderByCustomer({ params: { orderId: o.orderId }, user: { id: String(o.customerId) }, body: {} }, res);
-      expect(res.statusCode).toBe(200);
-      expect((await Order.findById(o._id)).orderStatus).toBe('CANCELLED');
+  const FOOD = 'Restaurants & Cafes';
+  const preview = async (o) => {
+    const res = makeRes();
+    await getCustomerCancelPreview({ params: { orderId: o.orderId }, user: { id: String(o.customerId) } }, res);
+    return res.body.data;
+  };
+  const cancel = async (o, body = {}) => {
+    const res = makeRes();
+    await cancelOrderByCustomer({ params: { orderId: o.orderId }, user: { id: String(o.customerId) }, body }, res);
+    return res;
+  };
+  // Cancels the way the app does, and checks the preview told the truth.
+  const previewAndCancel = async (o) => {
+    const shown = await preview(o);
+    const res = await cancel(o, { acceptedCharge: shown.charge });
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data).toMatchObject({ charge: shown.charge, pointsDeducted: shown.pointsDeduction, walletRefunded: shown.walletRefund, balanceAfter: shown.balanceAfter });
+    expect(await balanceOf(o.customerId)).toBe(shown.balanceAfter);
+    expect((await Order.findById(o._id)).orderStatus).toBe('CANCELLED');
+    return shown;
+  };
+
+  it.each([FOOD, 'Groceries & Supermarkets'])('%s: free at every stage before Out for Delivery', async (category) => {
+    for (const status of ['PLACED', 'CONFIRMED', 'PREPARING', 'READY_FOR_PICKUP', 'RIDER_ASSIGNED', 'ARRIVED_AT_PICKUP']) {
+      const o = await setup({ status, category, balance: 5 });
+      expect(await previewAndCancel(o)).toMatchObject({ canCancel: true, charge: 0, balanceAfter: 5 });
     }
   });
 
-  it('a restaurant customer cannot cancel once the kitchen has the order', async () => {
-    for (const st of ['CONFIRMED', 'PREPARING', 'OUT_FOR_DELIVERY']) {
-      const o = await setup({ status: st, balance: 0, category: 'Restaurants & Cafes' });
-      const preview = makeRes();
-      await getCustomerCancelPreview({ params: { orderId: o.orderId }, user: { id: String(o.customerId) } }, preview);
-      expect(preview.body.data.canCancel).toBe(false);
-      const res = makeRes();
-      await cancelOrderByCustomer({ params: { orderId: o.orderId }, user: { id: String(o.customerId) }, body: {} }, res);
-      expect(res.statusCode).toBe(400);
-      expect(res.body.code).toBe('STORE_ALREADY_ACCEPTED');
-      expect((await Order.findById(o._id)).orderStatus).toBe(st);
-      expect(await balanceOf(o.customerId)).toBe(0);
-    }
+  it('restaurant COD: 500 order with 200 points leaves -300', async () => {
+    const o = await setup({ category: FOOD, totalAmount: 500, itemTotal: 430, balance: 200 });
+    expect(await previewAndCancel(o)).toMatchObject({ charge: 500, pointsDeduction: 500, balanceAfter: -300 });
+    expect((await Order.findById(o._id)).lateCancellationPenalty).toMatchObject({ applied: true, amount: 500, fromPoints: 500, basis: 'ENTIRE_ORDER', stage: 'OUT_FOR_DELIVERY' });
   });
 
-  it('nobody can cancel once a rider already has the parcel', async () => {
-    for (const st of ['RIDER_ASSIGNED', 'OUT_FOR_DELIVERY']) {
-      const o = await setup({ status: st, balance: 0, category: 'Groceries & Supermarkets' });
-      const res = makeRes();
-      await cancelOrderByCustomer({ params: { orderId: o.orderId }, user: { id: String(o.customerId) }, body: {} }, res);
-      expect(res.statusCode).toBe(400);
-      expect((await Order.findById(o._id)).orderStatus).toBe(st);
+  it('restaurant paid online: the payment is kept, points are not charged on top', async () => {
+    const o = await setup({ category: FOOD, totalAmount: 500, paidOnline: true, balance: 200 });
+    expect(await previewAndCancel(o)).toMatchObject({ charge: 500, chargeFromPayment: 500, pointsDeduction: 0, walletRefund: 0, balanceAfter: 200 });
+    expect((await Order.findById(o._id)).paymentForfeited).toMatchObject({ forfeited: true, amount: 500 });
+  });
+
+  it('restaurant part-paid with points: costs the full bill exactly once', async () => {
+    const o = await setup({ category: FOOD, totalAmount: 500, pointsRedeemed: 100, paidOnline: true, balance: 200 });
+    // 100 points come back and 100 are deducted; the 400 paid online is kept.
+    expect(await previewAndCancel(o)).toMatchObject({ charge: 500, chargeFromPayment: 400, pointsDeduction: 100, pointsRefund: 100, balanceAfter: 200 });
+  });
+
+  it('packaged COD: only the delivery charge, from points', async () => {
+    const o = await setup({ balance: 10 });
+    expect(await previewAndCancel(o)).toMatchObject({ charge: 40, pointsDeduction: 40, balanceAfter: -30 });
+  });
+
+  it('packaged paid online: refunded less the delivery charge', async () => {
+    const o = await setup({ paidOnline: true, balance: 10 });
+    expect(await previewAndCancel(o)).toMatchObject({ charge: 40, chargeFromPayment: 40, pointsDeduction: 0, walletRefund: 500, balanceAfter: 510 });
+    const saved = await Order.findById(o._id);
+    expect(saved).toMatchObject({ paymentStatus: 'REFUNDED', refundedAmount: 500 });
+  });
+
+  it('packaged with free delivery: nothing is charged', async () => {
+    const o = await setup({ deliveryCharge: 0, balance: 10 });
+    expect(await previewAndCancel(o)).toMatchObject({ charge: 0, balanceAfter: 10 });
+  });
+
+  it('never charges more than the customer was shown', async () => {
+    const o = await setup({ status: 'READY_FOR_PICKUP', category: FOOD, balance: 200 });
+    const shown = await preview(o);
+    await Order.updateOne({ _id: o._id }, { $set: { orderStatus: 'OUT_FOR_DELIVERY' } });
+    for (const body of [{ acceptedCharge: shown.charge }, {}]) {
+      const res = await cancel(o, body);
+      expect(res.statusCode).toBe(409);
+      expect(res.body.code).toBe('CHARGE_CHANGED');
     }
+    expect((await Order.findById(o._id)).orderStatus).toBe('OUT_FOR_DELIVERY');
+    expect(await balanceOf(o.customerId)).toBe(200);
+  });
+
+  it('two taps charge once', async () => {
+    const o = await setup({ category: FOOD, totalAmount: 500, balance: 200 });
+    const codes = (await Promise.all([cancel(o, { acceptedCharge: 500 }), cancel(o, { acceptedCharge: 500 })])).map((r) => r.statusCode).sort();
+    expect(codes).toEqual([200, 400]);
+    expect(await balanceOf(o.customerId)).toBe(-300);
+  });
+
+  it.each(['DELIVERED', 'CANCELLED', 'FAILED_DELIVERY'])('a %s order cannot be cancelled', async (status) => {
+    const o = await setup({ status });
+    expect((await preview(o)).canCancel).toBe(false);
+    expect((await cancel(o, { acceptedCharge: 9999 })).statusCode).toBe(400);
+    expect(await balanceOf(o.customerId)).toBe(0);
+  });
+
+  it('after Out for Delivery the rider is paid and freed, and cannot reopen the order', async () => {
+    const o = await setup({ balance: 0, riderPhone: '9555555555' });
+    const riderId = await makeRider('9555555555', o._id);
+    await Order.updateOne({ _id: o._id }, { $set: { deliveryPayout: 35, 'riderDetails.riderId': riderId, 'riderDetails.deliveryOtp': '4321' } });
+    expect((await cancel(o, { acceptedCharge: 40 })).statusCode).toBe(200);
+
+    const rider = await DeliveryPartner.findById(riderId);
+    expect(rider).toMatchObject({ totalEarnings: 135, activeOrderId: null, status: 'AVAILABLE' });
+
+    for (const status of ['ARRIVED_AT_PICKUP', 'OUT_FOR_DELIVERY', 'ARRIVED_AT_CUSTOMER', 'DELIVERED']) {
+      const res = makeRes();
+      await updateDeliveryOrderStatus({ params: { id: String(o._id) }, user: { id: String(riderId) }, body: { status, deliveryOtp: '4321' } }, res);
+      expect(res.statusCode).toBe(409);
+    }
+    expect((await Order.findById(o._id)).orderStatus).toBe('CANCELLED');
+    expect((await DeliveryPartner.findById(riderId)).totalEarnings).toBe(135);
   });
 
   it("another customer cannot cancel someone else's order", async () => {
@@ -150,19 +244,14 @@ describe('Customer cancel (window depends on the merchant type)', () => {
 });
 
 describe('Rider: customer not reachable / not found / not available / refused', () => {
-  const makeRider = async (phone, activeOrderId) => {
-    const _id = oid();
-    await DeliveryPartner.collection.insertOne({ _id, riderId: `RID-${phone}`, phone, name: 'R', isOnline: true, status: 'BUSY', activeOrderId, totalEarnings: 100, earningsLedger: [] });
-    return _id;
-  };
   const markReturn = async (o, riderId, body) => {
     const res = makeRes();
     await updateDeliveryOrderStatus({ params: { id: String(o._id) }, user: { id: String(riderId) }, body: { status: 'FAILED_DELIVERY', ...body } }, res);
     return res;
   };
 
-  it('deducts the full order amount (balance goes negative), pays the rider, frees the rider', async () => {
-    const o = await setup({ balance: 10, totalAmount: 540, riderPhone: '9111111111' });
+  it('restaurant: deducts the full order amount (balance goes negative), pays the rider, frees the rider', async () => {
+    const o = await setup({ category: 'Restaurants & Cafes', balance: 10, totalAmount: 540, riderPhone: '9111111111' });
     await Order.updateOne({ _id: o._id }, { $set: { deliveryPayout: 35 } });
     const riderId = await makeRider('9111111111', o._id);
 
@@ -190,8 +279,8 @@ describe('Rider: customer not reachable / not found / not available / refused', 
     expect(await WalletTransaction.countDocuments({ category: 'cancellation_penalty' })).toBe(1);
   });
 
-  it('online-paid order returned: no refund (payment forfeited), no extra points, store notified', async () => {
-    const o = await setup({ paymentMethod: 'ONLINE', balance: 20, totalAmount: 540, riderPhone: '9444444444' });
+  it('restaurant order paid online and returned: no refund (payment forfeited), no extra points, store notified', async () => {
+    const o = await setup({ category: 'Restaurants & Cafes', paymentMethod: 'ONLINE', balance: 20, totalAmount: 540, riderPhone: '9444444444' });
     await Order.updateOne({ _id: o._id }, { $set: { paymentStatus: 'PAID', razorpay: { status: 'CAPTURED', paymentId: 'pay_x', amountPaid: 540 }, items: [{ name: 'Rice', quantity: 2, price: 100, total: 200 }] } });
     const riderId = await makeRider('9444444444', o._id);
     notifyMock.mockClear();
@@ -210,6 +299,21 @@ describe('Rider: customer not reachable / not found / not available / refused', 
     expect(toStore[0].title).toMatch(/being returned/);
     const toCustomer = notifyMock.mock.calls.find(([a]) => a.recipientType === 'customer');
     expect(toCustomer[0].message).toMatch(/not refundable/);
+  });
+
+  it('packaged order returned: only the delivery charge, rest of the online payment refunded', async () => {
+    const cod = await setup({ balance: 10, riderPhone: '9666666666' });
+    const r1 = await markReturn(cod, await makeRider('9666666666', cod._id), { reasonCode: 'REFUSED' });
+    expect(r1.body.data.pointsDeducted).toBe(40);
+    expect(await balanceOf(cod.customerId)).toBe(-30);
+
+    notifyMock.mockClear();
+    const online = await setup({ paidOnline: true, balance: 10, riderPhone: '9777777777' });
+    const r2 = await markReturn(online, await makeRider('9777777777', online._id), { reasonCode: 'REFUSED' });
+    expect(r2.body.data.pointsDeducted).toBe(0);
+    expect(await balanceOf(online.customerId)).toBe(510);
+    const toCustomer = notifyMock.mock.calls.find(([a]) => a.recipientType === 'customer');
+    expect(toCustomer[0].message).toMatch(/₹40 of your payment is not refundable\. ₹500 was refunded/);
   });
 
   it('needs a reason and cannot be used before Out for Delivery', async () => {
@@ -233,7 +337,7 @@ describe('Admin cancel', () => {
 
     const b = await setup({ balance: 0 });
     await updateOrderStatus({ params: { orderId: b.orderId }, user: { id: String(oid()), role: 'admin' }, body: { status: 'CANCELLED', reason: 'customer asked', chargeCustomer: true } }, makeRes());
-    expect(await balanceOf(b.customerId)).toBe(-540);
+    expect(await balanceOf(b.customerId)).toBe(-40);
   });
 });
 

@@ -12,7 +12,7 @@ import { creditWallet, debitWallet } from '../utils/wallet.util.js';
 import { recordCashbackIssuance } from '../utils/cashbackSettlement.util.js';
 import logger from '../utils/logger.js';
 import { notifyAdmins } from '../utils/adminNotification.js';
-import { creditRiderForDeliveredOrder, reconcileRiderDeliveredOrders } from '../utils/riderCredit.util.js';
+import { creditRiderForDeliveredOrder, creditRiderForReturnTrip, reconcileRiderDeliveredOrders } from '../utils/riderCredit.util.js';
 import {
   validateAadhaar, validatePan, validateDrivingLicence, validateVehicleNo,
   validateIfsc, validateAccountNumber, validateUpi, collectDocumentErrors,
@@ -1365,6 +1365,29 @@ export const rejectDeliveryOrder = async (req, res) => {
   }
 };
 
+// The customer can cancel at any moment, including while the rider is tapping the next
+// step. Move the order only if it is still open, so a stale rider screen can never
+// bring a cancelled (and already refunded or charged) order back to life.
+const claimRiderStatus = async (order, status) => {
+  const result = await Order.updateOne(
+    { _id: order._id, orderStatus: { $nin: ['CANCELLED', 'FAILED_DELIVERY'] } },
+    { $set: { orderStatus: status } }
+  );
+  if (!result.matchedCount) return false;
+  order.orderStatus = status;
+  // Already stored above. Left as modified, the save() that follows would write it
+  // a second time and could overwrite a cancellation made in between.
+  order.unmarkModified('orderStatus');
+  return true;
+};
+
+const orderClosedResponse = (res) =>
+  res.status(409).json({
+    success: false,
+    code: 'ORDER_CLOSED',
+    message: 'This order was cancelled. If you have the parcel, please return it to the store.',
+  });
+
 // ─────────────────────────────────────────────────────────────
 // 12. UPDATE ORDER STEPPER STATUS (ARRIVED, PICKED UP, DELIVERED)
 // ─────────────────────────────────────────────────────────────
@@ -1388,8 +1411,8 @@ export const updateDeliveryOrderStatus = async (req, res) => {
     }
 
     // ── CUSTOMER REFUSED / RETURNED AT THE DOOR ──
-    // Only once the order is out for delivery. COD orders: points are deducted from the
-    // customer (delivery charge, or the full order for restaurants) — see pointsPolicy.util.js.
+    // Only once the order is out for delivery. The customer is charged the delivery charge,
+    // or the full order for restaurants — see pointsPolicy.util.js.
     if (status === 'FAILED_DELIVERY') {
       if (!LATE_CANCEL_STAGES.includes(order.orderStatus)) {
         return res.status(400).json({ success: false, code: 'NOT_OUT_FOR_DELIVERY', message: 'You can mark a return only after the order is out for delivery.' });
@@ -1407,7 +1430,7 @@ export const updateDeliveryOrderStatus = async (req, res) => {
       }
       const reason = REASONS[code] ? `${REASONS[code]}${note ? ` — ${note}` : ''}` : note;
       try {
-        const { penalty } = await cancelOrder({
+        const { penalty, walletRefunded } = await cancelOrder({
           order,
           cancelledBy: 'CUSTOMER',
           reason: `Returned at delivery: ${reason}`,
@@ -1415,50 +1438,13 @@ export const updateDeliveryOrderStatus = async (req, res) => {
           finalStatus: 'FAILED_DELIVERY',
           actor: 'RIDER',
           actorId: rider._id,
-          refundOnline: false, // online-paid: full amount forfeited; COD: full amount deducted as points
         });
-        // The rider did the trip: record the payout exactly like a delivered order so admin pays it
-        // in the normal rider payout run (no customer tip, the customer did not take the order).
-        const payoutConfig = await DeliveryPayoutConfig.getEffectiveConfig();
-        let tripPayout = Number(order.deliveryPayout);
-        if (!tripPayout || tripPayout <= 0) {
-          const info = calculateDeliveryPayout(order.deliveryDistanceKm || 2.0, payoutConfig);
-          tripPayout = info.totalPayout;
-          order.deliveryPayout = tripPayout;
-          order.deliveryDistanceKm = info.distanceKm;
-          order.deliveryPayoutBreakdown = info;
-          await order.save();
-        }
-        tripPayout = Math.round(tripPayout * 100) / 100;
-        // Atomic + idempotent: only pushes if this order has no DELIVERY_PAYOUT entry yet.
-        await DeliveryPartner.updateOne(
-          { _id: rider._id, earningsLedger: { $not: { $elemMatch: { orderId: order.orderId, type: 'DELIVERY_PAYOUT' } } } },
-          {
-            $push: {
-              earningsLedger: {
-                $each: [
-                  {
-                    orderId: order.orderId,
-                    amount: tripPayout,
-                    type: 'DELIVERY_PAYOUT',
-                    description: `Return trip payout for Order #${order.orderId} (${order.storeName}) • ${reason}`,
-                    distanceKm: order.deliveryDistanceKm || 2.0,
-                    breakdown: { ...(order.deliveryPayoutBreakdown || {}), tipAmount: 0, failedDelivery: true },
-                    date: new Date(),
-                  },
-                ],
-                $position: 0,
-              },
-            },
-            $inc: { totalEarnings: tripPayout },
-          }
-        );
+        const tripPayout = await creditRiderForReturnTrip({ riderId: rider._id, order, reason });
         await DeliveryPartner.updateOne(
           { _id: rider._id },
           { $set: { activeOrderId: null, status: rider.isOnline ? 'AVAILABLE' : 'OFFLINE' } }
         );
         const updatedRider = await DeliveryPartner.findById(rider._id).select('totalEarnings');
-        notifyRider({ riderId: rider._id, type: 'rider_payout', title: `Return trip paid: ₹${tripPayout}`, message: `Order #${order.orderId} was returned (${reason}). The trip is added to your earnings.`, referenceId: order._id, referenceType: 'Order' });
         rider.totalEarnings = updatedRider?.totalEarnings;
 
         const payload = {
@@ -1466,7 +1452,7 @@ export const updateDeliveryOrderStatus = async (req, res) => {
           _id: order._id,
           orderStatus: 'FAILED_DELIVERY',
           reason: order.cancellationReason,
-          pointsDeducted: penalty.applied ? penalty.amount : 0,
+          pointsDeducted: penalty.fromPoints,
           message: `Order #${order.orderId} was not accepted by the customer and is being returned.`,
         };
         for (const room of [`user_${order.customerId}`, `user:${order.customerId}`, `vendor_${order.vendorId}`, `vendor:${order.vendorId}`, `order:${order.orderId}`, `order:${order._id}`, 'admins']) {
@@ -1501,11 +1487,12 @@ export const updateDeliveryOrderStatus = async (req, res) => {
           recipientType: 'customer',
           type: 'system',
           title: `Order #${order.orderId} could not be delivered`,
-          message: order.paymentForfeited?.forfeited
-            ? `The order was returned (${reason}). As per policy the paid amount of ₹${order.paymentForfeited.amount} is not refundable.`
-            : penalty.applied
-            ? `The order was returned (${reason}). ${penalty.amount} Zeebac Points were deducted as per the COD return policy.`
-            : `The order was returned (${reason}).`,
+          message: [
+            `The order was returned (${reason}).`,
+            penalty.fromPayment > 0 && `As per policy ₹${penalty.fromPayment} of your payment is not refundable.`,
+            penalty.fromPoints > 0 && `${penalty.fromPoints} Zeebac Points were deducted as per policy.`,
+            walletRefunded > 0 && `₹${walletRefunded} was refunded to your Zeebac wallet.`,
+          ].filter(Boolean).join(' '),
           referenceId: order._id,
           referenceType: 'Order',
         }).catch(() => {});
@@ -1522,7 +1509,7 @@ export const updateDeliveryOrderStatus = async (req, res) => {
 
     // ── STEP A: ARRIVED AT PICKUP STORE ──
     if (status === 'ARRIVED_AT_PICKUP') {
-      order.orderStatus = 'ARRIVED_AT_PICKUP';
+      if (!(await claimRiderStatus(order, 'ARRIVED_AT_PICKUP'))) return orderClosedResponse(res);
       await order.save();
 
       const arrivedPayload = {
@@ -1602,7 +1589,7 @@ export const updateDeliveryOrderStatus = async (req, res) => {
         fileUrl = req.body.pickupProofImage;
       }
 
-      order.orderStatus = 'OUT_FOR_DELIVERY';
+      if (!(await claimRiderStatus(order, 'OUT_FOR_DELIVERY'))) return orderClosedResponse(res);
       order.riderDetails = order.riderDetails || {};
       if (fileUrl) {
         order.riderDetails.pickupProofImage = fileUrl;
@@ -1645,7 +1632,7 @@ export const updateDeliveryOrderStatus = async (req, res) => {
 
     // ── STEP C: ARRIVED AT CUSTOMER LOCATION ──
     if (status === 'ARRIVED_AT_CUSTOMER') {
-      order.orderStatus = 'ARRIVED_AT_CUSTOMER';
+      if (!(await claimRiderStatus(order, 'ARRIVED_AT_CUSTOMER'))) return orderClosedResponse(res);
       await order.save();
 
       const arrivedCustomerPayload = {
@@ -1700,7 +1687,8 @@ export const updateDeliveryOrderStatus = async (req, res) => {
         });
       }
 
-      order.orderStatus = 'DELIVERED';
+      // Before any money moves: a cancellation that got in first must win outright.
+      if (!(await claimRiderStatus(order, 'DELIVERED'))) return orderClosedResponse(res);
       order.riderDetails.deliveredAt = new Date();
 
       // ── Coins: cashback (store coins → customer, stops at zero) + redeemed points → store. Atomic & idempotent ──

@@ -620,10 +620,20 @@ export default function OrderTrackingScreen() {
                   <span>₹{order.pointsRedeemed} Zeebac Points refunded to your wallet.</span>
                 </div>
               )}
+              {order.lateCancellationPenalty?.applied && (
+                <div className="bg-rose-50 rounded-xl p-2.5 border border-rose-200 text-[11.5px] text-rose-800 font-bold flex items-center gap-1.5">
+                  <span className="material-symbols-outlined text-[16px] text-rose-600">receipt_long</span>
+                  <span>
+                    ₹{order.lateCancellationPenalty.amount}{' '}
+                    {order.lateCancellationPenalty.basis === 'DELIVERY_CHARGE' ? 'delivery charge' : '(full order amount)'} was
+                    charged because the order was already out for delivery.
+                  </span>
+                </div>
+              )}
               {Number(order.refundedAmount) > 0 && (
                 <div className="bg-emerald-50 rounded-xl p-2.5 border border-emerald-200 text-[11.5px] text-emerald-800 font-bold flex items-center gap-1.5">
                   <span className="material-symbols-outlined text-[16px] text-emerald-600">account_balance_wallet</span>
-                  <span>₹{order.refundedAmount} you paid has been refunded to your Zeebac wallet.</span>
+                  <span>₹{order.refundedAmount} of your payment has been refunded to your Zeebac wallet.</span>
                 </div>
               )}
               <button
@@ -1194,9 +1204,10 @@ export default function OrderTrackingScreen() {
         <CancelOrderDialog
           order={order}
           onClose={() => setShowCancel(false)}
-          onCancelled={() =>
-            setOrder((prev) => (prev ? { ...prev, orderStatus: 'CANCELLED', cancelledAt: new Date().toISOString() } : prev))
-          }
+          onCancelled={() => {
+            setOrder((prev) => (prev ? { ...prev, orderStatus: 'CANCELLED', cancelledAt: new Date().toISOString() } : prev));
+            refreshOrder();
+          }}
         />
       )}
       <BottomNavBar />

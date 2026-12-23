@@ -542,10 +542,13 @@ const orderSchema = new mongoose.Schema(
       at: Date,
     },
 
-    // ── Zeebac points deducted for a COD cancel / return after Out for Delivery ──
+    // ── Charge for a cancel / return after Out for Delivery (see pointsPolicy.util.js) ──
     lateCancellationPenalty: {
       applied: { type: Boolean, default: false },
-      amount: { type: Number, default: 0 },
+      amount: { type: Number, default: 0 }, // whole charge = fromPayment + fromPoints
+      // Both unset on orders charged before the split existed: all of it was points.
+      fromPayment: Number, // kept back from the online payment
+      fromPoints: Number, // deducted from the points wallet
       basis: { type: String, enum: ['ENTIRE_ORDER', 'DELIVERY_CHARGE', null], default: null },
       stage: String, // orderStatus at the moment of cancel/return
       actor: String, // CUSTOMER | RIDER | ADMIN

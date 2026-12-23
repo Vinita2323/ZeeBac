@@ -1032,25 +1032,17 @@ describe('Cancellation window depends on the merchant type', () => {
     expect(cancelled.orderStatus).toBe('CANCELLED');
   });
 
-  it('stops a restaurant customer once the kitchen has the order', async () => {
-    const { customer, order } = await setup({ storeCategory: 'Restaurants & Cafes' });
-    order.orderStatus = 'PREPARING';
-    await order.save();
-
-    const res = makeRes();
-    await cancelOrderByCustomer(asCustomer(customer, { orderId: order.orderId }, { reason: 'Changed my mind' }), res);
-    expect(res.status).toHaveBeenCalledWith(400);
-    expect(body(res).code).toBe('STORE_ALREADY_ACCEPTED');
-  });
-
-  it('stops any customer once a rider already has the parcel', async () => {
+  it('charges once a rider has the parcel, and only if the customer agreed', async () => {
     const { customer, order } = await setup({ storeCategory: 'Groceries & Supermarkets' });
     order.orderStatus = 'OUT_FOR_DELIVERY';
+    order.deliveryCharge = 40;
+    order.paymentMethod = 'CASH';
     await order.save();
 
     const res = makeRes();
     await cancelOrderByCustomer(asCustomer(customer, { orderId: order.orderId }, { reason: 'Changed my mind' }), res);
-    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(body(res).code).toBe('CHARGE_CHANGED');
   });
 });
 

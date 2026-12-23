@@ -49,13 +49,4 @@ describe('Cancelling a paid online order', () => {
     expect(after.refundedAmount).toBe(450);
     expect(after.refunds[0].refundId).toBe('WALLET-ORD-R-1');
   });
-
-  it('keeps the payment when it is forfeited (customer refused at the door)', async () => {
-    const doc = await paidOrder();
-    const order = await Order.findById(doc._id);
-    const result = await cancelOrder({ order, cancelledBy: 'CUSTOMER', reason: 'Refused', chargeCustomer: false, finalStatus: 'FAILED_DELIVERY', refundOnline: false });
-    expect(result.walletRefunded).toBe(0);
-    const wallet = await Wallet.findOne({ ownerId: doc.customerId });
-    expect(wallet.balance).toBe(10);
-  });
 });

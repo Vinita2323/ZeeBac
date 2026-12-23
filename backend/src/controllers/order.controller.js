@@ -36,13 +36,14 @@ import { enrichOrderItems } from '../utils/orderItemEnricher.util.js';
 import { recordCompletedOrderUsage } from '../utils/orderUsage.util.js';
 import { isVendorOrdersPaused } from '../utils/orderDues.util.js';
 import { cancelOrder, CancellationError } from '../utils/orderCancellation.util.js';
-import { canCustomerCancel, customerCancellableStages } from '../utils/returnPolicy.util.js';
+import { canCustomerCancel, CUSTOMER_CANCELLABLE_STAGES } from '../utils/returnPolicy.util.js';
 import { deductOrderStock } from '../utils/orderStock.util.js';
 import { settleDeliveredOrderCoins } from '../utils/coinFlows.util.js';
 import { submitTopupRequest, TopupError } from '../utils/pointsTopup.util.js';
 import PointsTopupRequest from '../models/PointsTopupRequest.js';
 import { runInTransaction } from '../utils/sellerSettlement.util.js';
-import { computeLateCancellationPenalty, getMinRedeemablePoints, redemptionBlockedReason, LATE_CANCEL_STAGES } from '../utils/pointsPolicy.util.js';
+import { creditRiderForReturnTrip } from '../utils/riderCredit.util.js';
+import { computeLateCancellationPenalty, onlineAmountHeld, getMinRedeemablePoints, redemptionBlockedReason, LATE_CANCEL_STAGES } from '../utils/pointsPolicy.util.js';
 import { createRazorpayCheckoutOrder, applyCapturedOrderPayment, initiateOrderRefund } from '../utils/orderPayment.util.js';
 import { getRazorpayInstance, verifyRazorpaySignature } from '../utils/razorpay.util.js';
 
@@ -1398,7 +1399,7 @@ export const updateOrderStatus = async (req, res) => {
           reason: order.cancellationReason,
           cancelledBy: order.cancelledBy === 'VENDOR' ? 'Store' : 'Admin',
           refundedPoints: order.pointsRedeemed || 0,
-          pointsDeducted: order.lateCancellationPenalty?.applied ? order.lateCancellationPenalty.amount : 0,
+          pointsDeducted: order.lateCancellationPenalty?.applied ? order.lateCancellationPenalty.fromPoints : 0,
           message: `Your order #${order.orderId} was cancelled by ${order.cancelledBy === 'VENDOR' ? 'Store' : 'Admin'}: "${order.cancellationReason}"`,
         };
         getIO().to(`user_${order.customerId}`).emit('order:cancelled', cancelPayload);
@@ -2611,31 +2612,37 @@ const loadCustomerOrder = async (req) => {
   return { order };
 };
 
+const customerPointsBalance = async (customerId) => {
+  const wallet = await Wallet.findOne({ ownerId: customerId, ownerType: { $in: ['User', 'user', 'Customer', 'customer'] } }).select('balance');
+  return Math.round((wallet?.balance || 0) * 100) / 100;
+};
+
 export const getCustomerCancelPreview = async (req, res) => {
   try {
     const { order, error } = await loadCustomerOrder(req);
     if (error) return res.status(error[0]).json({ success: false, message: error[1] });
-    // Restaurants allow cancelling only before the store accepts; every other
-    // merchant allows it until a rider has the parcel.
     const vendor = await Vendor.findById(order.vendorId).select('category subCategory businessCategory storeType');
-    const closed = !canCustomerCancel(order, vendor);
-    const penalty = computeLateCancellationPenalty(order, vendor);
-    const wallet = await Wallet.findOne({ ownerId: order.customerId, ownerType: { $in: ['User', 'user', 'Customer', 'customer'] } }).select('balance');
-    const balance = Math.round((wallet?.balance || 0) * 100) / 100;
+    const charge = computeLateCancellationPenalty(order, vendor);
+    const balance = await customerPointsBalance(order.customerId);
+    const pointsRefund = order.pointsRedeemed || 0;
+    const walletRefund = Math.round((onlineAmountHeld(order) - charge.fromPayment) * 100) / 100;
     res.status(200).json({
       success: true,
       data: {
-        canCancel: !closed,
+        canCancel: canCustomerCancel(order),
         orderStatus: order.orderStatus,
-        // The stages at which this merchant still allows a cancellation, so the
-        // app can tell the customer how long they have.
-        cancellableStages: customerCancellableStages(vendor),
-        pointsDeduction: penalty.applies ? penalty.amount : 0,
-        basis: penalty.basis,
-        reason: penalty.reason,
-        pointsRefund: order.pointsRedeemed || 0,
+        cancellableStages: CUSTOMER_CANCELLABLE_STAGES,
+        // What cancelling costs in total, and where it is taken from. The app
+        // sends `charge` back as `acceptedCharge` when the customer confirms.
+        charge: charge.amount,
+        chargeFromPayment: charge.fromPayment,
+        pointsDeduction: charge.fromPoints,
+        basis: charge.basis,
+        reason: charge.reason,
+        pointsRefund,
+        walletRefund,
         currentBalance: balance,
-        balanceAfter: Math.round((balance + (order.pointsRedeemed || 0) - (penalty.applies ? penalty.amount : 0)) * 100) / 100,
+        balanceAfter: Math.round((balance + pointsRefund + walletRefund - charge.fromPoints) * 100) / 100,
       },
     });
   } catch (error) {
@@ -2694,17 +2701,14 @@ export const cancelOrderByCustomer = async (req, res) => {
     const { order, error } = await loadCustomerOrder(req);
     if (error) return res.status(error[0]).json({ success: false, message: error[1] });
 
-    // Restaurants start cooking straight away, so they stay cancel-before-accept.
-    // Every other merchant lets the customer cancel until a rider has the parcel.
-    const cancelVendor = await Vendor.findById(order.vendorId).select('category subCategory businessCategory storeType');
-    if (!canCustomerCancel(order, cancelVendor)) {
-      const isFood = customerCancellableStages(cancelVendor).length === 1;
+    // Any open order can be cancelled; after Out for Delivery it is charged.
+    if (!canCustomerCancel(order)) {
       return res.status(400).json({
         success: false,
-        code: 'STORE_ALREADY_ACCEPTED',
-        message: isFood
-          ? 'The store has already started preparing this order, so it can no longer be cancelled. Please contact support.'
-          : 'This order has already been picked up for delivery, so it can no longer be cancelled. You can raise a return once it is delivered.',
+        code: 'ALREADY_CLOSED',
+        message: order.orderStatus === 'DELIVERED'
+          ? 'This order has already been delivered. You can raise a return instead.'
+          : 'This order is already closed.',
       });
     }
     const reason = String(req.body?.reason || 'Cancelled by customer').trim().slice(0, 300);
@@ -2713,21 +2717,37 @@ export const cancelOrderByCustomer = async (req, res) => {
       cancelledBy: 'CUSTOMER',
       reason,
       chargeCustomer: true,
+      // Never charge more than the customer was shown: the rider may have left
+      // with the parcel while the dialog was open. An app that sends nothing
+      // (an old version) has shown no charge at all.
+      maxCharge: Math.max(0, Number(req.body?.acceptedCharge) || 0),
       actor: 'CUSTOMER',
       actorId: req.user.id,
     });
+    // The stage recorded inside the transaction: the rider may have left with the
+    // parcel after the order was loaded above.
+    const parcelIsOut = LATE_CANCEL_STAGES.includes(order.lateCancellationPenalty?.stage);
 
     const payload = {
       orderId: order.orderId,
       reason: order.cancellationReason,
       cancelledBy: 'Customer',
       refundedPoints: pointsRefunded,
-      pointsDeducted: penalty.applied ? penalty.amount : 0,
-      message: `Order #${order.orderId} was cancelled by the customer${reason ? `: "${reason}"` : ''}`,
+      pointsDeducted: penalty.fromPoints,
+      message: `Order #${order.orderId} was cancelled by the customer${reason ? `: "${reason}"` : ''}${parcelIsOut ? '. The parcel is coming back to the store.' : ''}`,
     };
     safeSocketEmit(`vendor_${order.vendorId}`, 'order:cancelled', payload);
     safeSocketEmit(`vendor:${order.vendorId}`, 'order:cancelled', payload);
     const riderId = order.riderDetails?.riderId;
+    if (parcelIsOut && riderId) {
+      // The cancellation is already committed, so a payout problem must not
+      // turn it into an error for the customer.
+      try {
+        await creditRiderForReturnTrip({ riderId, order, reason: 'Cancelled by customer' });
+      } catch (payErr) {
+        logger.error(`[cancelOrderByCustomer] return trip payout failed for ${order.orderId}: ${payErr.message}`);
+      }
+    }
     if (riderId) {
       safeSocketEmit(`rider_${riderId}`, 'order:cancelled', payload);
       safeSocketEmit(`rider:${riderId}`, 'order:cancelled', payload);
@@ -2737,16 +2757,26 @@ export const cancelOrderByCustomer = async (req, res) => {
     notifyOrderStatusChange({
       order,
       status: 'CANCELLED',
-      extra: { reason: order.cancellationReason, cancelledBy: 'the customer' },
+      extra: {
+        reason: parcelIsOut ? `${order.cancellationReason}. The rider is bringing the parcel back to your store.` : order.cancellationReason,
+        cancelledBy: 'the customer',
+      },
       audience: ['vendor'],
     });
 
     res.status(200).json({
       success: true,
       message: penalty.applied
-        ? `Order cancelled. ${penalty.amount} Zeebac Points were deducted because the order was already out for delivery.`
+        ? `Order cancelled. ₹${penalty.amount} was charged because the order was already out for delivery.`
         : 'Order cancelled successfully',
-      data: { order, pointsDeducted: penalty.applied ? penalty.amount : 0, pointsRefunded, walletRefunded, balanceAfter: penalty.balanceAfter },
+      data: {
+        order,
+        charge: penalty.applied ? penalty.amount : 0,
+        pointsDeducted: penalty.fromPoints,
+        pointsRefunded,
+        walletRefunded,
+        balanceAfter: await customerPointsBalance(order.customerId),
+      },
     });
   } catch (error) {
     if (error instanceof CancellationError) {

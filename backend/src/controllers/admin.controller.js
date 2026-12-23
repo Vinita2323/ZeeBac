@@ -922,7 +922,7 @@ export const getAdminUserById = async (req, res) => {
     ) / 100;
     const latePenalties = orders.filter((o) => o.lateCancellationPenalty?.applied);
     const latePenaltyAmount = Math.round(
-      latePenalties.reduce((s, o) => s + Number(o.lateCancellationPenalty?.amount || 0), 0) * 100
+      latePenalties.reduce((s, o) => s + Number(o.lateCancellationPenalty?.fromPoints ?? o.lateCancellationPenalty?.amount ?? 0), 0) * 100
     ) / 100;
 
     // Collect order-level ratings (store + rider) alongside standalone store Reviews

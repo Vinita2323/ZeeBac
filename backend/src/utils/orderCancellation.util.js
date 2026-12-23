@@ -1,17 +1,18 @@
 /**
  * Single cancellation path used by admin, store, customer and rider ("customer refused / returned").
  * In one transaction:
- *   1. late-cancellation points penalty (COD + Out for Delivery only, see pointsPolicy.util.js)
- *   2. refund of points the customer redeemed on this order
- *   3. status change + rider released
- * An online payment is refunded in full to the customer's Zeebac wallet.
+ *   1. refund of points the customer redeemed on this order
+ *   2. status change + rider released
+ *   3. refund of an online payment to the customer's Zeebac wallet, less any charge
+ *   4. the rest of the charge deducted from points
+ * The charge applies only after Out for Delivery, see pointsPolicy.util.js.
  */
 import Order from '../models/Order.js';
 import User from '../models/User.js';
 import Vendor from '../models/Vendor.js';
 import DeliveryPartner from '../models/DeliveryPartner.js';
 import { creditWallet } from './wallet.util.js';
-import { applyLateCancellationPenalty } from './pointsPolicy.util.js';
+import { applyLateCancellationPenalty, computeLateCancellationPenalty, onlineAmountHeld, LATE_CANCEL_STAGES } from './pointsPolicy.util.js';
 import { restoreOrderStock } from './orderStock.util.js';
 import { runInTransaction } from './sellerSettlement.util.js';
 import { sendNotification } from '../services/notification.service.js';
@@ -33,19 +34,19 @@ const TERMINAL = ['DELIVERED', 'CANCELLED', 'FAILED_DELIVERY'];
  * @param {import('mongoose').Document} p.order
  * @param {'CUSTOMER'|'VENDOR'|'ADMIN'|'SYSTEM'} p.cancelledBy
  * @param {string} p.reason
- * @param {boolean} p.chargeCustomer  apply the late-cancel points penalty (customer-initiated cancel/return)
+ * @param {boolean} p.chargeCustomer  apply the late-cancel charge (customer-initiated cancel/return)
  * @param {'CANCELLED'|'FAILED_DELIVERY'} [p.finalStatus]
  * @param {string} [p.actor]  label stored on the penalty (CUSTOMER / RIDER / ADMIN)
  * @param {string} [p.actorId]
- * @param {boolean} [p.refundOnline=true]  false → an online payment is forfeited (rider return after Out for Delivery)
+ * @param {number} [p.maxCharge]  the charge the customer agreed to; a higher one is refused instead of applied
  */
-export const cancelOrder = async ({ order, cancelledBy, reason, chargeCustomer, finalStatus = 'CANCELLED', actor, actorId, refundOnline = true }) => {
+export const cancelOrder = async ({ order, cancelledBy, reason, chargeCustomer, finalStatus = 'CANCELLED', actor, actorId, maxCharge }) => {
   if (TERMINAL.includes(order.orderStatus)) {
     throw new CancellationError(`Order is already ${order.orderStatus.replaceAll('_', ' ').toLowerCase()}`, 'ALREADY_CLOSED');
   }
 
-  const vendor = await Vendor.findById(order.vendorId).select('category subCategory storeName');
-  let penalty = { applied: false, amount: 0 };
+  const vendor = await Vendor.findById(order.vendorId).select('category subCategory businessCategory storeType storeName');
+  let penalty = { applied: false, amount: 0, fromPayment: 0, fromPoints: 0 };
   let pointsRefunded = 0;
   let walletRefunded = 0;
 
@@ -56,9 +57,17 @@ export const cancelOrder = async ({ order, cancelledBy, reason, chargeCustomer, 
       throw new CancellationError('Order was already closed', 'ALREADY_CLOSED');
     }
 
-    if (chargeCustomer) {
-      penalty = await applyLateCancellationPenalty({ order: fresh, vendor, session, actor: actor || cancelledBy });
+    const stage = fresh.orderStatus;
+    const parcelIsOut = LATE_CANCEL_STAGES.includes(stage);
+    const charge = chargeCustomer ? computeLateCancellationPenalty(fresh, vendor) : null;
+    if (charge && maxCharge !== undefined && charge.amount > maxCharge) {
+      throw new CancellationError(
+        `This order is now out for delivery. Cancelling it costs ₹${charge.amount}. Please check and confirm again.`,
+        'CHARGE_CHANGED',
+        409
+      );
     }
+    const heldOnline = onlineAmountHeld(fresh);
 
     if (fresh.pointsRedeemed > 0) {
       const customer = await User.findById(fresh.customerId).select('zeebacId').session(session || null);
@@ -76,12 +85,11 @@ export const cancelOrder = async ({ order, cancelledBy, reason, chargeCustomer, 
       pointsRefunded = fresh.pointsRedeemed;
     }
 
-    const isOnlinePaid = fresh.razorpay?.status === 'CAPTURED' && fresh.paymentStatus === 'PAID';
-    if (isOnlinePaid && !refundOnline) {
-      // Client rule: online-paid order the customer did not take → full amount forfeited, no refund.
+    if (charge?.fromPayment > 0) {
+      // The part of the online payment kept back as the charge.
       fresh.paymentForfeited = {
         forfeited: true,
-        amount: Number(fresh.razorpay.amountPaid || fresh.finalPayableAmount || 0),
+        amount: charge.fromPayment,
         reason: String(reason || '').trim(),
         at: new Date(),
       };
@@ -104,7 +112,7 @@ export const cancelOrder = async ({ order, cancelledBy, reason, chargeCustomer, 
         .session(session || null);
       if (rider) {
         if (finalStatus === 'CANCELLED') {
-          notifyRider({ riderId: rider._id, type: 'rider_order', title: `Order #${fresh.orderId} cancelled`, message: `${fresh.cancellationReason || 'The order was cancelled'}. You are free to take the next order.`, referenceId: fresh._id, referenceType: 'Order' });
+          notifyRider({ riderId: rider._id, type: 'rider_order', title: `Order #${fresh.orderId} cancelled`, message: `${fresh.cancellationReason || 'The order was cancelled'}. ${parcelIsOut ? 'Please bring the parcel back to the store.' : 'You are free to take the next order.'}`, referenceId: fresh._id, referenceType: 'Order' });
         }
         await DeliveryPartner.updateOne(
           { _id: rider._id, activeOrderId: fresh._id },
@@ -114,14 +122,10 @@ export const cancelOrder = async ({ order, cancelledBy, reason, chargeCustomer, 
       }
     }
 
-    // Online-paid order → the full amount paid goes back to the customer's
-    // Zeebac wallet straight away (₹1 = 1 point), unless it was forfeited.
-    if (isOnlinePaid && refundOnline) {
-      const paid = Number(fresh.razorpay.amountPaid || fresh.finalPayableAmount || 0);
-      const alreadyRefunded =
-        Number(fresh.refundedAmount || 0) +
-        (fresh.refunds || []).filter((r) => r.status === 'PENDING').reduce((sum, r) => sum + Number(r.amount || 0), 0);
-      const amount = Math.round((paid - alreadyRefunded) * 100) / 100;
+    // Online-paid order → what was paid goes back to the customer's Zeebac
+    // wallet straight away (₹1 = 1 point), less any charge kept back.
+    if (heldOnline > 0) {
+      const amount = Math.round((heldOnline - (charge?.fromPayment || 0)) * 100) / 100;
       if (amount > 0) {
         const customer = await User.findById(fresh.customerId).select('zeebacId').session(session || null);
         await creditWallet({
@@ -150,6 +154,12 @@ export const cancelOrder = async ({ order, cancelledBy, reason, chargeCustomer, 
         await fresh.save(session ? { session } : {});
         walletRefunded = amount;
       }
+    }
+
+    // Last, so the wallet history shows the refunds before the deduction.
+    if (charge) {
+      penalty = await applyLateCancellationPenalty({ order: fresh, charge, stage, session, actor: actor || cancelledBy });
+      await fresh.save(session ? { session } : {});
     }
 
     // Copy the committed state onto the caller's document.

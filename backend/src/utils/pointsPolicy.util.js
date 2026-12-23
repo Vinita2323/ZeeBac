@@ -1,12 +1,15 @@
 /**
- * Zeebac Points – cancellation penalty & redemption rules.
+ * Zeebac Points – cancellation charge & redemption rules.
  *
- * 1. COD delivery order returned by the rider AFTER it is Out for Delivery (customer not
- *    answering, not found, not available, refused): the full order amount (totalAmount) is
- *    deducted as points. Customers themselves can only cancel before the store accepts.
- *    Before Out for Delivery → no deduction.
- * 2. If the customer does not have enough points the balance goes negative (e.g. 0 → -100).
- * 3. A customer can redeem points only when their balance is at least the minimum (default 100).
+ * 1. Cancelling before Out for Delivery is free for every store type.
+ * 2. After Out for Delivery (customer cancels in the app, or the rider returns the order
+ *    because the customer is unavailable / refused):
+ *      restaurant / instant food → the full order amount
+ *      every other store         → the order's delivery charge only (nothing if delivery was free)
+ * 3. The charge is kept back from an online payment first; anything the payment does not cover
+ *    (COD, or an order part-paid with points) is deducted from the points wallet.
+ * 4. If the customer does not have enough points the balance goes negative (e.g. 200 - 500 = -300).
+ * 5. A customer can redeem points only when their balance is at least the minimum (default 100).
  */
 import Wallet from '../models/Wallet.js';
 import WalletTransaction from '../models/WalletTransaction.js';
@@ -29,79 +32,110 @@ export const isRestaurantVendor = (vendor) => {
 export const isCodDeliveryOrder = (order) =>
   order?.fulfillmentType === 'delivery' && ['CASH', 'COD', 'Cash'].includes(order?.paymentMethod);
 
+export const isOnlinePaidOrder = (order) => order?.razorpay?.status === 'CAPTURED' && order?.paymentStatus === 'PAID';
+
+/** Online money still held for this order, i.e. not already refunded or being refunded. */
+export const onlineAmountHeld = (order) => {
+  if (!isOnlinePaidOrder(order)) return 0;
+  const paid = Number(order.razorpay.amountPaid || order.finalPayableAmount || 0);
+  const pending = (order.refunds || []).filter((r) => r.status === 'PENDING').reduce((sum, r) => sum + Number(r.amount || 0), 0);
+  return Math.max(0, r2(paid - Number(order.refundedAmount || 0) - pending));
+};
+
 /**
- * What a cancel/return would cost the customer right now (pure, no DB writes).
- * @returns {{ applies: boolean, amount: number, basis: 'ENTIRE_ORDER'|'DELIVERY_CHARGE'|null, reason: string }}
+ * The whole bill: points used + money payable. `totalAmount` is NOT the bill on orders placed
+ * from the cart; it holds the item total without delivery, packaging, fees and tax.
+ */
+const fullBillAmount = (order) =>
+  r2(Number(order.finalPayableAmount || 0) + Number(order.pointsRedeemed || 0)) || r2(order.totalAmount);
+
+/**
+ * What a cancel/return would cost the customer right now (pure, no DB writes), and where it is taken from.
+ * @returns {{ applies: boolean, amount: number, fromPayment: number, fromPoints: number,
+ *             basis: 'ENTIRE_ORDER'|'DELIVERY_CHARGE'|null, reason: string }}
  */
 export const computeLateCancellationPenalty = (order, vendor) => {
-  if (!isCodDeliveryOrder(order)) return { applies: false, amount: 0, basis: null, reason: 'Not a cash-on-delivery delivery order' };
+  const none = (reason, basis = null) => ({ applies: false, amount: 0, fromPayment: 0, fromPoints: 0, basis, reason });
+  if (order?.fulfillmentType !== 'delivery') return none('Not a delivery order');
   if (!LATE_CANCEL_STAGES.includes(order.orderStatus)) {
-    return { applies: false, amount: 0, basis: null, reason: 'Order is not out for delivery yet — no points deducted' };
+    return none('Order is not out for delivery yet, so cancelling is free');
   }
-  // Client decision (28 Nov 2026): the full order amount is deducted for every store type.
-  const amount = r2(order.totalAmount);
+  const paidByPoints = Number(order.pointsRedeemed || 0) > 0 && r2(order.finalPayableAmount) === 0;
+  if (!isCodDeliveryOrder(order) && !isOnlinePaidOrder(order) && !paidByPoints) {
+    return none('No cash-on-delivery, online or points payment to charge against');
+  }
+
+  const isFood = isRestaurantVendor(vendor);
+  const basis = isFood ? 'ENTIRE_ORDER' : 'DELIVERY_CHARGE';
+  const amount = isFood ? fullBillAmount(order) : r2(order.deliveryCharge);
+  if (!(amount > 0)) return none('Delivery was free on this order, so nothing is charged', basis);
+
+  const fromPayment = Math.min(amount, onlineAmountHeld(order));
   return {
-    applies: amount > 0,
+    applies: true,
     amount,
-    basis: 'ENTIRE_ORDER',
-    reason: 'Order returned after Out for Delivery (customer unavailable / refused) — full order amount deducted as points',
+    fromPayment,
+    fromPoints: r2(amount - fromPayment),
+    basis,
+    reason: isFood
+      ? 'Food order closed after Out for Delivery: full order amount charged'
+      : 'Order closed after Out for Delivery: delivery charge collected',
   };
 };
 
 /**
- * Deducts the late-cancellation penalty from the customer's points. Balance may go negative.
+ * Records the charge on the order and deducts its points part from the wallet. Balance may go negative.
  * Idempotent per order (order.lateCancellationPenalty.applied + unique WalletTransaction key).
  * Mutates order.lateCancellationPenalty — caller saves the order (same session).
- * Must be called BEFORE orderStatus is changed to CANCELLED / FAILED_DELIVERY.
+ * @param {object} p.charge  result of computeLateCancellationPenalty, taken BEFORE the status changed
+ * @param {string} p.stage   orderStatus at that moment
  */
-export const applyLateCancellationPenalty = async ({ order, vendor, session = null, actor = 'CUSTOMER' }) => {
-  if (order.lateCancellationPenalty?.applied) return { applied: false, duplicate: true, amount: order.lateCancellationPenalty.amount };
-  const p = computeLateCancellationPenalty(order, vendor);
-  const stage = order.orderStatus;
-  if (!p.applies) {
-    order.lateCancellationPenalty = { applied: false, amount: 0, basis: p.basis, stage, reason: p.reason };
-    return { applied: false, amount: 0, reason: p.reason };
+export const applyLateCancellationPenalty = async ({ order, charge, stage, session = null, actor = 'CUSTOMER' }) => {
+  if (order.lateCancellationPenalty?.applied) {
+    return { applied: false, duplicate: true, amount: 0, fromPayment: 0, fromPoints: 0 };
+  }
+  const { applies, ...details } = charge;
+  if (!applies) {
+    order.lateCancellationPenalty = { ...details, applied: false, stage };
+    return { ...details, applied: false };
   }
 
-  const opts = session ? { session } : {};
-  const customer = await User.findById(order.customerId).select('zeebacId').session(session || null);
-  const ownerType = { $in: ['User', 'user', 'Customer', 'customer'] };
-  // Upsert without any welcome balance: a missing wallet starts at 0 and goes to -amount.
-  const wallet = await Wallet.findOneAndUpdate(
-    { ownerId: order.customerId, ownerType },
-    { $inc: { balance: -p.amount }, $setOnInsert: { ownerType: 'User', ownerZeebacId: customer?.zeebacId || 'USER' } },
-    { ...opts, upsert: true, new: true }
-  );
-  await WalletTransaction.create(
-    [
-      {
-        walletId: wallet._id,
-        ownerId: order.customerId,
-        ownerType: 'User',
-        type: 'debit',
-        category: 'cancellation_penalty',
-        amount: p.amount,
-        balanceAfter: r2(wallet.balance),
-        referenceId: order._id,
-        referenceType: 'Order',
-        description: `${p.amount} points deducted: Order ${order.orderId} returned after Out for Delivery (full order amount)`,
-        idempotencyKey: `LATE_CANCEL_PENALTY:${order._id}`,
-      },
-    ],
-    opts
-  );
+  let balanceAfter;
+  if (charge.fromPoints > 0) {
+    const opts = session ? { session } : {};
+    const customer = await User.findById(order.customerId).select('zeebacId').session(session || null);
+    const ownerType = { $in: ['User', 'user', 'Customer', 'customer'] };
+    // Upsert without any welcome balance: a missing wallet starts at 0 and goes to -amount.
+    const wallet = await Wallet.findOneAndUpdate(
+      { ownerId: order.customerId, ownerType },
+      { $inc: { balance: -charge.fromPoints }, $setOnInsert: { ownerType: 'User', ownerZeebacId: customer?.zeebacId || 'USER' } },
+      { ...opts, upsert: true, new: true }
+    );
+    balanceAfter = r2(wallet.balance);
+    await WalletTransaction.create(
+      [
+        {
+          walletId: wallet._id,
+          ownerId: order.customerId,
+          ownerType: 'User',
+          type: 'debit',
+          category: 'cancellation_penalty',
+          amount: charge.fromPoints,
+          balanceAfter,
+          referenceId: order._id,
+          referenceType: 'Order',
+          description: `${charge.fromPoints} points deducted: Order ${order.orderId} closed after Out for Delivery (${
+            charge.basis === 'ENTIRE_ORDER' ? 'full order amount' : 'delivery charge'
+          })`,
+          idempotencyKey: `LATE_CANCEL_PENALTY:${order._id}`,
+        },
+      ],
+      opts
+    );
+  }
 
-  order.lateCancellationPenalty = {
-    applied: true,
-    amount: p.amount,
-    basis: p.basis,
-    stage,
-    actor,
-    reason: p.reason,
-    appliedAt: new Date(),
-    balanceAfter: r2(wallet.balance),
-  };
-  return { applied: true, amount: p.amount, basis: p.basis, balanceAfter: r2(wallet.balance) };
+  order.lateCancellationPenalty = { ...details, applied: true, stage, actor, appliedAt: new Date(), balanceAfter };
+  return { ...details, applied: true };
 };
 
 // ─── Minimum redemption ─────────────────────────────────────────────────────

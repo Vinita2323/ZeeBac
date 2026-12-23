@@ -1500,7 +1500,8 @@ export const OrderAPI = {
     return res.data;
   },
   getCancelPreview: async (orderId) => (await apiClient.get(`/orders/${orderId}/cancel-preview`)).data,
-  cancelOrder: async (orderId, reason) => (await apiClient.post(`/orders/${orderId}/cancel`, { reason })).data,
+  cancelOrder: async (orderId, reason, acceptedCharge = 0) =>
+    (await apiClient.post(`/orders/${orderId}/cancel`, { reason, acceptedCharge })).data,
 
   // ── Returns ──
   // Customer
