@@ -265,8 +265,8 @@ export default function ExploreScreen() {
               >
                 <span className="material-symbols-outlined text-[24px]">arrow_back</span>
               </button>
-              <h1 className="font-display font-black text-[22px] text-slate-900 tracking-tight leading-none">
-                {t('Zeebac Shops')}
+              <h1 className="font-display font-black text-[22px] text-slate-900 tracking-tight leading-none whitespace-nowrap">
+                Zee<span className="text-primary">Bac</span> {t('Shops')}
               </h1>
             </div>
 
