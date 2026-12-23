@@ -178,13 +178,11 @@ export default function WishlistScreen() {
                     <h3 className="font-bold text-[13px] sm:text-[13.5px] text-slate-900 leading-snug line-clamp-2 min-h-[36px]">
                       {product.name}
                     </h3>
-                    {product.ratingCount > 0 && (
-                      <p className="flex items-center gap-1 text-[11px] font-bold text-slate-700">
-                        <span className="material-symbols-outlined text-amber-400 text-[14px]" style={{ fontVariationSettings: "'FILL' 1" }}>star</span>
-                        {Number(product.ratingAvg).toFixed(1)}
-                        <span className="text-slate-400 font-medium">({product.ratingCount})</span>
-                      </p>
-                    )}
+                    <p className="flex items-center gap-1 text-[11px] font-bold text-slate-700">
+                      <span className="material-symbols-outlined text-amber-400 text-[14px]" style={{ fontVariationSettings: "'FILL' 1" }}>star</span>
+                      {(Number(product.ratingAvg) || 0).toFixed(1)}
+                      <span className="text-slate-400 font-medium">({product.ratingCount || 0})</span>
+                    </p>
                     <div className="flex items-baseline gap-1.5 pt-0.5">
                       {product.hasOptions && <span className="text-[11px] font-bold text-slate-500">{t('from')}</span>}
                       <span className="font-black text-[15.5px] text-slate-900">₹{fmt(price)}</span>
