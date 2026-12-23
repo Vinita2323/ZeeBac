@@ -10,6 +10,7 @@ import PermissionPrimerModal, { LocationPreview } from '../../../components/comm
 import { hasSeenPrimer, markPrimerSeen, usePrimerGate, usePrimerSlot, PRIMER_PRIORITY } from '../../../utils/permissionPrimer.util';
 import useLanguageStore from '../../../store/useLanguageStore';
 import { getSocket } from '../../../services/socket';
+import { isWaitingForStoreToConfirm } from '../../../utils/orderBill';
 
 const UNPAID_METHODS = ['ONLINE', 'RAZORPAY', 'UPI', 'UPI_INTENT'];
 const TERMINAL_STATUSES = ['DELIVERED', 'CANCELLED', 'FAILED_DELIVERY'];
@@ -26,7 +27,9 @@ const RECENT_WINDOW_MS = 2 * 60 * 60 * 1000;
 const isOrderAwaitingPayment = (order) =>
   !TERMINAL_STATUSES.includes(order?.orderStatus) &&
   UNPAID_METHODS.includes(order?.paymentMethod) &&
-  order?.paymentStatus !== 'PAID';
+  order?.paymentStatus !== 'PAID' &&
+  // UTR sent: nothing left for the customer to pay, the store is checking.
+  !isWaitingForStoreToConfirm(order);
 
 /**
  * The order worth showing in the home banner.
@@ -446,6 +449,8 @@ export default function HomeScreen() {
                   }`}>
                     {isAwaitingPayment
                       ? 'Checkout Incomplete'
+                      : isWaitingForStoreToConfirm(activeOrder)
+                      ? 'Payment Sent'
                       : activeOrder.orderStatus === 'READY_FOR_PICKUP'
                       ? (activeOrder.fulfillmentType === 'pickup' ? 'Ready at Counter' : 'Ready for Pickup')
                       : activeOrder.orderStatus === 'OUT_FOR_DELIVERY' || activeOrder.orderStatus === 'PICKED_UP'

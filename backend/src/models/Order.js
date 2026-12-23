@@ -327,6 +327,12 @@ const orderSchema = new mongoose.Schema(
       upiUri: String,
       utr: { type: String, index: true },
       paidAt: Date,
+      // Store pickup: the customer says they paid. It only becomes `utr` and a
+      // PAID order once the store confirms the money reached its account.
+      submittedUtr: { type: String, index: true },
+      submittedAt: Date,
+      // Last time the store said this payment had not arrived.
+      notReceivedAt: Date,
     },
 
     // Admin platform / convenience fee (set by admin, goes to admin)

@@ -1064,12 +1064,12 @@ export default function CartScreen() {
     }
   };
 
-  // Verify UPI Payment with 12-digit UTR
+  // Send the 12-digit UTR to the store, which confirms the money before the order is paid
   const handleVerifyUpiPayment = async () => {
     if (!upiIntentData?.orderId || isVerifyingUpi) return;
     const cleanUtr = utrInput.trim();
 
-    if (cleanUtr && !/^\d{12}$/.test(cleanUtr)) {
+    if (!/^\d{12}$/.test(cleanUtr)) {
       alert('Please enter a valid 12-digit UPI Reference ID (UTR)');
       return;
     }
@@ -1080,35 +1080,15 @@ export default function CartScreen() {
       if (res.success && res.data?.order) {
         clearCart();
         setUpiIntentData(null);
-        navigateToOrderTracking(res.data.order);
+        // Straight to the order page, which shows "waiting for the store". The
+        // "Order Placed!" screen would be wrong until the store confirms.
+        navigate(`/orders/${res.data.order.orderId}`, { replace: true, state: { initialOrder: res.data.order } });
       } else {
-        alert(res.message || 'Payment verification failed');
+        alert(res.message || 'Could not send the UTR. Please try again.');
       }
     } catch (err) {
       console.error('Verification error', err);
-      alert(err.response?.data?.message || 'Could not verify UPI payment. Please check UTR number.');
-    } finally {
-      setIsVerifyingUpi(false);
-    }
-  };
-
-  // 1-Click Dummy Test Payment for development & manual testing
-  const handleDummyTestPay = async () => {
-    if (!upiIntentData?.orderId || isVerifyingUpi) return;
-    const dummyUtr = '9' + Date.now().toString().slice(-11);
-    setUtrInput(dummyUtr);
-    setIsVerifyingUpi(true);
-    try {
-      const res = await OrderAPI.verifyOrderUpi(upiIntentData.orderId, dummyUtr);
-      if (res.success && res.data?.order) {
-        clearCart();
-        setUpiIntentData(null);
-        navigateToOrderTracking(res.data.order);
-      } else {
-        alert(res.message || 'Payment verification failed');
-      }
-    } catch (err) {
-      alert(err.response?.data?.message || 'Could not verify test payment.');
+      alert(err.response?.data?.message || 'Could not send the UTR. Please check the number.');
     } finally {
       setIsVerifyingUpi(false);
     }
@@ -2727,7 +2707,7 @@ export default function CartScreen() {
                   Payment done? Enter 12-Digit UPI UTR / Ref No:
                 </p>
                 <p className="text-[10.5px] text-slate-500">
-                  Found on your payment success receipt in Google Pay / PhonePe / Paytm.
+                  Found on your receipt in Google Pay / PhonePe / Paytm. The store confirms the payment, then accepts your order.
                 </p>
               </div>
 
@@ -2743,23 +2723,13 @@ export default function CartScreen() {
 
                 <button
                   onClick={handleVerifyUpiPayment}
-                  disabled={isVerifyingUpi || !utrInput.trim()}
+                  disabled={isVerifyingUpi || utrInput.length !== 12}
                   className="px-4 h-10 rounded-xl btn-primary-gradient text-white font-bold text-[12px] shrink-0 active:scale-95 transition-all shadow-xs disabled:opacity-50 cursor-pointer"
                 >
-                  {isVerifyingUpi ? 'Verifying...' : 'Verify'}
+                  {isVerifyingUpi ? 'Sending...' : 'Submit'}
                 </button>
               </div>
 
-              {/* One-Tap Test Dummy Payment Button for Manual E2E Testing */}
-              <button
-                type="button"
-                onClick={handleDummyTestPay}
-                disabled={isVerifyingUpi}
-                className="w-full py-2 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-              >
-                <span className="material-symbols-outlined text-[15px] text-amber-600">bolt</span>
-                <span>Test Mode: 1-Click Dummy Payment & Verify</span>
-              </button>
             </div>
           </div>
         </div>

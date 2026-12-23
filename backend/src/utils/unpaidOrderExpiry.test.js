@@ -69,6 +69,21 @@ describe('Abandoned checkout cleanup', () => {
     expect((await Order.findById(stale._id)).orderStatus).toBe('CANCELLED');
   });
 
+  it('keeps a pickup order whose UTR is waiting for the store, and gives a fresh window after "not received"', async () => {
+    const set = (id, upiDetails) => Order.collection.updateOne({ _id: id }, { $set: { upiDetails } });
+    const waiting = await makeOrder({ ageMinutes: 90, paymentMethod: 'UPI_INTENT' });
+    const justRefused = await makeOrder({ ageMinutes: 90, paymentMethod: 'UPI_INTENT' });
+    const longRefused = await makeOrder({ ageMinutes: 90, paymentMethod: 'UPI_INTENT' });
+    await set(waiting._id, { submittedUtr: '123456789012' });
+    await set(justRefused._id, { notReceivedAt: new Date(Date.now() - 5 * 60000) });
+    await set(longRefused._id, { notReceivedAt: new Date(Date.now() - 45 * 60000) });
+
+    await expireUnpaidOrders();
+    expect((await Order.findById(waiting._id)).orderStatus).toBe('PLACED');
+    expect((await Order.findById(justRefused._id)).orderStatus).toBe('PLACED');
+    expect((await Order.findById(longRefused._id)).orderStatus).toBe('CANCELLED');
+  });
+
   it('refunds points that were redeemed at checkout', async () => {
     const stale = await makeOrder({ ageMinutes: 45, pointsRedeemed: 40 });
     await expireUnpaidOrders();

@@ -655,15 +655,6 @@ export default function ReturnRequestModal({ order, onClose, onCreated }) {
                     <p className="text-[11.5px] text-slate-600 leading-snug">
                       {formatStoreAddress(eligibility.returnLocation) || 'Address not on file'}
                     </p>
-                    {eligibility.returnLocation.phone && (
-                      <a
-                        href={`tel:${eligibility.returnLocation.phone}`}
-                        className="text-[11.5px] font-bold text-purple-700 mt-1 inline-flex items-center gap-1"
-                      >
-                        <span className="material-symbols-outlined text-[14px]">call</span>
-                        <span>{eligibility.returnLocation.phone}</span>
-                      </a>
-                    )}
                     {eligibility.returnLocation.hours && (
                       <p className="text-[11px] text-slate-500 mt-0.5">
                         Open {eligibility.returnLocation.hours}

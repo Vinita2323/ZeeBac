@@ -22,14 +22,21 @@ export const UNPAID_ORDER_TTL_MINUTES = Number(process.env.UNPAID_ORDER_TTL_MINU
 const UNPAID_METHODS = ['ONLINE', 'RAZORPAY', 'UPI', 'UPI_INTENT'];
 
 /** Orders waiting on a payment that was started but never completed. */
-export const findExpiredUnpaidOrders = (now = Date.now(), ttlMinutes = UNPAID_ORDER_TTL_MINUTES) =>
-  Order.find({
+export const findExpiredUnpaidOrders = (now = Date.now(), ttlMinutes = UNPAID_ORDER_TTL_MINUTES) => {
+  const cutoff = new Date(now - ttlMinutes * 60 * 1000);
+  return Order.find({
     paymentStatus: 'PENDING',
     paymentMethod: { $in: UNPAID_METHODS },
     orderStatus: 'PLACED',
     'razorpay.status': { $ne: 'CAPTURED' },
-    createdAt: { $lt: new Date(now - ttlMinutes * 60 * 1000) },
+    createdAt: { $lt: cutoff },
+    // The customer says they paid the store and the store has yet to answer:
+    // cancelling now could drop an order that really was paid for.
+    'upiDetails.submittedUtr': { $in: [null, ''] },
+    // The store said "not received": give the customer a full window to fix it.
+    $or: [{ 'upiDetails.notReceivedAt': null }, { 'upiDetails.notReceivedAt': { $lt: cutoff } }],
   }).limit(200);
+};
 
 export const expireUnpaidOrders = async ({ now = Date.now(), ttlMinutes = UNPAID_ORDER_TTL_MINUTES } = {}) => {
   const stale = await findExpiredUnpaidOrders(now, ttlMinutes);

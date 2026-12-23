@@ -5,6 +5,8 @@ import { VendorAPI, OrderAPI } from '../../../services/api';
 import ReturnManagementBoard from '../../../components/common/ReturnManagementBoard';
 import { getReturnStatusMeta, shouldShowReturnStatusOnOrderCard } from '../../../utils/returnStatus';
 import { getSocket } from '../../../services/socket';
+import UpiPaymentConfirm from '../../../components/vendor/UpiPaymentConfirm';
+import { isStoreUpiUnconfirmed } from '../../../utils/orderBill';
 import useLanguageStore from '../../../store/useLanguageStore';
 import {
   playNotificationChime,
@@ -128,8 +130,14 @@ export default function RequestsPage() {
 
       const handleOrderPaid = (data) => {
         setOrders((prev) =>
-          prev.map((o) => (o.orderId === data.orderId ? { ...o, paymentStatus: 'PAID', orderStatus: 'CONFIRMED' } : o))
+          prev.map((o) => (o.orderId === data.orderId ? { ...o, paymentStatus: 'PAID', orderStatus: data.orderStatus || o.orderStatus } : o))
         );
+      };
+
+      // "Not received" (this or another device): it is the customer's turn again,
+      // so the order leaves the store's list until they send a new UTR.
+      const handlePaymentNotReceived = (data) => {
+        setOrders((prev) => prev.filter((o) => o.orderId !== data?.orderId));
       };
 
       const handleRiderAssigned = (data) => {
@@ -290,6 +298,7 @@ export default function RequestsPage() {
 
       socket.on('order:new', handleNewOrder);
       socket.on('order:paid', handleOrderPaid);
+      socket.on('order:payment_not_received', handlePaymentNotReceived);
       socket.on('order:rider_assigned', handleRiderAssigned);
       socket.on('order:status_update', handleLiveOrderStatusUpdate);
       socket.on('delivery:rider_arrived_store', handleRiderArrivedStore);
@@ -303,6 +312,7 @@ export default function RequestsPage() {
       return () => {
         socket.off('order:new', handleNewOrder);
         socket.off('order:paid', handleOrderPaid);
+        socket.off('order:payment_not_received', handlePaymentNotReceived);
         socket.off('order:rider_assigned', handleRiderAssigned);
         socket.off('order:status_update', handleLiveOrderStatusUpdate);
         socket.off('delivery:rider_arrived_store', handleRiderArrivedStore);
@@ -315,6 +325,15 @@ export default function RequestsPage() {
       };
     }
   }, []);
+
+  // The store answered a customer's UPI payment from the list.
+  const handleUpiAnswered = (updated) => {
+    setOrders((prev) =>
+      updated.paymentStatus === 'PAID'
+        ? prev.map((o) => (o.orderId === updated.orderId ? { ...o, paymentStatus: 'PAID' } : o))
+        : prev.filter((o) => o.orderId !== updated.orderId)
+    );
+  };
 
   // ── Vendor Order Actions (Accept, Prepare, Deliver) ──
   // `extra` lets callers send additional fields (e.g. the customer's pickup code).
@@ -437,12 +456,17 @@ export default function RequestsPage() {
               type="button"
               onClick={() => {
                 stopOrderRing();
+                // Money first: an unconfirmed UPI payment is answered on the order page.
+                if (isStoreUpiUnconfirmed(ringingOrder)) {
+                  navigate(`/vendor/orders/${ringingOrder.orderId}`, { state: { initialOrder: ringingOrder } });
+                  return;
+                }
                 setPrepModalOrder(ringingOrder);
                 setSelectedPrepMinutes(ringingOrder.estimatedPrepTime || 15);
               }}
               className="px-3 py-1.5 rounded-xl bg-white text-rose-700 hover:bg-amber-50 font-black text-xs shadow-md cursor-pointer active:scale-95"
             >
-              Accept ⏱️
+              {isStoreUpiUnconfirmed(ringingOrder) ? 'Check payment' : 'Accept ⏱️'}
             </button>
           </div>
         </div>
@@ -706,10 +730,12 @@ export default function RequestsPage() {
                       </div>
                     )}
 
+                    {isStoreUpiUnconfirmed(order) && <UpiPaymentConfirm order={order} onUpdated={handleUpiAnswered} />}
+
                     {/* Actions — terminal orders need none */}
                     {!isTerminal && (
                       <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
-                        {st === 'PLACED' && (
+                        {st === 'PLACED' && !isStoreUpiUnconfirmed(order) && (
                           <button
                             type="button"
                             disabled={isProcessing}
@@ -972,7 +998,12 @@ export default function RequestsPage() {
                             className="py-3 px-4 align-middle text-right whitespace-nowrap"
                           >
                             <div className="inline-flex items-center gap-1.5 justify-end">
-                              {order.orderStatus === 'PLACED' && (
+                              {isStoreUpiUnconfirmed(order) && (
+                                <div className="w-[270px]">
+                                  <UpiPaymentConfirm order={order} onUpdated={handleUpiAnswered} />
+                                </div>
+                              )}
+                              {order.orderStatus === 'PLACED' && !isStoreUpiUnconfirmed(order) && (
                                 <button
                                   type="button"
                                   disabled={isProcessing}

@@ -18,8 +18,9 @@ const UNPAID_METHODS = ['ONLINE', 'RAZORPAY', 'UPI', 'UPI_INTENT'];
 const isAwaitingPayment = (order) =>
   UNPAID_METHODS.includes(order?.paymentMethod) &&
   order?.paymentStatus !== 'PAID' &&
+  !isWaitingForStoreToConfirm(order) &&
   !['DELIVERED', 'CANCELLED'].includes(order?.orderStatus);
-import { getOrderCashback, getOrderStore } from '../../../utils/orderBill';
+import { getOrderCashback, getOrderStore, isWaitingForStoreToConfirm } from '../../../utils/orderBill';
 import { getSocket } from '../../../services/socket';
 import {
   playNotificationChime,
@@ -642,7 +643,7 @@ export default function OnlineOrdersSubView({ onBack, t = (k, d) => d || k }) {
               if (order.orderStatus === 'PLACED') {
                 statusBadgeClass = 'bg-amber-50 text-amber-800 border-amber-200';
                 statusIcon = 'hourglass_top';
-                statusText = 'Waiting for Store';
+                statusText = isWaitingForStoreToConfirm(order) ? 'Store Checking Payment' : 'Waiting for Store';
               } else if (order.orderStatus === 'CONFIRMED' || order.orderStatus === 'PREPARING') {
                 statusBadgeClass = 'bg-purple-50 text-purple-800 border-purple-200';
                 statusIcon = 'soup_kitchen';

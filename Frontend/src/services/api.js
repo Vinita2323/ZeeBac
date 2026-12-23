@@ -1491,6 +1491,9 @@ export const OrderAPI = {
     const res = await apiClient.post(`/orders/${orderId}/verify-upi`, { utr });
     return res.data;
   },
+  // Store: did the UPI payment the customer reported arrive?
+  answerUpiPayment: async (orderId, received) =>
+    (await apiClient.post(`/orders/${orderId}/upi-payment`, { received })).data,
   getMyOrders: async (params = {}) => {
     const res = await apiClient.get('/orders/my-orders', { params });
     return res.data;

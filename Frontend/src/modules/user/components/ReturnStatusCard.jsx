@@ -364,15 +364,6 @@ export default function ReturnStatusCard({ returnRequest, order, onRefresh }) {
                 <span>Get Directions</span>
               </a>
             )}
-            {returnRequest?.returnLocation?.phone && (
-              <a
-                href={`tel:${returnRequest.returnLocation.phone}`}
-                className="flex-1 py-2 rounded-xl bg-white border border-purple-200 text-purple-700 font-bold text-[11.5px] flex items-center justify-center gap-1"
-              >
-                <span className="material-symbols-outlined text-[15px]">call</span>
-                <span>Call Store</span>
-              </a>
-            )}
           </div>
         </div>
       )}

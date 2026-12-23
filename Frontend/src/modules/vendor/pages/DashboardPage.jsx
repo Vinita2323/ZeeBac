@@ -12,6 +12,8 @@ import VendorPayLaterModal from '../components/VendorPayLaterModal';
 import B2BRepurchaseModal from '../components/B2BRepurchaseModal';
 import SalesAnalyticsModal from '../components/SalesAnalyticsModal';
 import { getSocket } from '../../../services/socket';
+import UpiPaymentConfirm from '../../../components/vendor/UpiPaymentConfirm';
+import { isStoreUpiUnconfirmed } from '../../../utils/orderBill';
 import useLanguageStore from '../../../store/useLanguageStore';
 import { formatOrderTime, playStoreNewOrderAlarm, playRiderDeclinedTone } from '../../../utils/voiceUtils';
 import { isManufacturerOrWholesaler } from '../../../utils/vendorSectorUtils';
@@ -191,8 +193,12 @@ export default function DashboardPage() {
 
     const handleOrderPaid = (data) => {
       setDashboardOrders(prev =>
-        prev.map(o => (o.orderId === data.orderId ? { ...o, paymentStatus: 'PAID', orderStatus: 'CONFIRMED' } : o))
+        prev.map(o => (o.orderId === data.orderId ? { ...o, paymentStatus: 'PAID', orderStatus: data.orderStatus || o.orderStatus } : o))
       );
+    };
+
+    const handlePaymentNotReceived = (data) => {
+      setDashboardOrders(prev => prev.filter(o => o.orderId !== data?.orderId));
     };
 
     const handleStatusUpdate = (data) => {
@@ -292,6 +298,7 @@ export default function DashboardPage() {
 
     socket.on('order:new', handleNewOrder);
     socket.on('order:paid', handleOrderPaid);
+    socket.on('order:payment_not_received', handlePaymentNotReceived);
     socket.on('order:status_update', handleStatusUpdate);
     socket.on('order:rider_assigned', handleRiderAssigned);
     socket.on('delivery:rider_declined', handleRiderDeclined);
@@ -303,6 +310,7 @@ export default function DashboardPage() {
     return () => {
       socket.off('order:new', handleNewOrder);
       socket.off('order:paid', handleOrderPaid);
+      socket.off('order:payment_not_received', handlePaymentNotReceived);
       socket.off('order:status_update', handleStatusUpdate);
       socket.off('order:rider_assigned', handleRiderAssigned);
       socket.off('delivery:rider_declined', handleRiderDeclined);
@@ -312,6 +320,15 @@ export default function DashboardPage() {
       socket.off('cash_request_verified', handleCashVerified);
     };
   }, []);
+
+  // The store answered a customer's UPI payment from the dashboard.
+  const handleUpiAnswered = (updated) => {
+    setDashboardOrders(prev =>
+      updated.paymentStatus === 'PAID'
+        ? prev.map(o => (o.orderId === updated.orderId ? { ...o, paymentStatus: 'PAID' } : o))
+        : prev.filter(o => o.orderId !== updated.orderId)
+    );
+  };
 
   // Quick Accept Order from Dashboard
   const handleQuickAcceptOrder = async (orderId) => {
@@ -1494,8 +1511,9 @@ export default function DashboardPage() {
                     </div>
                   ) : (
                   /* Action buttons */
-                  <div className="flex items-center gap-2 pt-1 border-t border-slate-100">
-                    {isPlaced && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-100">
+                    {isStoreUpiUnconfirmed(order) && <UpiPaymentConfirm order={order} onUpdated={handleUpiAnswered} />}
+                    {isPlaced && !isStoreUpiUnconfirmed(order) && (
                       <button
                         disabled={isAcceptingOrder}
                         onClick={() => handleQuickAcceptOrder(order.orderId)}

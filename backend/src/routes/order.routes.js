@@ -3,6 +3,7 @@ import {
   createOrder,
   quoteOrder,
   verifyOrderUpiPayment,
+  answerOrderUpiPayment,
   assignRider,
   updateOrderStatus,
   getMyCustomerOrders,
@@ -53,6 +54,7 @@ router.patch('/:orderId/status', protect, updateOrderStatus);
 router.post('/:orderId/rate-rider', protect, requireRole('vendor'), rateRiderByVendor);
 
 // ── Store Pickup: In-Store Billing (pay directly to seller UPI / cash) ──
+router.post('/:orderId/upi-payment', protect, requireRole('vendor'), answerOrderUpiPayment);
 router.post('/:orderId/store-bill', protect, requireRole('vendor'), generateStoreBill);
 router.post('/:orderId/store-bill/confirm', protect, requireRole('vendor'), confirmStoreBillPayment);
 

@@ -10,7 +10,7 @@ const fmt = (n) => {
   return Number.isInteger(num) ? num.toString() : num.toFixed(2);
 };
 
-export default function StoreUpiPaymentCard({ order, onPaid }) {
+export default function StoreUpiPaymentCard({ order, onSubmitted }) {
   const upi = order?.upiDetails || {};
   const amount = Number(order?.finalPayableAmount || 0);
   const [qrUrl, setQrUrl] = useState(null);
@@ -49,19 +49,41 @@ export default function StoreUpiPaymentCard({ order, onPaid }) {
     try {
       const res = await OrderAPI.verifyOrderUpi(order.orderId, clean);
       if (res.success) {
-        onPaid?.(res.data?.order || { ...order, paymentStatus: 'PAID' });
+        setUtr('');
+        onSubmitted?.(res.data.order);
       } else {
-        setError(res.message || 'Could not confirm this payment. Please check the UTR.');
+        setError(res.message || 'Could not send this. Please check the UTR.');
       }
     } catch (err) {
-      setError(err.response?.data?.message || 'Could not confirm this payment. Please check the UTR.');
+      setError(err.response?.data?.message || 'Could not send this. Please check the UTR.');
     } finally {
       setIsVerifying(false);
     }
   };
 
+  // The UTR is with the store. Do not offer to pay again meanwhile.
+  if (upi.submittedUtr) {
+    return (
+      <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex items-start gap-3 shadow-2xs">
+        <span className="material-symbols-outlined text-amber-700 text-[24px] shrink-0">hourglass_top</span>
+        <div className="text-[12px] text-amber-900 space-y-0.5">
+          <p className="font-black text-[13px]">Sent. Waiting for the store to confirm your payment.</p>
+          <p>
+            ₹{fmt(amount)} to {upi.payeeName || order.storeName} · UTR ends in {upi.submittedUtr.slice(-4)}
+          </p>
+          <p className="text-[11px] text-amber-800">Please do not pay again. This page updates by itself.</p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="bg-purple-50 border border-purple-200 rounded-2xl p-4 space-y-3 shadow-2xs">
+      {upi.notReceivedAt && (
+        <p className="text-[12px] font-bold text-rose-800 bg-rose-50 border border-rose-200 rounded-xl p-2.5">
+          The store could not find your payment. If you already paid, check the UTR and send it again.
+        </p>
+      )}
       <div className="flex items-center justify-between">
         <div>
           <p className="text-[11px] font-black text-purple-900 uppercase tracking-wider">Pay the Store by UPI</p>
@@ -99,7 +121,7 @@ export default function StoreUpiPaymentCard({ order, onPaid }) {
           </a>
         )}
         <p className="text-[10.5px] text-slate-400 text-center leading-snug">
-          Scan or tap to pay. The money reaches the store instantly — show your pickup code to collect.
+          Scan or tap to pay. The money goes straight to the store. Then send the UTR below.
         </p>
       </div>
 
@@ -121,12 +143,12 @@ export default function StoreUpiPaymentCard({ order, onPaid }) {
               isVerifying ? 'opacity-70 cursor-not-allowed' : ''
             }`}
           >
-            {isVerifying ? 'Checking…' : 'Confirm'}
+            {isVerifying ? 'Sending…' : 'Submit'}
           </button>
         </div>
         {error && <p className="text-[11px] font-bold text-rose-600">{error}</p>}
         <p className="text-[10.5px] text-slate-500">
-          Your order reaches the store only after the payment is confirmed.
+          The store checks its account and confirms. Your order is accepted after that.
         </p>
       </div>
     </div>

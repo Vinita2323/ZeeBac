@@ -4,7 +4,7 @@ import { OrderAPI } from '../../../services/api';
 import useAuthStore from '../../../store/useAuthStore';
 import useCartStore from '../../../store/useCartStore';
 import { getOrderGstBreakdown, getOrderGstLabel } from '../../../utils/orderGst';
-import { getOrderCashback, getOrderStore } from '../../../utils/orderBill';
+import { getOrderCashback, getOrderStore, isWaitingForStoreToConfirm } from '../../../utils/orderBill';
 import { getSocket } from '../../../services/socket';
 import { computeDeliveryEta } from '../../../utils/deliveryEta';
 import { playNotificationChime } from '../../../utils/voiceUtils';
@@ -275,7 +275,27 @@ export default function OrderTrackingScreen() {
       }
     };
 
+    // Pickup UPI: the store confirmed the money, or could not find it.
+    const handleUpiAnswer = (data) => {
+      if (!matchesOrder(data?.orderId)) return;
+      const isPaid = data.paymentStatus === 'PAID';
+      setOrder((prev) =>
+        prev
+          ? {
+              ...prev,
+              paymentStatus: data.paymentStatus || prev.paymentStatus,
+              upiDetails: isPaid
+                ? prev.upiDetails
+                : { ...prev.upiDetails, submittedUtr: undefined, notReceivedAt: new Date().toISOString() },
+            }
+          : prev
+      );
+      if (isPaid) playNotificationChime('incoming');
+    };
+
     if (socket) {
+      socket.on('order:paid', handleUpiAnswer);
+      socket.on('order:payment_not_received', handleUpiAnswer);
       socket.on('order:store_bill', handleStoreBill);
       socket.on('order:status_update', handleStatusUpdate);
       socket.on('order:rider_assigned', handleRiderAssigned);
@@ -303,6 +323,8 @@ export default function OrderTrackingScreen() {
 
     return () => {
       if (socket) {
+        socket.off('order:paid', handleUpiAnswer);
+        socket.off('order:payment_not_received', handleUpiAnswer);
         socket.off('order:store_bill', handleStoreBill);
         socket.off('order:status_update', handleStatusUpdate);
         socket.off('order:rider_assigned', handleRiderAssigned);
@@ -429,6 +451,7 @@ export default function OrderTrackingScreen() {
     order.paymentStatus !== 'PAID' &&
     !isCancelled &&
     !isDelivered;
+  const isStoreConfirmingPayment = isWaitingForStoreToConfirm(order);
   const isRiderAssigned = [
     'RIDER_ASSIGNED',
     'ARRIVED_AT_PICKUP',
@@ -528,7 +551,7 @@ export default function OrderTrackingScreen() {
                   : 'bg-purple-50 text-primary'
               }`}
             >
-              {isAwaitingPayment ? 'Payment pending' : `Order #${order.orderId}`}
+              {isStoreConfirmingPayment ? 'Payment sent' : isAwaitingPayment ? 'Payment pending' : `Order #${order.orderId}`}
             </span>
             <span className="text-[12px] font-bold text-slate-500">
               {new Date(order.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
@@ -576,7 +599,9 @@ export default function OrderTrackingScreen() {
           )}
 
           <h2 className="font-display font-black text-[20px] text-slate-900">
-            {isAwaitingPayment
+            {isStoreConfirmingPayment
+              ? 'Waiting for the Store to Confirm Your Payment'
+              : isAwaitingPayment
               ? 'Checkout Not Completed'
               : isDelivered
               ? order.fulfillmentType === 'pickup'
@@ -752,7 +777,7 @@ export default function OrderTrackingScreen() {
           Number(order.finalPayableAmount) > 0 && (
             <StoreUpiPaymentCard
               order={order}
-              onPaid={(updated) => {
+              onSubmitted={(updated) => {
                 setOrder((prev) => ({ ...prev, ...updated }));
                 clearCart();
               }}
@@ -910,19 +935,8 @@ export default function OrderTrackingScreen() {
             <div className="min-w-0 flex-1">
               <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Shop</p>
               <p className="font-black text-slate-900 text-[13.5px] break-words">{store.name}</p>
-              {store.phone && <p className="text-slate-600 text-[12px] font-semibold">{store.phone}</p>}
               <p className="text-slate-400 text-[10.5px]">{order.vendorZeebacId}</p>
             </div>
-            {/* Pickup orders already have a Call Store button below. */}
-            {store.phone && !(isPickupOrder && order.storeLocation?.phone) && (
-              <a
-                href={`tel:${store.phone}`}
-                className="px-3 py-1.5 rounded-xl bg-purple-50 text-primary hover:bg-purple-100 font-bold text-[11px] flex items-center gap-1 shrink-0"
-              >
-                <span className="material-symbols-outlined text-[15px]">call</span>
-                <span>Call Shop</span>
-              </a>
-            )}
           </div>
 
           <div className="flex items-start gap-2.5 pt-2 border-t border-slate-100">
@@ -937,7 +951,7 @@ export default function OrderTrackingScreen() {
             </div>
           </div>
 
-          {/* Where to collect a pickup order, with directions and a phone number */}
+          {/* Where to collect a pickup order, with directions */}
           {isPickupOrder && (
             <div className="pt-2 border-t border-slate-100 space-y-2">
               {storeAddressText ? (
@@ -955,11 +969,11 @@ export default function OrderTrackingScreen() {
                 </div>
               ) : (
                 <p className="text-[11px] text-slate-400">
-                  Store address unavailable — please call the store for directions.
+                  Store address unavailable.
                 </p>
               )}
 
-              <div className={`flex gap-2 ${!directionsUrl && !order.storeLocation?.phone ? 'hidden' : ''}`}>
+              <div className={`flex gap-2 ${!directionsUrl ? 'hidden' : ''}`}>
                 {directionsUrl && (
                   <a
                     href={directionsUrl}
@@ -969,15 +983,6 @@ export default function OrderTrackingScreen() {
                   >
                     <span className="material-symbols-outlined text-[16px]">directions</span>
                     <span>Get Directions</span>
-                  </a>
-                )}
-                {order.storeLocation?.phone && (
-                  <a
-                    href={`tel:${order.storeLocation.phone}`}
-                    className="flex-1 py-2.5 rounded-xl bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 font-bold text-[12px] flex items-center justify-center gap-1.5 active:scale-95 transition-all"
-                  >
-                    <span className="material-symbols-outlined text-[16px]">call</span>
-                    <span>Call Store</span>
                   </a>
                 )}
               </div>

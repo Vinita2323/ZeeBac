@@ -364,7 +364,6 @@ export const generateOrderInvoicePDF = (order, customer) => {
 
   center(store.name, 15, 'bold');
   center(`Zeebac Store ID: ${order.vendorZeebacId || '-'}`, 8.5);
-  if (store.phone) center(`Ph: ${store.phone}`, 8.5);
   center(store.address || order.storeLocation?.fullAddress, 8);
   if (order.sellerGstin) center(`GSTIN: ${order.sellerGstin}`, 8.5);
   center('Tax Invoice / Bill', 10.5, 'bold');

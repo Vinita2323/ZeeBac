@@ -9,6 +9,8 @@ import { OrderAPI } from '../../../../services/api';
 import { toast } from 'react-hot-toast';
 import useAuthStore from '../../../../store/useAuthStore';
 import PullToRefresh from '../../../../components/common/PullToRefresh';
+import UpiPaymentConfirm from '../../../../components/vendor/UpiPaymentConfirm';
+import { isStoreUpiUnconfirmed } from '../../../../utils/orderBill';
 
 /** True when two order payloads are the same order (human id or Mongo _id). */
 const sameOrder = (a, b) => {
@@ -160,15 +162,34 @@ export default function VendorLayout({ children }) {
       dismissIncomingAlert();
     };
 
+    // Money confirmed. For the order on screen just show it as paid; an
+    // order:paid without the order itself has nothing to put in a new popup.
+    const handleOrderPaid = (data) => {
+      if (sameOrder(incomingOrderAlertRef.current, data)) {
+        setIncomingOrderAlert((prev) => (prev ? { ...prev, paymentStatus: 'PAID' } : prev));
+      } else if (data?.order) {
+        handleGlobalNewOrder(data);
+      }
+    };
+
+    // "Not received": back to the customer. Forget it was alerted, so it rings
+    // again when they send a corrected UTR.
+    const handlePaymentNotReceived = (data) => {
+      if (String(data?.orderId || '') === String(lastAlertedOrderIdRef.current || '')) lastAlertedOrderIdRef.current = null;
+      if (sameOrder(incomingOrderAlertRef.current, data)) dismissIncomingAlert();
+    };
+
     socket.on('order:new', handleGlobalNewOrder);
-    socket.on('order:paid', handleGlobalNewOrder);
+    socket.on('order:paid', handleOrderPaid);
+    socket.on('order:payment_not_received', handlePaymentNotReceived);
     socket.on('order:status_update', handleOrderMoved);
     socket.on('order:status', handleOrderMoved);
     socket.on('order:cancelled', handleOrderMoved);
 
     return () => {
       socket.off('order:new', handleGlobalNewOrder);
-      socket.off('order:paid', handleGlobalNewOrder);
+      socket.off('order:paid', handleOrderPaid);
+      socket.off('order:payment_not_received', handlePaymentNotReceived);
       socket.off('order:status_update', handleOrderMoved);
       socket.off('order:status', handleOrderMoved);
       socket.off('order:cancelled', handleOrderMoved);
@@ -246,6 +267,18 @@ export default function VendorLayout({ children }) {
     setIncomingOrderAlert(null);
     setShowRejectModal(false);
     navigate(`/vendor/orders/${targetId}`, { state: { initialOrder: incomingOrderAlert } });
+  };
+
+  // Answered in the popup: paid → the Accept button takes over; not received →
+  // nothing to accept until the customer sends a new UTR.
+  const handleIncomingUpiAnswered = (updated) => {
+    stopStoreOrderContinuousBell();
+    if (updated.paymentStatus === 'PAID') {
+      setIncomingOrderAlert((prev) => (prev ? { ...prev, paymentStatus: 'PAID' } : prev));
+    } else {
+      lastAlertedOrderIdRef.current = null;
+      dismissIncomingAlert();
+    }
   };
 
   // Accept Order with Preparation Time
@@ -357,7 +390,13 @@ export default function VendorLayout({ children }) {
                     ₹{incomingOrderAlert.finalPayableAmount || incomingOrderAlert.totalAmount || 0}
                   </span>
                   <span className="text-[11px] font-bold text-emerald-700 block mt-0.5">
-                    {incomingOrderAlert.paymentStatus === 'PAID' ? '🟢 Paid Online (Prepaid)' : '💵 Cash on Delivery'}
+                    {incomingOrderAlert.paymentStatus === 'PAID'
+                      ? '🟢 Paid Online (Prepaid)'
+                      : isStoreUpiUnconfirmed(incomingOrderAlert)
+                      ? '🟡 UPI payment, please confirm'
+                      : incomingOrderAlert.fulfillmentType === 'pickup'
+                      ? '💵 Pay at Store'
+                      : '💵 Cash on Delivery'}
                   </span>
                 </div>
 
@@ -436,7 +475,12 @@ export default function VendorLayout({ children }) {
                 </div>
               )}
 
+              {isStoreUpiUnconfirmed(incomingOrderAlert) && (
+                <UpiPaymentConfirm order={incomingOrderAlert} onUpdated={handleIncomingUpiAnswered} />
+              )}
+
               {/* ── Preparation Time Selector ── */}
+              {!isStoreUpiUnconfirmed(incomingOrderAlert) && (
               <div className="space-y-2 pt-2 border-t border-slate-100">
                 <span className="text-xs font-black uppercase tracking-wider text-slate-900 flex items-center justify-between">
                   <span>How much time to prepare this order?</span>
@@ -460,6 +504,7 @@ export default function VendorLayout({ children }) {
                   ))}
                 </div>
               </div>
+              )}
 
               {/* Rejection Reason Dropdown (if rejecting) */}
               {showRejectModal && (
@@ -520,6 +565,7 @@ export default function VendorLayout({ children }) {
                   <span>View</span>
                 </button>
 
+                {!isStoreUpiUnconfirmed(incomingOrderAlert) && (
                 <button
                   type="button"
                   onClick={handleAcceptIncomingOrder}
@@ -531,6 +577,7 @@ export default function VendorLayout({ children }) {
                     {isAcceptingOrder ? 'Accepting Order...' : `Accept & Prepare (~${selectedPrepMinutes}m)`}
                   </span>
                 </button>
+                )}
               </div>
             )}
           </div>

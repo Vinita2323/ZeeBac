@@ -47,13 +47,23 @@ export const PAYMENT_METHOD_LABELS = {
   ZEEBAC_POINTS: 'Zeebac Points',
 };
 
-/** The shop's current name and phone; the order's own copy is the fallback. */
+/** A pickup order paid by UPI straight to the store, which the store has not confirmed yet. */
+export const isStoreUpiUnconfirmed = (order) =>
+  order?.fulfillmentType === 'pickup' &&
+  order?.paymentMethod === 'UPI_INTENT' &&
+  !['PAID', 'REFUNDED'].includes(order?.paymentStatus) &&
+  !['DELIVERED', 'CANCELLED', 'FAILED_DELIVERY'].includes(order?.orderStatus);
+
+/** The customer has sent their UTR and is waiting for the store to confirm the money. */
+export const isWaitingForStoreToConfirm = (order) =>
+  isStoreUpiUnconfirmed(order) && Boolean(order?.upiDetails?.submittedUtr);
+
+/** The shop's current name and address. Customers are never shown its phone number. */
 export const getOrderStore = (order) => ({
   name:
     order.storeContact?.name ||
     (typeof order.vendorId === 'object' && order.vendorId?.storeName) ||
     order.storeName ||
     'Partner Store',
-  phone: order.storeContact?.phone || order.storeLocation?.phone || '',
   address: order.storeContact?.address || '',
 });

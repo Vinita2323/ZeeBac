@@ -174,34 +174,25 @@ describe('Order System & Product-Level Cashback Model', () => {
     expect(updatedCustomerWallet.balance).toBe(50); // 200 - 150 = 50
   });
 
-  it('confirms UPI payment using 12-digit UTR', async () => {
+  it('never lets a typed UTR mark a gateway (delivery) order as paid', async () => {
     const { vendor, customer, productA } = await setupStoreAndCustomer();
-
-    const createReq = {
-      user: { id: customer._id.toString(), role: 'customer' },
-      body: {
-        vendorZeebacId: vendor.zeebacId,
-        items: [{ productId: productA._id, quantity: 1 }],
-      },
-    };
     const createRes = makeRes();
-    await createOrder(createReq, createRes);
+    await createOrder(
+      {
+        user: { id: customer._id.toString(), role: 'customer' },
+        body: { vendorZeebacId: vendor.zeebacId, items: [{ productId: productA._id, quantity: 1 }] },
+      },
+      createRes
+    );
     const order = createRes.json.mock.calls[0][0].data.order;
 
-    // Customer submits 12-digit UTR
-    const verifyReq = {
-      user: { id: customer._id.toString(), role: 'customer' },
-      params: { orderId: order.orderId },
-      body: { utr: '123456789012' },
-    };
     const verifyRes = makeRes();
-    await verifyOrderUpiPayment(verifyReq, verifyRes);
-
-    expect(verifyRes.status).toHaveBeenCalledWith(200);
-    const updatedOrder = await Order.findOne({ orderId: order.orderId });
-    expect(updatedOrder.paymentStatus).toBe('PAID');
-    expect(['PLACED', 'CONFIRMED']).toContain(updatedOrder.orderStatus);
-    expect(updatedOrder.upiDetails.utr).toBe('123456789012');
+    await verifyOrderUpiPayment(
+      { user: { id: customer._id.toString(), role: 'customer' }, params: { orderId: order.orderId }, body: { utr: '123456789012' } },
+      verifyRes
+    );
+    expect(verifyRes.status).toHaveBeenCalledWith(400);
+    expect((await Order.findOne({ orderId: order.orderId })).paymentStatus).toBe('PENDING');
   });
 
   it('creates order with Cash on Delivery (CASH) and Online (ONLINE) payment methods', async () => {
@@ -657,14 +648,14 @@ describe('Order System & Product-Level Cashback Model', () => {
     expect(upiDetails.upiUri).toContain('pa=supermarket%40upi');
     expect(upiDetails.upiUri).toContain(`am=${order.finalPayableAmount.toFixed(2)}`);
 
-    // The customer confirms with a UTR and the store is then notified.
+    // The UTR only tells the store to check; it does not pay the order.
     const resVerify = makeRes();
     await verifyOrderUpiPayment(
       { user: { id: customer._id.toString(), role: 'customer' }, params: { orderId: order.orderId }, body: { utr: '123456789012' } },
       resVerify
     );
     expect(resVerify.status).toHaveBeenCalledWith(200);
-    expect(resVerify.json.mock.calls[0][0].data.order.paymentStatus).toBe('PAID');
+    expect(resVerify.json.mock.calls[0][0].data.order.paymentStatus).toBe('PENDING');
   });
 
   it('refuses online store pickup when the store has no UPI ID and points the customer to the counter', async () => {

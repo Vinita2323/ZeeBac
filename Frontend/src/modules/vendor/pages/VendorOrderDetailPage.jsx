@@ -16,6 +16,8 @@ import { formatDisplayAddress } from '../../../utils/addressUtils';
 import LiveOrderTrackingModal from '../../../components/common/LiveOrderTrackingModal';
 import DarkStorePickerModal from '../../../components/vendor/DarkStorePickerModal';
 import StoreBillingModal from '../../../components/vendor/StoreBillingModal';
+import UpiPaymentConfirm from '../../../components/vendor/UpiPaymentConfirm';
+import { isStoreUpiUnconfirmed } from '../../../utils/orderBill';
 import { ReturnDetailModal } from '../../../components/common/ReturnManagementBoard';
 import { getReturnStatusMeta } from '../../../utils/returnStatus';
 
@@ -181,7 +183,7 @@ export default function VendorOrderDetailPage() {
 
     const handleOrderPaid = (data) => {
       if (!matchesOrder(data?.orderId)) return;
-      setOrder((prev) => (prev ? { ...prev, paymentStatus: 'PAID', orderStatus: 'CONFIRMED' } : prev));
+      setOrder((prev) => (prev ? { ...prev, paymentStatus: 'PAID', orderStatus: data.orderStatus || prev.orderStatus } : prev));
     };
 
     const handleRiderAssigned = (data) => {
@@ -321,6 +323,8 @@ export default function VendorOrderDetailPage() {
 
     const reconciledEvents = [
       'order:paid',
+      'order:new',
+      'order:payment_not_received',
       'order:rider_assigned',
       'order:status_update',
       'delivery:rider_arrived_store',
@@ -1193,6 +1197,9 @@ export default function VendorOrderDetailPage() {
       <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-2xs flex flex-wrap items-center gap-2.5">
         {order.orderStatus === 'PLACED' && (
           <>
+            {isStoreUpiUnconfirmed(order) ? (
+              <UpiPaymentConfirm order={order} onUpdated={(updated) => setOrder((prev) => ({ ...prev, ...updated }))} />
+            ) : (
             <button
               disabled={isProcessing}
               onClick={() => {
@@ -1204,6 +1211,7 @@ export default function VendorOrderDetailPage() {
               <span className="material-symbols-outlined text-[16px]">check_circle</span>
               <span>Accept &amp; Set Prep Time</span>
             </button>
+            )}
             <button
               disabled={isProcessing}
               onClick={() => {

@@ -83,9 +83,16 @@ export const isHandoverCodeVisibleToCustomer = (order) => {
     : RIDER_HOLDS_ORDER.includes(order.orderStatus) && Boolean(order.riderDetails?.riderId || order.riderDetails?.name);
 };
 
-/** Customer-facing copy of an order with the handover code hidden until it is due. */
-const hideHandoverCodeUntilDue = (order) => {
+/**
+ * Customer-facing copy of an order: the handover code is hidden until it is due,
+ * and the store's phone number is never sent.
+ */
+const toCustomerOrder = (order) => {
   const obj = order?.toObject ? order.toObject() : { ...order };
+  if (obj.storeLocation) {
+    obj.storeLocation = { ...obj.storeLocation };
+    delete obj.storeLocation.phone;
+  }
   if (isHandoverCodeVisibleToCustomer(obj)) return obj;
   if (obj.riderDetails) {
     obj.riderDetails = { ...obj.riderDetails };
@@ -95,6 +102,10 @@ const hideHandoverCodeUntilDue = (order) => {
   delete obj.pickupOtp;
   return obj;
 };
+
+/** A store-pickup order paid by UPI straight to the store, which the store has not confirmed yet. */
+const isStoreUpiUnconfirmed = (order) =>
+  order.fulfillmentType === 'pickup' && order.paymentMethod === 'UPI_INTENT' && order.paymentStatus !== 'PAID';
 
 // With `quoteOnly` it stops after pricing and returns the bill without saving
 // anything, so the cart shows exactly what placing the order will charge.
@@ -914,7 +925,7 @@ const priceOrPlaceOrder = async (req, res, { quoteOnly = false } = {}) => {
       data: {
         // The customer gets the handover code only when it is due (rider assigned,
         // or the pickup order packed and waiting at the counter).
-        order: hideHandoverCodeUntilDue(createdOrder),
+        order: toCustomerOrder(createdOrder),
         upiDetails:
           resolvedPaymentMethod === 'UPI_INTENT'
             ? { payeeVpa, payeeName, txnRef, upiUri, amount: finalPayableAmount }
@@ -953,150 +964,190 @@ export const createOrder = (req, res) => priceOrPlaceOrder(req, res);
 /** POST /orders/quote — the bill for a cart, priced by the same code that places the order. */
 export const quoteOrder = (req, res) => priceOrPlaceOrder(req, res, { quoteOnly: true });
 
-// ─── 2. Verify Direct UPI Payment (by Customer with 12-digit UTR or Instant Confirm) ───
+// ─── 2. Direct UPI Payment to the Store (store pickup) ───
+// The money goes straight to the store's own UPI, so nobody but the store can
+// see whether it arrived. The customer sends the UTR, the store answers, and the
+// order counts as paid only after the store says "I received it".
+
+// Has this UTR already paid for something, or is it waiting on another open order?
+const isUtrTaken = async (utr, orderObjectId) =>
+  Boolean(
+    (await WalletTransaction.exists({ 'gateway.utr': utr })) ||
+      (await Order.exists({
+        _id: { $ne: orderObjectId },
+        $or: [
+          { 'upiDetails.utr': utr },
+          { 'upiDetails.submittedUtr': utr, paymentStatus: 'PENDING', orderStatus: { $ne: 'CANCELLED' } },
+        ],
+      }))
+  );
+
+/** POST /orders/:orderId/verify-upi — the customer says they paid. Does not mark the order paid. */
 export const verifyOrderUpiPayment = async (req, res) => {
   try {
-    const { orderId } = req.params;
-    const { utr } = req.body;
-
-    const order = await Order.findOne(
-      mongoose.isValidObjectId(orderId)
-        ? { $or: [{ _id: orderId }, { orderId }] }
-        : { orderId }
-    );
+    const order = await findOrderByAnyId(req.params.orderId);
     if (!order) {
       return res.status(404).json({ success: false, message: 'Order not found' });
     }
-
-    // Verify ownership
-    if (order.customerId.toString() !== req.user.id && req.user.role !== 'admin') {
+    if (order.customerId.toString() !== req.user.id) {
       return res.status(403).json({ success: false, message: 'Unauthorized' });
     }
-
     if (order.paymentStatus === 'PAID') {
       return res.status(200).json({
         success: true,
         message: 'Order payment is already confirmed',
-        data: { order },
+        data: { order: toCustomerOrder(order) },
+      });
+    }
+    if (!isStoreUpiUnconfirmed(order)) {
+      return res.status(400).json({ success: false, code: 'NOT_STORE_UPI', message: 'This order is not paid by UPI to the store.' });
+    }
+    if (order.orderStatus !== 'PLACED') {
+      return res.status(400).json({ success: false, code: 'ORDER_CLOSED', message: 'This order is closed. Please place a new order.' });
+    }
+    if (order.upiDetails?.submittedUtr) {
+      return res.status(200).json({
+        success: true,
+        message: 'Already sent. Waiting for the store to confirm your payment.',
+        data: { order: toCustomerOrder(order) },
       });
     }
 
-    const cleanUtr = (utr || '').toString().trim();
-    if (cleanUtr) {
-      // Check if UTR already used
-      const existingTx = await WalletTransaction.findOne({ 'gateway.utr': cleanUtr });
-      const existingOrder = await Order.findOne({ 'upiDetails.utr': cleanUtr, _id: { $ne: order._id } });
-      if (existingTx || existingOrder) {
-        return res.status(409).json({ success: false, message: 'This UPI Reference ID / UTR has already been claimed' });
-      }
-      order.upiDetails.utr = cleanUtr;
+    const utr = String(req.body?.utr || '').trim();
+    if (!/^\d{12}$/.test(utr)) {
+      return res.status(400).json({ success: false, code: 'INVALID_UTR', message: 'Enter the 12-digit UPI reference (UTR) from your payment app.' });
+    }
+    if (await isUtrTaken(utr, order._id)) {
+      return res.status(409).json({ success: false, code: 'UTR_USED', message: 'This UPI Reference ID / UTR has already been used' });
     }
 
-    order.paymentStatus = 'PAID';
-    order.upiDetails.paidAt = new Date();
-    // Keep as PLACED so the Store sees the "Accept & Prepare Order" button with soundbox alert!
-    if (!order.orderStatus || order.orderStatus === 'PLACED') {
-      order.orderStatus = 'PLACED';
-    }
-    await order.save();
-
-    // ── Emit order:new to Store with full order details and soundbox chime! ──
-    try {
-      const vendorPayload = {
-        order: hidePickupCodeForVendor(order),
-        orderId: order.orderId,
-        storeName: order.storeName,
-        totalAmount: order.totalAmount,
-        finalAmount: order.finalPayableAmount,
-        customerName: order.customerName || 'Customer',
-        customerPhone: order.customerPhone || '',
-        items: order.items,
-        deliveryAddress: order.deliveryAddress,
-        fulfillmentType: order.fulfillmentType,
-        message: `New paid order #${order.orderId} received!`,
-      };
-      getIO().to(`vendor_${order.vendorId}`).emit('order:new', vendorPayload);
-      getIO().to(`vendor:${order.vendorId}`).emit('order:new', vendorPayload);
-      getIO().to('admins').emit('order:new', vendorPayload);
-      getIO().to('admins').emit('order:paid', {
-        orderId: order.orderId,
-        _id: order._id,
-        paymentStatus: 'PAID',
-        utr: cleanUtr,
-      });
-      getIO().to(`vendor_${order.vendorId}`).emit('order:paid', {
-        orderId: order.orderId,
-        paymentStatus: 'PAID',
-        utr: cleanUtr,
-      });
-      getIO().to(`vendor:${order.vendorId}`).emit('order:paid', {
-        orderId: order.orderId,
-        paymentStatus: 'PAID',
-        utr: cleanUtr,
-      });
-      getIO().to(`user_${order.customerId}`).emit('order:paid', {
-        orderId: order.orderId,
-        paymentStatus: 'PAID',
-        order,
-      });
-      // Payment clearing does not summon a rider: only the store accepting does.
-      if (order.fulfillmentType === 'delivery' && ['CONFIRMED', 'PREPARING', 'READY_FOR_PICKUP'].includes(order.orderStatus)) {
-        const vendorDoc = await Vendor.findById(order.vendorId)
-          .select('storeName phone address location storeLogo city')
-          .lean();
-        const orderWithVendor = {
-          ...(order.toObject ? order.toObject() : order),
-          vendor: vendorDoc || { storeName: order.storeName },
-        };
-        emitNewDeliveryOrderToOnlineRiders({
-          order: orderWithVendor,
-          orderId: order.orderId,
-          storeName: order.storeName,
-          payout: order.deliveryPayout || 40,
-          distanceKm: order.deliveryDistanceKm || 2.0,
-          message: `New delivery order #${order.orderId} from ${order.storeName}!`,
-        });
-      }
-    } catch (ioErr) {
-      logger.warn(`verifyOrderUpiPayment socket emit skipped: ${ioErr.message}`);
+    // Conditional write: the order may have been cancelled or expired meanwhile.
+    const updated = await Order.findOneAndUpdate(
+      { _id: order._id, paymentStatus: 'PENDING', orderStatus: 'PLACED', 'upiDetails.submittedUtr': { $in: [null, ''] } },
+      { $set: { 'upiDetails.submittedUtr': utr, 'upiDetails.submittedAt': new Date() }, $unset: { 'upiDetails.notReceivedAt': 1 } },
+      { new: true }
+    );
+    if (!updated) {
+      return res.status(409).json({ success: false, code: 'ORDER_CHANGED', message: 'This order has just changed. Please refresh and check it.' });
     }
 
-    // fcmTokens were missing here, so this notification only ever reached the
-    // in-app bell -- a seller whose app was closed when a UPI payment cleared
-    // got no push at all and learnt about the order whenever they next opened
-    // the app. sendNotification does not look the tokens up itself.
-    const payeeVendor = await Vendor.findById(order.vendorId).select('fcmTokens').lean();
+    const vendorPayload = {
+      order: hidePickupCodeForVendor(updated),
+      orderId: updated.orderId,
+      storeName: updated.storeName,
+      totalAmount: updated.totalAmount,
+      finalAmount: updated.finalPayableAmount,
+      customerName: updated.customerName || 'Customer',
+      customerPhone: updated.customerPhone || '',
+      items: updated.items,
+      fulfillmentType: updated.fulfillmentType,
+      message: `Order #${updated.orderId}: customer says they paid ₹${updated.finalPayableAmount}. Please check and confirm.`,
+    };
+    safeSocketEmit(`vendor_${updated.vendorId}`, 'order:new', vendorPayload);
+    safeSocketEmit(`vendor:${updated.vendorId}`, 'order:new', vendorPayload);
+    safeSocketEmit('admins', 'order:new', vendorPayload);
+
+    // sendNotification does not look the tokens up itself; without them a store
+    // whose app is closed would get no push.
+    const payeeVendor = await Vendor.findById(updated.vendorId).select('fcmTokens').lean();
     sendNotification({
-      recipientId: order.vendorId,
+      recipientId: updated.vendorId,
       recipientType: 'vendor',
       fcmTokens: payeeVendor?.fcmTokens || [],
-      type: 'credit',
-      title: 'New Paid Store Order Received! 🔔',
-      message: `Payment of ₹${order.finalPayableAmount} verified for Order #${order.orderId}. Please accept and prepare.`,
-      referenceId: order._id,
+      type: 'system',
+      title: `Did you receive ₹${updated.finalPayableAmount}?`,
+      message: `New pickup order #${updated.orderId}. The customer says they paid by UPI (UTR ends in ${utr.slice(-4)}). Check your UPI app, then confirm.`,
+      referenceId: updated._id,
       referenceType: 'Order',
-      // Without an explicit url the service worker sends `type: 'credit'`
-      // notifications to /vendor/wallet, which is wrong for an order.
-      url: `/vendor/orders/${order.orderId}`,
+      url: `/vendor/orders/${updated.orderId}`,
       data: {
-        orderId: String(order.orderId),
+        orderId: String(updated.orderId),
         role: 'vendor',
         kind: 'NEW_ORDER',
-        amount: String(order.finalPayableAmount || ''),
-        tag: `zeebac-new-order-${order.orderId}`,
+        amount: String(updated.finalPayableAmount || ''),
+        tag: `zeebac-new-order-${updated.orderId}`,
       },
     }).catch(() => {});
 
-    logger.info(`[Order] Payment confirmed: ${order.orderId} via UPI`);
-
+    logger.info(`[Order] UPI payment submitted for ${updated.orderId}, waiting for the store`);
     res.status(200).json({
       success: true,
-      message: 'Payment confirmed successfully! Merchant is preparing your order.',
-      data: { order },
+      message: 'Sent. Waiting for the store to confirm your payment.',
+      data: { order: toCustomerOrder(updated) },
     });
   } catch (error) {
     logger.error(`verifyOrderUpiPayment error: ${error.message}`);
-    res.status(500).json({ success: false, message: 'Server Error', error: error.message });
+    res.status(500).json({ success: false, message: 'Server Error' });
+  }
+};
+
+/** POST /orders/:orderId/upi-payment { received } — the store's answer to the customer's UTR. */
+export const answerOrderUpiPayment = async (req, res) => {
+  try {
+    const { received } = req.body || {};
+    if (typeof received !== 'boolean') {
+      return res.status(400).json({ success: false, message: 'received must be true or false' });
+    }
+    const order = await loadVendorPickupOrder(req, res);
+    if (!order) return;
+    if (order.paymentStatus === 'PAID') {
+      return res.status(400).json({ success: false, code: 'ALREADY_PAID', message: 'Payment for this order is already confirmed.' });
+    }
+    const utr = order.upiDetails?.submittedUtr;
+    if (!isStoreUpiUnconfirmed(order) || !utr) {
+      return res.status(400).json({ success: false, code: 'NO_PAYMENT_SUBMITTED', message: 'The customer has not sent a payment for this order.' });
+    }
+    if (received && (await isUtrTaken(utr, order._id))) {
+      return res.status(409).json({ success: false, code: 'UTR_USED', message: 'This UTR was already used for another payment. Tap "Not received" so the customer can correct it.' });
+    }
+
+    const now = new Date();
+    const updated = await Order.findOneAndUpdate(
+      { _id: order._id, paymentStatus: 'PENDING', orderStatus: 'PLACED', 'upiDetails.submittedUtr': utr },
+      received
+        ? { $set: { paymentStatus: 'PAID', 'upiDetails.utr': utr, 'upiDetails.paidAt': now } }
+        : { $set: { 'upiDetails.notReceivedAt': now }, $unset: { 'upiDetails.submittedUtr': 1, 'upiDetails.submittedAt': 1 } },
+      { new: true }
+    );
+    if (!updated) {
+      return res.status(409).json({ success: false, code: 'ORDER_CHANGED', message: 'This order has just changed. Please refresh and check it.' });
+    }
+
+    const payload = {
+      orderId: updated.orderId,
+      _id: updated._id,
+      orderStatus: updated.orderStatus,
+      paymentStatus: updated.paymentStatus,
+      paymentMethod: updated.paymentMethod,
+    };
+    const rooms = [`user_${updated.customerId}`, `user:${updated.customerId}`, `vendor_${updated.vendorId}`, `vendor:${updated.vendorId}`, 'admins'];
+    rooms.forEach((room) => safeSocketEmit(room, received ? 'order:paid' : 'order:payment_not_received', payload));
+
+    const customer = await User.findById(updated.customerId).select('fcmTokens').lean();
+    sendNotification({
+      recipientId: updated.customerId,
+      recipientType: 'user',
+      fcmTokens: customer?.fcmTokens || [],
+      type: 'system',
+      title: received ? 'Payment confirmed' : 'Payment not found by the store',
+      message: received
+        ? `${updated.storeName || 'The store'} received ₹${updated.finalPayableAmount} for order #${updated.orderId}.`
+        : `${updated.storeName || 'The store'} could not find your payment for order #${updated.orderId}. Check the UTR and send it again.`,
+      referenceId: updated._id,
+      referenceType: 'Order',
+      url: `/orders/${updated.orderId}`,
+      data: { orderId: String(updated.orderId), role: 'customer' },
+    }).catch(() => {});
+
+    logger.info(`[Order] Store answered UPI payment for ${updated.orderId}: ${received ? 'received' : 'not received'}`);
+    res.status(200).json({
+      success: true,
+      message: received ? 'Payment confirmed. You can accept the order now.' : 'The customer has been asked to check the payment.',
+      data: { order: hidePickupCodeForVendor(updated) },
+    });
+  } catch (error) {
+    logger.error(`answerOrderUpiPayment error: ${error.message}`);
+    res.status(500).json({ success: false, message: 'Server Error' });
   }
 };
 
@@ -1135,6 +1186,9 @@ const vendorStatusError = (order, status) => {
   }
   if (status === 'CANCELLED' && order.orderStatus !== 'PLACED') {
     return { code: 'ALREADY_ACCEPTED', message: 'Order already accepted and in progress. Accepted orders cannot be rejected.' };
+  }
+  if (status !== 'CANCELLED' && isStoreUpiUnconfirmed(order)) {
+    return { code: 'UPI_PAYMENT_UNCONFIRMED', message: 'Confirm that you received the UPI payment before accepting this order.' };
   }
   const allowed = VENDOR_TRANSITIONS[order.orderStatus] || [];
   if (!allowed.includes(status)) {
@@ -1557,7 +1611,7 @@ export const getMyCustomerOrders = async (req, res) => {
     if (status) query.orderStatus = status;
 
     const rawOrders = await Order.find(query)
-      .populate('vendorId', 'storeName phone address location storeLogo city zeebacId')
+      .populate('vendorId', 'storeName address location storeLogo city zeebacId')
       .populate('riderDetails.riderId', 'name phone vehicleNo currentLocation')
       .populate('items.productId', 'image images sku unit')
       .sort({ createdAt: -1 })
@@ -1566,7 +1620,7 @@ export const getMyCustomerOrders = async (req, res) => {
 
     const orders = rawOrders.map((ord) => {
       // Never invent a code here: an order with no code yet simply has none to show.
-      const obj = hideHandoverCodeUntilDue(ord);
+      const obj = toCustomerOrder(ord);
       if (Array.isArray(obj.items)) {
         obj.items = enrichOrderItems(obj.items);
       }
@@ -1622,20 +1676,21 @@ export const getOrderById = async (req, res) => {
 
     // The customer sees the handover code only once it is due; the store, the
     // assigned rider and admin always need it.
-    const order = isOwner && !isVendor && !isAdmin && !isRider
-      ? hideHandoverCodeUntilDue(rawOrder)
+    const isCustomerView = isOwner && !isVendor && !isAdmin && !isRider;
+    const order = isCustomerView
+      ? toCustomerOrder(rawOrder)
       : (rawOrder.toObject ? rawOrder.toObject() : rawOrder);
     if (Array.isArray(order.items)) {
       order.items = enrichOrderItems(order.items);
     }
 
-    // The shop's current name and contact number, so the customer knows who the
-    // order is from and whom to call, even if the store was renamed since.
+    // The shop's current name and address, so the customer knows who the order is
+    // from even if the store was renamed since. Its phone number is not for customers.
     const shop = await Vendor.findById(orderVendorId).select('storeName phone businessContactNumber address').lean();
     if (shop) {
       order.storeContact = {
         name: shop.storeName || order.storeName || '',
-        phone: shop.businessContactNumber || shop.phone || '',
+        ...(isCustomerView ? {} : { phone: shop.businessContactNumber || shop.phone || '' }),
         address: [shop.address?.fullAddress, shop.address?.city, shop.address?.state, shop.address?.pincode]
           .filter(Boolean)
           .join(', '),
@@ -1656,7 +1711,7 @@ export const getOrderById = async (req, res) => {
           city: store.address?.city || '',
           state: store.address?.state || '',
           pincode: store.address?.pincode || '',
-          phone: store.businessContactNumber || store.phone || '',
+          ...(isCustomerView ? {} : { phone: store.businessContactNumber || store.phone || '' }),
           coordinates: Array.isArray(store.location?.coordinates) ? store.location.coordinates : undefined,
           hours:
             store.businessHours?.openingTime && store.businessHours?.closingTime
@@ -1674,7 +1729,11 @@ export const getOrderById = async (req, res) => {
       const returns = await ReturnRequest.find({ orderId: rawOrder._id }).sort({ createdAt: -1 });
       const sanitizeReturnForCaller = (ret) => {
         const r = ret?.toObject ? ret.toObject() : { ...ret };
-        if (isOwner && !isVendor && !isAdmin && !isRider && r.pickup) {
+        if (isCustomerView && r.returnLocation) {
+          r.returnLocation = { ...r.returnLocation };
+          delete r.returnLocation.phone;
+        }
+        if (isCustomerView && r.pickup) {
           r.pickup = { ...r.pickup };
           delete r.pickup.sellerOtp;
           if (r.pickupMode === 'RIDER' && r.status !== 'RIDER_ASSIGNED') {
@@ -1704,11 +1763,13 @@ export const getVendorOrders = async (req, res) => {
     const { page = 1, limit = 20, status } = req.query;
     const query = {
       vendorId: req.user.id,
-      // Strictly exclude online UPI orders that have not been verified/paid yet
-      // Unpaid online (Razorpay) orders stay hidden until the payment is captured
+      // Unpaid online (Razorpay) orders stay hidden until the payment is captured.
+      // A pickup order paid by UPI shows up once the customer says they paid, so
+      // the store can check its account and confirm.
       $or: [
         { paymentStatus: { $in: ['PAID', 'REFUNDED'] } },
         { paymentMethod: { $in: ['CASH', 'ZEEBAC_POINTS'] } },
+        { paymentMethod: 'UPI_INTENT', 'upiDetails.submittedUtr': { $gt: '' } },
       ],
     };
     if (status) query.orderStatus = status;
@@ -2148,6 +2209,10 @@ export const startOrderPicking = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Order not found' });
     }
 
+    if (isStoreUpiUnconfirmed(order)) {
+      return res.status(400).json({ success: false, code: 'UPI_PAYMENT_UNCONFIRMED', message: 'Confirm that you received the UPI payment before packing this order.' });
+    }
+
     order.packingStatus = 'PICKING_IN_PROGRESS';
     if (!order.pickingStartedAt) {
       order.pickingStartedAt = new Date();
@@ -2273,6 +2338,10 @@ export const finishOrderPacking = async (req, res) => {
 
     if (!order) {
       return res.status(404).json({ success: false, message: 'Order not found' });
+    }
+
+    if (isStoreUpiUnconfirmed(order)) {
+      return res.status(400).json({ success: false, code: 'UPI_PAYMENT_UNCONFIRMED', message: 'Confirm that you received the UPI payment before packing this order.' });
     }
 
     order.packingStatus = 'READY_FOR_PICKUP';
@@ -2770,7 +2839,7 @@ export const cancelOrderByCustomer = async (req, res) => {
         ? `Order cancelled. ₹${penalty.amount} was charged because the order was already out for delivery.`
         : 'Order cancelled successfully',
       data: {
-        order,
+        order: toCustomerOrder(order),
         charge: penalty.applied ? penalty.amount : 0,
         pointsDeducted: penalty.fromPoints,
         pointsRefunded,

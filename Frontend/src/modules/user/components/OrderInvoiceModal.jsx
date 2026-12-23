@@ -66,7 +66,6 @@ export default function OrderInvoiceModal({ order, customer, onClose }) {
                 <p className="text-[11px] text-slate-500">
                   Zeebac Store ID: {order.vendorZeebacId || 'ZBV-STORE'}
                 </p>
-                {store.phone && <p className="text-[11px] text-slate-600">Ph: {store.phone}</p>}
                 {storeAddress && <p className="text-[10px] text-slate-500">{storeAddress}</p>}
                 {order.sellerGstin && (
                   <p className="text-[10px] text-slate-500">GSTIN: <span className="font-mono">{order.sellerGstin}</span></p>

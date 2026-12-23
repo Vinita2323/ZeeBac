@@ -259,7 +259,8 @@ export const getOrderReturnEligibility = async (req, res) => {
         // The customer paid the store directly, so the store refunds them there.
         sellerDirectRefund: isSellerDirectPayment(order),
         maxRefundEstimate: maxRefund.totalAmount,
-        returnLocation: buildReturnLocation(order, vendor),
+        // The store's phone number is not shown to customers.
+        returnLocation: { ...buildReturnLocation(order, vendor), phone: undefined },
         // Never refunded; surfaced so the UI can say so up front.
         platformFeeRetained: r2(order.platformFee || 0),
         existingReturns: existing,
@@ -492,6 +493,10 @@ export const createReturnRequest = async (req, res) => {
 
 const sanitizeReturnForCustomer = (ret) => {
   const r = ret?.toObject ? ret.toObject() : { ...ret };
+  if (r.returnLocation) {
+    r.returnLocation = { ...r.returnLocation };
+    delete r.returnLocation.phone;
+  }
   if (r.pickup) {
     r.pickup = { ...r.pickup };
     delete r.pickup.sellerOtp;
