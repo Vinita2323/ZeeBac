@@ -4,7 +4,7 @@ import User from '../models/User.js';
 import Vendor from '../models/Vendor.js';
 import { customerLogin, vendorLogin, sendOtp } from './auth.controller.js';
 import Referral from '../models/Referral.js';
-import { setupSecurityPin as setupUserPin } from './user.controller.js';
+import bcrypt from 'bcryptjs';
 import { setupSecurityPin as setupVendorPin } from './vendor.controller.js';
 
 beforeAll(connectTestDb, 60000);
@@ -28,8 +28,7 @@ const mockRes = () => {
 // would suddenly start appearing on the next reload. Same bug, two symptoms.
 describe('customerLogin / vendorLogin — security field included at login (QA regression)', () => {
   it('customer: login response reports hasPin true and never leaks the hash', async () => {
-    const user = await User.create({ zeebacId: 'ZBC-LOGIN01', name: 'Priya Das', phone: '9800000001' });
-    await setupUserPin({ user: { id: user._id.toString() }, body: { pin: '1234' } }, mockRes());
+    const user = await User.create({ zeebacId: 'ZBC-LOGIN01', name: 'Priya Das', phone: '9800000001', security: { securityPin: await bcrypt.hash('1234', 10) } });
 
     const res = mockRes();
     await customerLogin({ body: { phone: user.phone, otp: '1234' } }, res);

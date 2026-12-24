@@ -4,7 +4,6 @@ import { safeNavigateBack, useBackableSubview } from '../../../utils/navigationU
 import { UserAPI } from '../../../services/api';
 import BottomNavBar from '../components/common/BottomNavBar';
 import useAuthStore from '../../../store/useAuthStore';
-import { verifyBiometricCredential } from '../../../utils/biometric.util';
 import LoanComingSoonModal from '../components/LoanComingSoonModal';
 import useLanguageStore from '../../../store/useLanguageStore';
 import QRCode from 'qrcode';
@@ -360,14 +359,6 @@ function CashoutSubView({
   const [result, setResult] = useState(null); // { success, isAuto, amount, message }
   const [errorMsg, setErrorMsg] = useState('');
   
-  // Biometric & PIN Security States
-  const isSecurityProtected = false;
-  const [showSecurityModal, setShowSecurityModal] = useState(false);
-  const [authMode, setAuthMode] = useState('biometric'); // 'biometric' | 'pin'
-  const [authPin, setAuthPin] = useState('');
-  const [authError, setAuthError] = useState('');
-  const [isVerifyingSecurity, setIsVerifyingSecurity] = useState(false);
-
   const bankDetails = currentUser?.bankDetails || {};
   const hasBank = !!bankDetails.accountNumber || !!bankDetails.upiId;
   const AUTO_LIMIT = 5000;
@@ -440,50 +431,9 @@ function CashoutSubView({
     }
   };
 
-  const triggerBiometricPrompt = async () => {
-    setIsVerifyingSecurity(true);
-    setAuthError('');
-    try {
-      const bioRes = await verifyBiometricCredential(currentUser?.security?.biometricCredentialId);
-      if (bioRes.success) {
-        setShowSecurityModal(false);
-        await executeWithdrawal();
-      } else {
-        setAuthError(bioRes.error || 'Biometric validation failed. Use your PIN.');
-        setAuthMode('pin');
-      }
-    } catch (err) {
-      setAuthError('Biometric verification failed. Please enter your PIN.');
-      setAuthMode('pin');
-    } finally {
-      setIsVerifyingSecurity(false);
-    }
-  };
-
   const handleWithdrawClick = async () => {
     if (!validateInput()) return;
     await executeWithdrawal();
-  };
-
-  const handleVerifyPinAndWithdraw = async (e) => {
-    e.preventDefault();
-    if (!authPin.trim()) return;
-
-    setIsVerifyingSecurity(true);
-    setAuthError('');
-    try {
-      const res = await UserAPI.verifySecurityPin(authPin.trim());
-      if (res.success) {
-        setShowSecurityModal(false);
-        await executeWithdrawal();
-      } else {
-        setAuthError(res.message || 'Incorrect PIN. Try again.');
-      }
-    } catch (err) {
-      setAuthError(err.response?.data?.message || err.message || 'Incorrect Security PIN / Password.');
-    } finally {
-      setIsVerifyingSecurity(false);
-    }
   };
 
   // ─── Success State ───
@@ -1062,15 +1012,6 @@ function RechargeSubView({ balance, currentUser, onBack, setBalance, onRechargeS
   const [errorMsg, setErrorMsg] = useState('');
   const [receipt, setReceipt] = useState(null);
 
-  // Security Auth Modal State
-  const [showSecurityModal, setShowSecurityModal] = useState(false);
-  const [authMode, setAuthMode] = useState('biometric');
-  const [authPin, setAuthPin] = useState('');
-  const [authError, setAuthError] = useState('');
-  const [isVerifyingSecurity, setIsVerifyingSecurity] = useState(false);
-
-  const isSecurityProtected = false;
-
   const OPERATORS = [
     { name: 'Jio', bg: 'bg-blue-600', text: 'text-blue-600', border: 'border-blue-500', badge: 'True 5G' },
     { name: 'Airtel', bg: 'bg-red-600', text: 'text-red-600', border: 'border-red-500', badge: 'Airtel 5G Plus' },
@@ -1192,27 +1133,6 @@ function RechargeSubView({ balance, currentUser, onBack, setBalance, onRechargeS
     }
 
     await executeRecharge();
-  };
-
-  const handleVerifyPinAndRecharge = async (e) => {
-    e.preventDefault();
-    if (!authPin.trim()) return;
-
-    setIsVerifyingSecurity(true);
-    setAuthError('');
-    try {
-      const res = await UserAPI.verifySecurityPin(authPin.trim());
-      if (res.success) {
-        setShowSecurityModal(false);
-        await executeRecharge();
-      } else {
-        setAuthError(res.message || 'Incorrect PIN. Try again.');
-      }
-    } catch (err) {
-      setAuthError(err.response?.data?.message || err.message || 'Incorrect Security PIN.');
-    } finally {
-      setIsVerifyingSecurity(false);
-    }
   };
 
   // ─── Success Receipt View ───

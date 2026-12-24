@@ -4566,7 +4566,6 @@ export const processMerchantPayment = async (req, res) => {
   const session = await mongoose.startSession();
   try {
     const { recipientZeebacId, amount, notes } = req.body;
-    const securityPin = req.body.securityPin || req.body.pin;
 
     const parsedAmount = parseFloat(amount);
     if (!Number.isFinite(parsedAmount) || parsedAmount < 1) {
@@ -4584,17 +4583,6 @@ export const processMerchantPayment = async (req, res) => {
 
     if (payer.status !== 'Verified') {
       return res.status(403).json({ success: false, message: 'Your merchant account must be verified to make merchant payments.' });
-    }
-
-    // Verify Security PIN if payer has configured one
-    if (payer.security?.securityPin) {
-      if (!securityPin) {
-        return res.status(400).json({ success: false, message: 'Security PIN is required to authorize payment.', code: 'PIN_REQUIRED' });
-      }
-      const isMatch = await bcrypt.compare(String(securityPin).trim(), payer.security.securityPin);
-      if (!isMatch) {
-        return res.status(400).json({ success: false, message: 'Invalid Security PIN.', code: 'INVALID_PIN' });
-      }
     }
 
     const recipient = await Vendor.findOne({

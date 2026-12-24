@@ -31,10 +31,9 @@ export default function MerchantPaymentPage() {
   const [isProcessing, setIsProcessing] = useState(false);
   const isSubmittingRef = useRef(false);
 
-  // PIN modal state (for Wallet payments)
-  const [showPinModal, setShowPinModal] = useState(false);
-  const [pin, setPin] = useState('');
-  const [pinError, setPinError] = useState('');
+  // Confirmation dialog state (for Wallet payments)
+  const [showConfirmModal, setShowConfirmModal] = useState(false);
+  const [payError, setPayError] = useState('');
 
   // Receipt state
   const [receiptData, setReceiptData] = useState(null);
@@ -177,10 +176,8 @@ export default function MerchantPaymentPage() {
         );
         return;
       }
-      // Open PIN modal
-      setPin('');
-      setPinError('');
-      setShowPinModal(true);
+      setPayError('');
+      setShowConfirmModal(true);
     } else {
       // Razorpay
       handleRazorpayPayment();
@@ -192,17 +189,16 @@ export default function MerchantPaymentPage() {
     if (isProcessing || isSubmittingRef.current) return;
     isSubmittingRef.current = true;
     setIsProcessing(true);
-    setPinError('');
+    setPayError('');
 
     try {
       const res = await VendorAPI.processMerchantPayment({
         recipientZeebacId: foundRecipient.zeebacId,
-        amount: purchaseAmount,
-        pin: pin.trim()
+        amount: purchaseAmount
       });
 
       if (res.success) {
-        setShowPinModal(false);
+        setShowConfirmModal(false);
         if (res.data?.newPayerBalance !== undefined) {
           updateBalance(res.data.newPayerBalance);
         }
@@ -222,11 +218,11 @@ export default function MerchantPaymentPage() {
         setStep('receipt');
         showSnackbar('Merchant Payment Successful! Cashback credited.', 'success');
       } else {
-        setPinError(res.message || 'Payment failed.');
+        setPayError(res.message || 'Payment failed.');
       }
     } catch (err) {
       const msg = err.response?.data?.message || err.message || 'Payment failed.';
-      setPinError(msg);
+      setPayError(msg);
       showSnackbar(msg, 'error');
     } finally {
       setIsProcessing(false);
@@ -812,42 +808,27 @@ export default function MerchantPaymentPage() {
         </div>
       )}
 
-      {/* ================= PIN AUTHORIZATION MODAL ================= */}
-      {showPinModal && (
+      {/* ================= PAYMENT CONFIRMATION MODAL ================= */}
+      {showConfirmModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
           <div className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl space-y-4 animate-reveal text-center max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain">
             <div className="w-14 h-14 rounded-full bg-primary/10 text-primary flex items-center justify-center mx-auto">
-              <span className="material-symbols-outlined text-[30px]">lock</span>
+              <span className="material-symbols-outlined text-[30px]">account_balance_wallet</span>
             </div>
 
             <div>
-              <h3 className="font-black text-lg text-on-surface">Authorize Payment</h3>
+              <h3 className="font-black text-lg text-on-surface">Confirm Payment</h3>
               <p className="text-[12px] text-on-surface-variant mt-1">
-                Enter your 4-digit Security PIN to transfer{' '}
+                Transfer{' '}
                 <span className="font-bold text-on-surface">₹{totalPayable.toFixed(2)}</span> to{' '}
-                <span className="font-bold text-on-surface">{foundRecipient?.storeName}</span>
+                <span className="font-bold text-on-surface">{foundRecipient?.storeName}</span>{' '}
+                from your ZeeBac Wallet?
               </p>
             </div>
 
-            <div>
-              <input
-                type="password"
-                maxLength={4}
-                value={pin}
-                onChange={(e) => {
-                  const val = e.target.value.replace(/\D/g, '').slice(0, 4);
-                  setPin(val);
-                  if (pinError) setPinError('');
-                }}
-                placeholder="••••"
-                className="w-36 text-center tracking-[1em] text-2xl font-black py-2.5 bg-surface-container-low border-2 border-outline-variant/30 focus:border-primary rounded-2xl outline-none"
-                autoFocus
-              />
-            </div>
-
-            {pinError && (
+            {payError && (
               <p className="text-[12px] font-bold text-red-600 bg-red-50 py-1.5 px-3 rounded-xl">
-                {pinError}
+                {payError}
               </p>
             )}
 
@@ -855,9 +836,8 @@ export default function MerchantPaymentPage() {
               <button
                 type="button"
                 onClick={() => {
-                  setShowPinModal(false);
-                  setPin('');
-                  setPinError('');
+                  setShowConfirmModal(false);
+                  setPayError('');
                 }}
                 disabled={isProcessing}
                 className="flex-1 py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[13px] transition-colors cursor-pointer"

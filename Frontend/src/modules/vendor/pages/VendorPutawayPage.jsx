@@ -359,6 +359,8 @@ export default function VendorPutawayPage() {
                 setActiveTab('station');
                 setStationStep(1);
                 setActiveTask(null);
+                setScannerMode('PRODUCT');
+                setScannerOpen(true);
               }}
               className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-black text-white text-xs font-display font-black shadow-md transition-all active:scale-95 cursor-pointer flex items-center gap-1.5"
             >

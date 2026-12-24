@@ -4,7 +4,6 @@ import { connectTestDb, disconnectTestDb, clearCollections } from '../test/dbSet
 import User from '../models/User.js';
 import Vendor from '../models/Vendor.js';
 import { getMe } from './auth.controller.js';
-import { setupSecurityPin as setupUserPin } from './user.controller.js';
 import { setupSecurityPin as setupVendorPin } from './vendor.controller.js';
 
 beforeAll(connectTestDb, 60000);
@@ -46,8 +45,7 @@ describe('GET /auth/me — security field sanitization', () => {
   });
 
   it('customer: reports hasPin true and never leaks the hash once a PIN exists', async () => {
-    const user = await User.create({ zeebacId: 'ZBC-ME02', name: 'Arjun Nair', phone: '9700000002' });
-    await setupUserPin({ user: { id: user._id.toString() }, body: { pin: '4321' } }, mockRes());
+    const user = await User.create({ zeebacId: 'ZBC-ME02', name: 'Arjun Nair', phone: '9700000002', security: { securityPin: await bcrypt.hash('4321', 10) } });
 
     const res = mockRes();
     await getMe({ user: { id: user._id.toString(), role: 'customer' } }, res);

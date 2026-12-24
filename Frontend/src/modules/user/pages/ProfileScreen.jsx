@@ -7,7 +7,6 @@ import useAuthStore from '../../../store/useAuthStore';
 import { saveFile, shareImage } from '../../../utils/fileActions';
 import useQrCode from '../../../hooks/useQrCode';
 import useSupportConfig, { toWhatsAppHref } from '../../../hooks/useSupportConfig';
-import { getBiometricSupportStatus, describeBiometricUnsupportedReason, registerBiometricCredential } from '../../../utils/biometric.util';
 import LoanComingSoonModal from '../components/LoanComingSoonModal';
 import LogoutConfirmModal from '../../../components/common/LogoutConfirmModal';
 import DeleteAccountModal from '../../../components/common/DeleteAccountModal';
@@ -199,32 +198,12 @@ export default function ProfileScreen({ forcedSection = null }) {
 
   // Settings Toggles
   const [notifications, setNotifications] = useState(currentUser?.preferences?.pushNotifications ?? true);
-  const [biometrics, setBiometrics] = useState(currentUser?.security?.biometricEnabled || false);
-  const [showPinModal, setShowPinModal] = useState(false);
-  const [pinMode, setPinMode] = useState('setup'); // 'setup' | 'change'
-  const [securityToast, setSecurityToast] = useState('');
-  // Checked once on mount so an unsupported device (e.g. Play Services FIDO
-  // module missing/outdated — common on older/budget Android phones) shows a
-  // disabled toggle with the real reason upfront, instead of letting the user
-  // go through PIN setup only to have biometric enrollment fail afterwards.
-  const [biometricSupport, setBiometricSupport] = useState({ checked: false, supported: true, reason: null, detail: null });
 
   useEffect(() => {
-    if (currentUser?.security) {
-      setBiometrics(!!currentUser.security.biometricEnabled);
-    }
     if (currentUser?.preferences) {
       setNotifications(currentUser.preferences.pushNotifications ?? true);
     }
   }, [currentUser]);
-
-  useEffect(() => {
-    let cancelled = false;
-    getBiometricSupportStatus().then((status) => {
-      if (!cancelled) setBiometricSupport({ checked: true, ...status });
-    });
-    return () => { cancelled = true; };
-  }, []);
 
   const handleToggleNotifications = async (e) => {
     const next = e.target.checked;
@@ -239,92 +218,6 @@ export default function ProfileScreen({ forcedSection = null }) {
     } catch (err) {
       console.error('Failed to update notification preference', err);
       setNotifications(!next);
-    }
-  };
-
-  const enrollBiometrics = async () => {
-    try {
-      const status = await getBiometricSupportStatus();
-      if (!status.supported) {
-        setBiometrics(false);
-        setSecurityToast(`${describeBiometricUnsupportedReason(status.reason, status.detail)}`);
-        setTimeout(() => setSecurityToast(''), 7000);
-        return;
-      }
-
-      const bioRes = await registerBiometricCredential(currentUser);
-      if (bioRes.success) {
-        await UserAPI.toggleBiometricSecurity(true, bioRes.credentialId);
-        updateProfileStore({
-          security: {
-            // Read fresh from the store, not the closured `currentUser` prop —
-            // this can run right after handleSubmitPin's own hasPin:true
-            // update in the same PIN-setup flow, before this component
-            // re-renders, and spreading the stale prop here would silently
-            // revert hasPin back to false.
-            ...useAuthStore.getState().currentUser?.security,
-            biometricEnabled: true,
-            biometricCredentialId: bioRes.credentialId,
-          }
-        });
-        setBiometrics(true);
-        setSecurityToast('Biometric security enabled! Cashouts are now protected with your fingerprint / Face ID.');
-        setTimeout(() => setSecurityToast(''), 4000);
-      } else {
-        setSecurityToast(bioRes.error || 'Biometric registration cancelled.');
-        setBiometrics(false);
-        setTimeout(() => setSecurityToast(''), 4000);
-      }
-    } catch (err) {
-      console.error(err);
-      setSecurityToast('Failed to setup biometrics.');
-      setBiometrics(false);
-      setTimeout(() => setSecurityToast(''), 4000);
-    }
-  };
-
-  const handleToggleBiometrics = async (e) => {
-    const shouldEnable = e.target.checked;
-    setSecurityToast('');
-
-    if (shouldEnable) {
-      // If user hasn't configured a backup PIN yet, prompt PIN setup first
-      if (!currentUser?.security?.hasPin) {
-        setPinMode('setup');
-        setShowPinModal(true);
-        return;
-      }
-      await enrollBiometrics();
-    } else {
-      try {
-        const res = await UserAPI.toggleBiometricSecurity(false);
-        if (res.success) {
-          updateProfileStore({ security: { ...useAuthStore.getState().currentUser?.security, biometricEnabled: false } });
-          setBiometrics(false);
-          setSecurityToast('Biometric security disabled.');
-          setTimeout(() => setSecurityToast(''), 3500);
-        }
-      } catch (err) {
-        console.error('Failed to disable biometrics', err);
-      }
-    }
-  };
-
-  const handlePinSubmit = async (pin, currentPin) => {
-    const res = await UserAPI.setupSecurityPin(pin, currentPin || null);
-    if (res.success) {
-      updateProfileStore({
-        security: {
-          ...useAuthStore.getState().currentUser?.security,
-          hasPin: true,
-        },
-      });
-      if (pinMode === 'setup') {
-        await enrollBiometrics();
-      } else {
-        setSecurityToast('4-Digit Security PIN updated successfully.');
-        setTimeout(() => setSecurityToast(''), 3500);
-      }
     }
   };
 

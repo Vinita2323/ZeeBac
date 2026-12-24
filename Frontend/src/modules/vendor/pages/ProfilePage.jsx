@@ -107,16 +107,11 @@ export default function ProfilePage({ openDocs = false }) {
   // Live UPI-network name lookup: { status, customerName, message, upiId }
   const [upiLookup, setUpiLookup] = useState(null);
   const [showNotificationsModal, setShowNotificationsModal] = useState(false);
-  const [showSecurityModal, setShowSecurityModal] = useState(false);
   const [showSupportModal, setShowSupportModal] = useState(false);
   const [showAboutModal, setShowAboutModal] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const [showLoanModal, setShowLoanModal] = useState(false);
   const [showPayLaterModal, setShowPayLaterModal] = useState(false);
-
-  // Security PIN state
-  const [pinInput, setPinInput] = useState('');
-  const [isSavingPin, setIsSavingPin] = useState(false);
 
   // Notification sound settings (stored in localStorage)
   const [soundSettings, setSoundSettings] = useState(() => {
@@ -507,31 +502,6 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
     toast.success('Playing test order alert!');
   };
 
-  // Save 4-Digit Security PIN
-  const handleSavePin = async (e) => {
-    e.preventDefault();
-    if (pinInput.length !== 4) {
-      toast.error('PIN must be 4 digits');
-      return;
-    }
-    setIsSavingPin(true);
-    try {
-      const res = await VendorAPI.setupSecurityPin(pinInput);
-      if (res.success) {
-        updateProfileStore({
-          security: { ...useAuthStore.getState().currentUser?.security, hasPin: true },
-        });
-        toast.success('4-Digit Security PIN set successfully!');
-        setPinInput('');
-        setShowSecurityModal(false);
-      }
-    } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to set PIN');
-    } finally {
-      setIsSavingPin(false);
-    }
-  };
-
   // Confirm and Execute Logout
   const handleConfirmLogout = () => {
     logout('vendor');
@@ -832,25 +802,6 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
               </div>
               <span className="text-[13px] font-bold text-slate-800 group-hover:text-purple-700 transition-colors truncate">
                 {t('Notification Settings')}
-              </span>
-            </div>
-            <span className="material-symbols-outlined text-[18px] text-slate-400 group-hover:translate-x-0.5 transition-transform">
-              chevron_right
-            </span>
-          </button>
-
-          {/* 7. Security PIN */}
-          <button
-            type="button"
-            onClick={() => setShowSecurityModal(true)}
-            className="w-full px-3.5 py-3 md:px-5 md:py-4 hover:bg-slate-50 flex items-center justify-between transition-colors cursor-pointer group active:bg-slate-100"
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-8 h-8 rounded-lg bg-violet-50 text-violet-600 flex items-center justify-center shrink-0">
-                <span className="material-symbols-outlined text-[18px]">security</span>
-              </div>
-              <span className="text-[13px] font-bold text-slate-800 group-hover:text-purple-700 transition-colors truncate">
-                {t('Security & App Lock')}
               </span>
             </div>
             <span className="material-symbols-outlined text-[18px] text-slate-400 group-hover:translate-x-0.5 transition-transform">
@@ -1422,53 +1373,6 @@ Did you pick AM instead of PM? Press Cancel to fix it, or OK to save anyway.`
             >
               Done
             </button>
-          </div>
-        </div>,
-        document.body
-      )}
-
-      {/* ───────────────────────────────────────────────────────────── */}
-      {/* MODAL 5: SECURITY & BIOMETRICS */}
-      {/* ───────────────────────────────────────────────────────────── */}
-      {showSecurityModal && createPortal(
-        <div className="fixed inset-0 z-[1000] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-reveal">
-          <div className="bg-white rounded-3xl max-w-sm w-full p-5 shadow-2xl space-y-4 text-left max-h-[90dvh] overflow-y-auto overscroll-contain">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
-              <div className="flex items-center gap-2">
-                <span className="material-symbols-outlined text-violet-600 text-[22px]">lock</span>
-                <h3 className="font-display font-black text-[15px] text-slate-900">
-                  Security & App Lock
-                </h3>
-              </div>
-              <button
-                onClick={() => setShowSecurityModal(false)}
-                className="w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-500 cursor-pointer"
-              >
-                <span className="material-symbols-outlined text-[18px]">close</span>
-              </button>
-            </div>
-
-            <form onSubmit={handleSavePin} className="space-y-3 pt-1">
-              <div>
-                <label className="text-[11px] font-bold text-slate-700 block mb-1">Set 4-Digit Security PIN</label>
-                <input
-                  type="password"
-                  maxLength={4}
-                  value={pinInput}
-                  onChange={(e) => setPinInput(e.target.value.replace(/\D/g, ''))}
-                  placeholder="••••"
-                  className="w-full h-11 px-3 text-center tracking-[0.5em] bg-slate-50 border border-slate-200 rounded-xl text-[18px] font-mono outline-none focus:bg-white focus:border-primary"
-                />
-              </div>
-
-              <button
-                type="submit"
-                disabled={pinInput.length !== 4 || isSavingPin}
-                className="w-full py-2.5 rounded-xl btn-primary-gradient text-white font-bold text-[12px] shadow-sm disabled:opacity-50 cursor-pointer"
-              >
-                {isSavingPin ? 'Saving PIN...' : 'Save 4-Digit PIN'}
-              </button>
-            </form>
           </div>
         </div>,
         document.body

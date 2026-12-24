@@ -413,7 +413,7 @@ describe('Merchant-to-Merchant Payment & Cashback Flow', () => {
     );
   });
 
-  it('enforces PIN verification when payer has security PIN configured', async () => {
+  it('does not ask for a PIN, even when the payer set one before the feature was removed', async () => {
     const salt = await bcrypt.genSalt(10);
     const pinHash = await bcrypt.hash('1234', salt);
 
@@ -423,33 +423,11 @@ describe('Merchant-to-Merchant Payment & Cashback Flow', () => {
     });
     const { vendor: seller } = await makeVendor();
 
-    // Wrong PIN attempt
-    const badReq = {
-      user: { id: payer._id.toString() },
-      body: {
-        recipientZeebacId: seller.zeebacId,
-        amount: 500,
-        pin: '9999'
-      }
-    };
-    const badRes = makeRes();
-    await processMerchantPayment(badReq, badRes);
-
-    expect(badRes.status).toHaveBeenCalledWith(400);
-    expect(badRes.json).toHaveBeenCalledWith(
-      expect.objectContaining({
-        success: false,
-        message: expect.stringContaining('Invalid Security PIN')
-      })
-    );
-
-    // Correct PIN attempt
     const goodReq = {
       user: { id: payer._id.toString() },
       body: {
         recipientZeebacId: seller.zeebacId,
-        amount: 500,
-        pin: '1234'
+        amount: 500
       }
     };
     const goodRes = makeRes();

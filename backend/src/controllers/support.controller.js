@@ -196,7 +196,7 @@ const DEFAULT_FAQS = [
   },
   {
     question: "When can I cash out my rewards?",
-    answer: "You can cash out your reward balance directly to your linked bank account or UPI ID. Go to Wallet -> Cashout, choose your transfer method, and verify with your biometric or PIN. Deposits typically take 5-10 minutes.",
+    answer: "You can cash out your reward balance directly to your linked bank account or UPI ID. Go to Wallet -> Cashout, enter the amount, and confirm your withdrawal. Deposits typically take 5-10 minutes.",
     category: "Wallet",
     target: "customer",
     order: 2,
@@ -216,14 +216,6 @@ const DEFAULT_FAQS = [
     category: "General",
     target: "customer",
     order: 4,
-    isActive: true,
-  },
-  {
-    question: "How do I secure my wallet transactions?",
-    answer: "You can enable a 4-8 digit Security PIN and device biometrics (Fingerprint/Face ID) under your Profile -> Security Settings. This prevents unauthorized payments or withdrawals.",
-    category: "Security",
-    target: "customer",
-    order: 5,
     isActive: true,
   },
   // Vendor FAQs

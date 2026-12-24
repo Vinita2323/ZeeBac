@@ -28,9 +28,6 @@ import {
   getRewardData,
   claimScratchCard,
   getMyQrToken,
-  setupSecurityPin,
-  toggleBiometricSecurity,
-  verifySecurityPin,
   createUserWalletOrder,
   verifyUserWalletPayment,
   getWalletDynamicUpiQr,
@@ -49,7 +46,7 @@ import { getProductReviews } from '../controllers/productReview.controller.js';
 import { getMyReferrals } from '../controllers/referral.controller.js';
 import { getRechargePlans, processMobileRecharge, getMyRecharges } from '../controllers/recharge.controller.js';
 import { protect, requireRole } from '../middlewares/auth.middleware.js';
-import { otpLimiter, pinLimiter } from '../middlewares/rateLimit.middleware.js';
+import { otpLimiter } from '../middlewares/rateLimit.middleware.js';
 import { upload } from '../middlewares/multer.middleware.js';
 import { getCustomerDeletionStatus, deleteCustomerAccount } from '../controllers/accountDeletion.controller.js';
 import { getMyBnplInterest, registerBnplInterest } from '../controllers/bnpl.controller.js';
@@ -137,11 +134,6 @@ router.post('/addresses', addSavedAddress);
 router.put('/addresses/:id', updateSavedAddress);
 router.delete('/addresses/:id', deleteSavedAddress);
 router.put('/addresses/:id/default', setDefaultAddress);
-
-// Biometric & PIN Security
-router.post('/security/setup-pin', pinLimiter, setupSecurityPin);
-router.post('/security/toggle-biometric', toggleBiometricSecurity);
-router.post('/security/verify-pin', pinLimiter, verifySecurityPin);
 
 // Cashback comes from orders and store bills only: no UTR claims, no bill-photo requests.
 const cashbackClaimsRemoved = (req, res) =>

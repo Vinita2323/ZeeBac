@@ -987,19 +987,6 @@ export const VendorAPI = {
     const res = await apiClient.put('/vendor/upi-id', { upiId });
     return res.data;
   },
-  // Security: PIN & Biometrics
-  setupSecurityPin: async (pin, currentPin = null) => {
-    const res = await apiClient.post('/vendor/security/setup-pin', { pin, currentPin });
-    return res.data;
-  },
-  toggleBiometricSecurity: async (enabled, credentialId = null) => {
-    const res = await apiClient.post('/vendor/security/toggle-biometric', { enabled, credentialId });
-    return res.data;
-  },
-  verifySecurityPin: async (pin) => {
-    const res = await apiClient.post('/vendor/security/verify-pin', { pin });
-    return res.data;
-  },
 
   // Reviews
   getMyProductReviews: async () => (await apiClient.get('/vendor/product-reviews')).data,
@@ -1260,19 +1247,6 @@ export const UserAPI = {
   },
   getMyRecharges: async () => {
     const res = await apiClient.get('/user/recharge/history');
-    return res.data;
-  },
-  // Security: PIN & Biometrics
-  setupSecurityPin: async (pin, currentPin = null) => {
-    const res = await apiClient.post('/user/security/setup-pin', { pin, currentPin });
-    return res.data;
-  },
-  toggleBiometricSecurity: async (enabled, credentialId = null) => {
-    const res = await apiClient.post('/user/security/toggle-biometric', { enabled, credentialId });
-    return res.data;
-  },
-  verifySecurityPin: async (pin) => {
-    const res = await apiClient.post('/user/security/verify-pin', { pin });
     return res.data;
   },
   // Phase 4E
