@@ -50,6 +50,8 @@ import {
 import { ensureVendorWelcomeCoins } from '../utils/vendorWelcomeCoins.util.js';
 import { isZeroCoinGateEnabled, syncVendorCoinBalance } from '../utils/vendorCoinSync.util.js';
 import { getSellerBalance } from '../utils/sellerSettlement.util.js';
+import { vendorSalesPipeline } from '../utils/vendorSales.util.js';
+import { computePosCashback } from '../utils/posCashback.util.js';
 import logger from '../utils/logger.js';
 import { sendOtpSms } from '../utils/sms.util.js';
 import { verifyOtpOnly } from './auth.controller.js';
@@ -73,7 +75,7 @@ import { getRazorpayInstance, verifyRazorpaySignature, fetchVerifiedPaymentAmoun
 import { signQrToken, verifyQrToken, looksLikeQrToken, VENDOR_QR_TTL_SECONDS } from '../utils/qr.util.js';
 import CashbackSettlement from '../models/CashbackSettlement.js';
 import {
-  getVendorRedemptionCapacity,
+  describeSettlement, getVendorRedemptionCapacity,
   getVendorIssuanceCapacity,
   getVendorSettlementSummary,
   recordCashbackIssuance,
@@ -754,24 +756,10 @@ export const getDashboardStats = async (req, res) => {
     // Start of Current Year in IST converted back to UTC
     const startOfYearUtc = new Date(Date.UTC(istNow.getUTCFullYear(), 0, 1) - istOffset);
 
-    // Multi-period aggregation with Cash vs Digital breakdown
+    // Multi-period aggregation (counter sales + delivered online orders) with
+    // Cash vs Digital breakdown
     const salesStats = await Transaction.aggregate([
-      { $match: { vendorId: vendor._id, status: 'Approved' } },
-      {
-        $project: {
-          amount: 1,
-          cashbackAmount: 1,
-          customerId: 1,
-          txDate: { $ifNull: ["$timestamp", "$createdAt"] },
-          isCash: {
-            $regexMatch: {
-              input: { $ifNull: ["$paymentMethod", "Cash"] },
-              regex: "cash",
-              options: "i"
-            }
-          }
-        }
-      },
+      ...vendorSalesPipeline(vendor._id),
       {
         $facet: {
           allTime: [
@@ -863,13 +851,14 @@ export const getDashboardStats = async (req, res) => {
       }
     ]);
 
+    const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
     const extractPeriod = (facetArr) => {
       const row = facetArr?.[0] || {};
-      const total = row.totalRevenue || 0;
-      const cash = row.cashRevenue || 0;
-      const digital = row.digitalRevenue || 0;
+      const total = r2(row.totalRevenue);
+      const cash = r2(row.cashRevenue);
+      const digital = r2(row.digitalRevenue);
       const transactions = row.totalTransactions || 0;
-      const cashbackGiven = row.totalCashbackGiven || 0;
+      const cashbackGiven = r2(row.totalCashbackGiven);
       const cashPercentage = total > 0 ? Math.round((cash / total) * 100) : 0;
       const digitalPercentage = total > 0 ? 100 - cashPercentage : 0;
       return {
@@ -894,7 +883,7 @@ export const getDashboardStats = async (req, res) => {
     res.status(200).json({
       success: true,
       data: {
-        totalRevenue: allTime.totalRevenue || 0,
+        totalRevenue: r2(allTime.totalRevenue),
         businessType: vendor.businessType || 'Retailer',
         storeName: vendor.storeName || '',
         // What still stands between this merchant and trading on B2B. A UPI ID
@@ -917,7 +906,7 @@ export const getDashboardStats = async (req, res) => {
         totalCustomers: totalCustomersCount,
         totalTransactions: allTime.totalTransactions || 0,
         avgRating: vendor.stats?.avgRating || 0,
-        totalCashbackGiven: allTime.totalCashbackGiven || 0,
+        totalCashbackGiven: r2(allTime.totalCashbackGiven),
         cashbackRate: vendor.cashbackRate || 5,
         todaySales,
         salesBreakdown: {
@@ -981,14 +970,11 @@ export const getVendorSalesAnalytics = async (req, res) => {
       dateFilter.$lte = endDateUtc;
     }
 
-    const transactions = await Transaction.find({
-      vendorId: vendor._id,
-      status: 'Approved',
-      $or: [
-        { timestamp: dateFilter },
-        { createdAt: dateFilter }
-      ]
-    }).sort({ timestamp: -1, createdAt: -1 });
+    const transactions = await Transaction.aggregate([
+      ...vendorSalesPipeline(vendor._id),
+      { $match: { txDate: dateFilter } },
+      { $sort: { txDate: -1 } },
+    ]);
 
     let totalAmount = 0;
     let cashAmount = 0;
@@ -996,7 +982,7 @@ export const getVendorSalesAnalytics = async (req, res) => {
     let totalCashback = 0;
 
     const formattedList = transactions.map(t => {
-      const isCash = /cash/i.test(t.paymentMethod || 'Cash');
+      const isCash = t.isCash;
       const amt = Number(t.amount) || 0;
       const cb = Number(t.cashbackAmount) || 0;
 
@@ -1009,19 +995,21 @@ export const getVendorSalesAnalytics = async (req, res) => {
       }
 
       return {
-        id: t.transactionId,
+        id: t.saleId,
         _id: t._id,
         customer: t.customerName || t.customerPhone || 'Customer',
         phone: t.customerPhone,
         amount: amt,
         cashbackAmount: cb,
-        paymentMethod: t.paymentMethod || (isCash ? 'Cash' : 'Digital'),
+        paymentMethod: t.paymentMethod,
         isCash,
-        time: t.timestamp || t.createdAt,
-        status: t.status
+        time: t.txDate,
+        status: 'Approved',
+        isOnlineOrder: t.isOnlineOrder
       };
     });
 
+    const r2 = (n) => Math.round(n * 100) / 100;
     const totalTxns = formattedList.length;
     const cashPercentage = totalAmount > 0 ? Math.round((cashAmount / totalAmount) * 100) : 0;
     const digitalPercentage = totalAmount > 0 ? 100 - cashPercentage : 0;
@@ -1032,11 +1020,11 @@ export const getVendorSalesAnalytics = async (req, res) => {
         period,
         startDate: startDateUtc,
         summary: {
-          total: totalAmount,
-          cash: cashAmount,
-          digital: digitalAmount,
+          total: r2(totalAmount),
+          cash: r2(cashAmount),
+          digital: r2(digitalAmount),
           transactions: totalTxns,
-          cashbackGiven: totalCashback,
+          cashbackGiven: r2(totalCashback),
           cashPercentage,
           digitalPercentage
         },
@@ -2450,35 +2438,16 @@ export const logPurchase = async (req, res) => {
     const actualPaidAmount = Math.max(0, Math.round((parsedAmount - pointsToRedeem) * 100) / 100);
 
     // ── Calculate Cashback Strictly on Actual Eligible Paid Amount (NEVER on redeemed points!) ──
-    const effectiveCashbackPercent = Number(customCashbackPercent) > 0 ? Number(customCashbackPercent) : (vendor.cashbackRate || 5);
-    const paidRatio = parsedAmount > 0 ? (actualPaidAmount / parsedAmount) : 0;
-
-    const sanitizedItems = (Array.isArray(items) ? items : []).map((i) => ({
-      productId: (i.productId && mongoose.Types.ObjectId.isValid(i.productId)) ? i.productId : null,
-      variantId: (i.variantId && mongoose.Types.ObjectId.isValid(i.variantId)) ? i.variantId : null,
-      name: String(i.name || 'Store Item').trim(),
-      price: Math.max(0, Number(i.price || i.rate || 0)),
-      quantity: Math.max(1, Number(i.quantity || 1)),
-      total: Math.max(0, Number(i.total || (Number(i.price || i.rate || 0) * Math.max(1, Number(i.quantity || 1))))),
-      cashbackPercentage: Number(i.cashbackPercentage || effectiveCashbackPercent || 0),
-    }));
-
-    let computedCashback = 0;
-    let hasItemSpecificCashback = false;
-    for (const it of sanitizedItems) {
-      if (it.cashbackPercentage && it.cashbackPercentage > 0) {
-        const itemPaid = it.total * paidRatio;
-        computedCashback += Math.round((itemPaid * (it.cashbackPercentage / 100)) * 100) / 100;
-        hasItemSpecificCashback = true;
-      }
-    }
-
-    // promisedCashback = what the bill earns; cashbackAmount = what the store's coins could fund
-    let cashbackAmount = actualPaidAmount <= 0
-      ? 0
-      : (hasItemSpecificCashback && computedCashback > 0
-          ? Math.round(computedCashback * 100) / 100
-          : calculateCashback(actualPaidAmount, effectiveCashbackPercent));
+    // Same rates as an online order, worked out here and not taken from the billing screen.
+    // cashbackAmount starts as what the bill earns, and drops to what the store's coins could fund.
+    const { lines: sanitizedItems, rate: effectiveCashbackPercent, cashback } = await computePosCashback({
+      vendor,
+      items,
+      grossAmount: parsedAmount,
+      paidAmount: actualPaidAmount,
+      billRate: customCashbackPercent,
+    });
+    let cashbackAmount = cashback;
 
     // ── Smart Cashback Issuance Limit Check ──
     // Any points redeemed by customer on this bill immediately increase the merchant's reimbursable capacity
@@ -2887,11 +2856,7 @@ export const getVendorWallet = async (req, res) => {
         totalCashbackGiven,
         smartSettlement: {
           ...smartSettlementCapacity,
-          settlementSummary: smartSettlementCapacity.netSettlementBalance > 0
-            ? `Merchant owes ₹${smartSettlementCapacity.netSettlementBalance} to Zeebac`
-            : smartSettlementCapacity.netSettlementBalance < 0
-            ? `Zeebac owes ₹${Math.abs(smartSettlementCapacity.netSettlementBalance)} to Merchant`
-            : `All settlements cleared. Zero balance due.`,
+          settlementSummary: describeSettlement(smartSettlementCapacity),
           recentSettlements,
         },
       },
@@ -2982,11 +2947,7 @@ export const getSmartCashbackSettlement = async (req, res) => {
       success: true,
       data: {
         ...capacity,
-        settlementSummary: capacity.netSettlementBalance > 0
-          ? `Merchant owes ₹${capacity.netSettlementBalance} to Zeebac`
-          : capacity.netSettlementBalance < 0
-          ? `Zeebac owes ₹${Math.abs(capacity.netSettlementBalance)} to Merchant`
-          : `All settlements cleared. Zero balance due.`,
+        settlementSummary: describeSettlement(capacity),
         settlements,
         rangeStats: {
           rangeIssued,

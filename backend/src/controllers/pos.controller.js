@@ -8,6 +8,7 @@ import { creditWallet, debitWallet, debitVendorCashbackCoins } from '../utils/wa
 import { creditStoreForRedemption } from '../utils/coinFlows.util.js';
 import { runInTransaction } from '../utils/sellerSettlement.util.js';
 import { calculateCashback } from '../utils/cashback.util.js';
+import { computePosCashback } from '../utils/posCashback.util.js';
 import { claimFirstPurchaseReferralBonus } from '../utils/referral.util.js';
 import { getVendorSubscriptionState } from '../utils/subscription.util.js';
 import { cleanIndianPhoneNumber } from '../utils/phone.util.js';
@@ -17,6 +18,13 @@ import { sendNotification } from '../services/notification.service.js';
 import { recordCashbackIssuance, getVendorSettlementSummary } from '../utils/cashbackSettlement.util.js';
 import { getIO } from '../socket/socket.js';
 import { buildPosBillUri, getVendorPayoutUpi } from '../utils/vendorUpi.util.js';
+
+// A checkout bill fixed its cashback from its items when it was made; any other
+// bill earns one rate on the whole amount.
+const promisedBillCashback = (posBill, rate) =>
+  posBill.requiresPayment && posBill.cashbackAmount > 0
+    ? posBill.cashbackAmount
+    : Math.round(posBill.amount * (rate / 100) * 100) / 100;
 
 const safeSocketEmit = (room, event, data) => {
   try {
@@ -596,7 +604,7 @@ export const createPosBillIntent = async (req, res) => {
 
     const {
       amount,
-      items = [],
+      items: rawItems = [],
       customerPhone,
       customerZeebacId,
       customerName,
@@ -620,8 +628,13 @@ export const createPosBillIntent = async (req, res) => {
     }
 
     const billCode = (customBillNo || `BILL-${Date.now().toString().slice(-6)}`).toUpperCase().trim();
-    const cashbackRate = vendor.cashbackRate || 10;
-    const cashbackAmount = Math.round(parsedAmount * (cashbackRate / 100) * 100) / 100;
+    // Same per-item rates as a cash bill or an online order. `amount` is already
+    // net of redeemed points, so the items add up to the bill before points.
+    const { lines: items, rate, cashback: cashbackAmount } = await computePosCashback({
+      vendor, items: rawItems, grossAmount: parsedAmount, paidAmount: parsedAmount,
+    });
+    // One figure for the whole bill: what its items earn on average.
+    const cashbackRate = items.length ? Math.round((cashbackAmount / parsedAmount) * 10000) / 100 : rate;
 
     // ── Smart Cashback Issuance Limit Check ──
     const vendorSettlement = getVendorSettlementSummary(vendor);
@@ -759,7 +772,7 @@ export const payPosBillIntent = async (req, res) => {
     const vendor = posBill.vendor;
     const billAmount = posBill.amount;
     const cashbackRate = posBill.cashbackRate || vendor?.cashbackRate || 10;
-    const promisedCashback = Math.round(billAmount * (cashbackRate / 100) * 100) / 100;
+    const promisedCashback = promisedBillCashback(posBill, cashbackRate);
     let cashbackEarned = promisedCashback;
 
     let createdTx = null;
@@ -1036,7 +1049,7 @@ export const autoConfirmPosBillUtr = async (req, res) => {
     const vendor = posBill.vendor;
     const billAmount = posBill.amount;
     const cashbackRate = posBill.cashbackRate || vendor?.cashbackRate || 10;
-    let cashbackEarned = Math.round(billAmount * (cashbackRate / 100) * 100) / 100;
+    let cashbackEarned = promisedBillCashback(posBill, cashbackRate);
 
     // Credit customer if registered — cashback funded from the store's coins in one transaction
     if (customer && cashbackEarned > 0) {

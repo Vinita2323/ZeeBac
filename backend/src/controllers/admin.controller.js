@@ -29,6 +29,7 @@ import { setZeroCoinGate, syncVendorCoinBalance } from '../utils/vendorCoinSync.
 import { buildPlanSnapshot, syncOpenCycleWithPlan } from '../utils/orderUsage.util.js';
 import { rechainScheduledSubscriptions } from '../utils/subscriptionQueue.util.js';
 import { writeAudit } from '../utils/sellerSettlement.util.js';
+import { platformSalesPipeline } from '../utils/vendorSales.util.js';
 import { resolveReactivatedVendorStatus } from '../utils/vendorSuspension.util.js';
 
 // ─── Dashboard Stats ───
@@ -56,13 +57,6 @@ export const getDashboardStats = async (req, res) => {
     const pendingReturns = await ReturnRequest.countDocuments(ADMIN_ACTION_RETURN_QUERY);
     // UPI coin purchases / wallet top-ups waiting on UTR verification, for the "Zeebac Coins" badge.
     const pendingCoinTopups = await PointsTopupRequest.countDocuments({ status: 'PENDING' });
-
-    const totalTransactions = await Transaction.countDocuments({ status: { $in: ['Approved', 'Success'] } });
-    const revenueAggregation = await Transaction.aggregate([
-      { $match: { status: { $in: ['Approved', 'Success'] } } },
-      { $group: { _id: null, total: { $sum: '$amount' } } }
-    ]);
-    const totalRevenue = revenueAggregation.length > 0 ? revenueAggregation[0].total : 0;
 
     // Platform fee collected from User Cashouts
     const userFeeAgg = await WalletTransaction.aggregate([
@@ -141,24 +135,14 @@ export const getDashboardStats = async (req, res) => {
     const startOfMonthUtc = new Date(Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), 1) - istOffset);
     const startOfYearUtc = new Date(Date.UTC(istNow.getUTCFullYear(), 0, 1) - istOffset);
 
+    // Counter sales + delivered online orders, across every store
     const salesStats = await Transaction.aggregate([
-      { $match: { status: { $in: ['Approved', 'Success'] } } },
-      {
-        $project: {
-          amount: 1,
-          cashbackAmount: 1,
-          txDate: { $ifNull: ["$timestamp", "$createdAt"] },
-          isCash: {
-            $regexMatch: {
-              input: { $ifNull: ["$paymentMethod", "Cash"] },
-              regex: "cash",
-              options: "i"
-            }
-          }
-        }
-      },
+      ...platformSalesPipeline(),
       {
         $facet: {
+          allTime: [
+            { $group: { _id: null, totalRevenue: { $sum: "$amount" }, totalTransactions: { $sum: 1 } } }
+          ],
           today: [
             { $match: { txDate: { $gte: startOfTodayUtc } } },
             {
@@ -233,11 +217,11 @@ export const getDashboardStats = async (req, res) => {
 
     const extractPeriod = (facetArr) => {
       const row = facetArr?.[0] || {};
-      const total = row.totalRevenue || 0;
-      const cash = row.cashRevenue || 0;
-      const digital = row.digitalRevenue || 0;
+      const total = r2money(row.totalRevenue);
+      const cash = r2money(row.cashRevenue);
+      const digital = r2money(row.digitalRevenue);
       const transactions = row.totalTransactions || 0;
-      const cashbackGiven = row.totalCashbackGiven || 0;
+      const cashbackGiven = r2money(row.totalCashbackGiven);
       const cashPercentage = total > 0 ? Math.round((cash / total) * 100) : 0;
       const digitalPercentage = total > 0 ? 100 - cashPercentage : 0;
       return {
@@ -252,6 +236,8 @@ export const getDashboardStats = async (req, res) => {
     };
 
     const facetRes = salesStats[0] || {};
+    const totalRevenue = r2money(facetRes.allTime?.[0]?.totalRevenue);
+    const totalTransactions = facetRes.allTime?.[0]?.totalTransactions || 0;
     const todaySales = extractPeriod(facetRes.today);
     const weeklySales = extractPeriod(facetRes.weekly);
     const monthlySales = extractPeriod(facetRes.monthly);
@@ -344,48 +330,51 @@ export const getAdminSalesAnalytics = async (req, res) => {
       dateFilter.$lte = endDateUtc;
     }
 
-    const transactions = await Transaction.find({
-      status: { $in: ['Approved', 'Success'] },
-      $or: [
-        { timestamp: dateFilter },
-        { createdAt: dateFilter }
-      ]
-    }).sort({ timestamp: -1, createdAt: -1 }).limit(period === 'custom' || period === 'yearly' ? 500 : 150);
+    // Totals cover every sale in the period; only the list below them is capped.
+    const [result = {}] = await Transaction.aggregate([
+      ...platformSalesPipeline(),
+      { $match: { txDate: dateFilter } },
+      {
+        $facet: {
+          summary: [
+            {
+              $group: {
+                _id: null,
+                total: { $sum: '$amount' },
+                cash: { $sum: { $cond: ['$isCash', '$amount', 0] } },
+                digital: { $sum: { $cond: ['$isCash', 0, '$amount'] } },
+                cashbackGiven: { $sum: '$cashbackAmount' },
+                transactions: { $sum: 1 },
+              },
+            },
+          ],
+          list: [{ $sort: { txDate: -1 } }, { $limit: period === 'custom' || period === 'yearly' ? 500 : 150 }],
+        },
+      },
+    ]);
 
-    let totalAmount = 0;
-    let cashAmount = 0;
-    let digitalAmount = 0;
-    let totalCashback = 0;
+    const summary = result.summary?.[0] || {};
+    const totalAmount = r2money(summary.total);
+    const cashAmount = r2money(summary.cash);
+    const digitalAmount = r2money(summary.digital);
+    const totalCashback = r2money(summary.cashbackGiven);
+    const totalTxns = summary.transactions || 0;
 
-    const formattedList = transactions.map(t => {
-      const isCash = /cash/i.test(t.paymentMethod || 'Cash');
-      const amt = Number(t.amount) || 0;
-      const cb = Number(t.cashbackAmount) || 0;
+    const formattedList = (result.list || []).map((t) => ({
+      id: t.saleId,
+      _id: t._id,
+      customer: t.customerName || t.customerPhone || 'Customer',
+      vendor: t.vendorName || 'Vendor Shop',
+      phone: t.customerPhone,
+      amount: Number(t.amount) || 0,
+      cashbackAmount: Number(t.cashbackAmount) || 0,
+      paymentMethod: t.paymentMethod,
+      isCash: t.isCash,
+      time: t.txDate,
+      status: 'Approved',
+      isOnlineOrder: t.isOnlineOrder,
+    }));
 
-      totalAmount += amt;
-      totalCashback += cb;
-      if (isCash) {
-        cashAmount += amt;
-      } else {
-        digitalAmount += amt;
-      }
-
-      return {
-        id: t.transactionId,
-        _id: t._id,
-        customer: t.customerName || t.customerPhone || 'Customer',
-        vendor: t.vendorName || 'Vendor Shop',
-        phone: t.customerPhone,
-        amount: amt,
-        cashbackAmount: cb,
-        paymentMethod: t.paymentMethod || (isCash ? 'Cash' : 'Digital'),
-        isCash,
-        time: t.timestamp || t.createdAt,
-        status: t.status
-      };
-    });
-
-    const totalTxns = formattedList.length;
     const cashPercentage = totalAmount > 0 ? Math.round((cashAmount / totalAmount) * 100) : 0;
     const digitalPercentage = totalAmount > 0 ? 100 - cashPercentage : 0;
 
@@ -1247,33 +1236,31 @@ export const getAllTransactions = async (req, res) => {
 
 export const getRevenueAnalytics = async (req, res) => {
   try {
-    const sevenDaysAgo = new Date();
-    sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6);
-    sevenDaysAgo.setHours(0, 0, 0, 0);
+    // Last 7 days including today, by India date
+    const dayMs = 24 * 60 * 60 * 1000;
+    const istOffset = 5.5 * 60 * 60 * 1000;
+    const istToday = Math.floor((Date.now() + istOffset) / dayMs) * dayMs;
+    const istStart = istToday - 6 * dayMs;
 
-    const transactions = await Transaction.aggregate([
-      { $match: { createdAt: { $gte: sevenDaysAgo } } },
+    const sales = await Transaction.aggregate([
+      ...platformSalesPipeline(),
+      { $match: { txDate: { $gte: new Date(istStart - istOffset) } } },
       { $group: {
-        _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt" } },
+        _id: { $dateToString: { format: "%Y-%m-%d", date: "$txDate", timezone: "+05:30" } },
         totalAmount: { $sum: "$amount" }
       }},
-      { $sort: { _id: 1 } }
     ]);
 
     // Fill missing days with 0
     const labels = [];
     const amounts = [];
     const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-    
+
     for (let i = 0; i < 7; i++) {
-      const d = new Date(sevenDaysAgo);
-      d.setDate(d.getDate() + i);
+      const d = new Date(istStart + i * dayMs);
       const dateString = d.toISOString().split('T')[0];
-      const dayName = days[d.getDay()];
-      
-      const found = transactions.find(t => t._id === dateString);
-      labels.push(dayName);
-      amounts.push(found ? found.totalAmount : 0);
+      labels.push(days[d.getUTCDay()]);
+      amounts.push(r2money(sales.find((t) => t._id === dateString)?.totalAmount));
     }
 
     res.status(200).json({ success: true, data: { labels, amounts } });

@@ -115,10 +115,15 @@ export const getVendorRedemptionCapacity = (vendor) => {
   const remainingCapacity = Math.max(0, Math.round((totalCapacity - cashbackRedeemed) * 100) / 100);
   const netSettlementBalance = Math.round((cashbackIssued - cashbackRedeemed) * 100) / 100;
 
+  // A store on the coins model has nothing left to settle either way: its cashback
+  // was already paid out of its own coins, and coins customers spent there were
+  // credited to it on the spot. Only a store without a synced coin balance still
+  // runs on credit and can owe, or be owed, the difference.
+  const paysFromCoins = vendor.cashbackCoins !== undefined && vendor.cashbackCoins !== null;
   let settlementStatus = 'SETTLED';
-  if (netSettlementBalance > 0) {
+  if (!paysFromCoins && netSettlementBalance > 0) {
     settlementStatus = 'MERCHANT_OWES_ZEEBAC';
-  } else if (netSettlementBalance < 0) {
+  } else if (!paysFromCoins && netSettlementBalance < 0) {
     settlementStatus = 'ZEEBAC_OWES_MERCHANT';
   }
 
@@ -157,6 +162,13 @@ export const getVendorRedemptionCapacity = (vendor) => {
 };
 
 export const getVendorSettlementSummary = getVendorRedemptionCapacity;
+
+/** The settlement status of a capacity summary, in words. */
+export const describeSettlement = ({ settlementStatus, netSettlementBalance }) => {
+  if (settlementStatus === 'MERCHANT_OWES_ZEEBAC') return `Merchant owes ₹${netSettlementBalance} to Zeebac`;
+  if (settlementStatus === 'ZEEBAC_OWES_MERCHANT') return `Zeebac owes ₹${Math.abs(netSettlementBalance)} to Merchant`;
+  return 'All settlements cleared. Zero balance due.';
+};
 
 /**
  * Atomically records cashback issued by a vendor.
