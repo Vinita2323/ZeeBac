@@ -24,6 +24,8 @@ export default function DeliveryGigsScreen() {
   const [selectedDay, setSelectedDay] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [activeTab, setActiveTab] = useState('book'); // 'book' | 'my_gigs'
+  // Popup asking the rider to confirm: { type: 'book', day, slot } | { type: 'cancel', gig }
+  const [confirmAction, setConfirmAction] = useState(null);
 
   const currentDate = new Date();
   const currentMonthName = currentDate.toLocaleString('default', { month: 'long' }).toUpperCase();
@@ -100,11 +102,15 @@ export default function DeliveryGigsScreen() {
     }
   };
 
-  const handleBookSlot = async (dayObj, slot) => {
+  const askToBook = (day, slot) => {
     if (!selectedZone) {
       toast.error('Please choose your working zone first');
       return;
     }
+    setConfirmAction({ type: 'book', day, slot });
+  };
+
+  const handleBookSlot = async (dayObj, slot) => {
     setIsSubmitting(true);
     try {
       const res = await DeliveryAPI.bookGig({
@@ -115,6 +121,7 @@ export default function DeliveryGigsScreen() {
 
       if (res.success) {
         toast.success(res.message || '🎉 Gig slot successfully booked! Surge incentives activated.');
+        setConfirmAction(null);
         await loadData(selectedZone);
       }
     } catch (err) {
@@ -125,12 +132,12 @@ export default function DeliveryGigsScreen() {
   };
 
   const handleCancelGig = async (gigId) => {
-    if (!window.confirm('Are you sure you want to cancel this booked slot?')) return;
     setIsSubmitting(true);
     try {
       const res = await DeliveryAPI.cancelGig(gigId);
       if (res.success) {
         toast.success('Gig slot cancelled');
+        setConfirmAction(null);
         await loadData(selectedZone);
       }
     } catch (err) {
@@ -187,12 +194,27 @@ export default function DeliveryGigsScreen() {
     },
   ].filter(Boolean);
 
-  // Helper: check if a slot is booked for selected date
-  const isSlotBooked = (dateStr, slotId) => {
-    return bookedGigs.some(
+  // Helper: the rider's active booking of a slot on a date, if any
+  const findBooking = (dateStr, slotId) => {
+    return bookedGigs.find(
       (g) => g.date === dateStr && g.slotId === slotId && ['BOOKED', 'CHECKED_IN'].includes(g.status)
     );
   };
+
+  // What the confirmation popup shows
+  const isBookConfirm = confirmAction?.type === 'book';
+  const confirmShift = isBookConfirm ? confirmAction.slot : confirmAction?.gig;
+  const confirmDate = isBookConfirm ? confirmAction.day.date : confirmAction?.gig?.date;
+  const confirmDay = days.find((d) => d.date === confirmDate);
+  const confirmRows = confirmAction
+    ? [
+        ['Date', confirmDay ? `${confirmDay.dayName}, ${confirmDay.fullDateFormatted || confirmDate}` : confirmDate],
+        ['Time', confirmShift.timeRange || confirmShift.time],
+        ['Shift', confirmShift.label],
+        ['Zone', isBookConfirm ? selectedZone : confirmShift.zone],
+        ['Surge bonus', Number(confirmShift.surgeBonus) > 0 && `+₹${confirmShift.surgeBonus} / order`],
+      ].filter(([, value]) => value)
+    : [];
 
   return (
     <div className="min-h-screen bg-[#f5f6f8] text-slate-900 pb-24 font-sans overflow-x-hidden">
@@ -375,7 +397,9 @@ export default function DeliveryGigsScreen() {
             ) : (
               <div className="space-y-3">
                 {slots.map((slot) => {
-                  const booked = selectedDay ? isSlotBooked(selectedDay.date, slot.slotId) : false;
+                  const booking = selectedDay ? findBooking(selectedDay.date, slot.slotId) : null;
+                  const booked = Boolean(booking);
+                  const isCheckedIn = booking?.status === 'CHECKED_IN';
 
                   return (
                     <div
@@ -406,11 +430,17 @@ export default function DeliveryGigsScreen() {
                       </div>
 
                       <button
-                        onClick={() => handleBookSlot(selectedDay, slot)}
-                        disabled={isSubmitting || booked}
-                        className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                        onClick={() =>
                           booked
-                            ? 'bg-emerald-600 text-white shadow-2xs cursor-default'
+                            ? setConfirmAction({ type: 'cancel', gig: booking })
+                            : askToBook(selectedDay, slot)
+                        }
+                        disabled={isSubmitting || isCheckedIn}
+                        className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap shrink-0 ${
+                          isCheckedIn ? 'cursor-default' : 'cursor-pointer'
+                        } ${
+                          booked
+                            ? 'bg-emerald-600 text-white shadow-2xs'
                             : 'bg-slate-900 hover:bg-black text-white shadow-2xs active:scale-95'
                         }`}
                       >
@@ -503,7 +533,7 @@ export default function DeliveryGigsScreen() {
                             <span>Check-In & Go Online 🚀</span>
                           </button>
                           <button
-                            onClick={() => handleCancelGig(gig.gigId)}
+                            onClick={() => setConfirmAction({ type: 'cancel', gig })}
                             disabled={isSubmitting}
                             className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-rose-50 text-slate-600 hover:text-rose-600 text-xs font-bold transition-all cursor-pointer"
                           >
@@ -532,6 +562,67 @@ export default function DeliveryGigsScreen() {
           </div>
         )}
       </main>
+
+      {/* Confirm before booking or cancelling a gig */}
+      {confirmAction && (
+        <div
+          className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => !isSubmitting && setConfirmAction(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="gig-confirm-title"
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl max-w-sm w-full p-5 space-y-4 shadow-2xl"
+          >
+            <div>
+              <h3 id="gig-confirm-title" className="font-display font-black text-base text-slate-900">
+                {isBookConfirm ? 'Book this gig?' : 'Cancel this booking?'}
+              </h3>
+              <p className="text-xs text-slate-500 mt-1">
+                {isBookConfirm
+                  ? 'Please check the details before you confirm.'
+                  : 'You will lose this shift. You can book it again if the slot is still open.'}
+              </p>
+            </div>
+
+            <div className="bg-slate-50 border border-slate-100 rounded-2xl p-3.5 space-y-1.5 text-xs">
+              {confirmRows.map(([label, value]) => (
+                <div key={label} className="flex justify-between gap-3">
+                  <span className="text-slate-500 shrink-0">{label}</span>
+                  <span className="font-bold text-slate-900 text-right">{value}</span>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmAction(null)}
+                disabled={isSubmitting}
+                className="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                {isBookConfirm ? 'Not Now' : 'Keep Booking'}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  isBookConfirm
+                    ? handleBookSlot(confirmAction.day, confirmAction.slot)
+                    : handleCancelGig(confirmAction.gig.gigId)
+                }
+                disabled={isSubmitting}
+                className={`flex-1 py-2.5 rounded-xl text-white text-xs font-black cursor-pointer disabled:opacity-50 ${
+                  isBookConfirm ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-rose-600 hover:bg-rose-700'
+                }`}
+              >
+                {isSubmitting ? 'Please wait…' : isBookConfirm ? 'Yes, Book Gig' : 'Yes, Cancel It'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Bottom Nav */}
       <DeliveryBottomNav />

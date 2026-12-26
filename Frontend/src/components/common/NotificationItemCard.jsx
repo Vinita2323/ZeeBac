@@ -1,4 +1,5 @@
 import React from 'react';
+import { readNotificationFigures } from '../../utils/notificationAmount';
 
 // Time Ago Helper
 export function timeAgo(dateStr) {
@@ -81,27 +82,10 @@ export default function NotificationItemCard({ notif, onMarkAsRead, onCardClick,
     }
   };
 
-  // Extract amount
-  const amountMatch = notif.title?.match(/₹([0-9,.]+)/) || notif.message?.match(/₹([0-9,.]+)/);
-  const extractedAmount = notif.data?.amount || (amountMatch ? amountMatch[1] : null);
-
-  // Extract cashback amount
-  const cashbackMatch =
-    notif.title?.match(/Cashback.*?₹([0-9,.]+)/i) ||
-    notif.message?.match(/₹([0-9,.]+)\s*cashback/i) ||
-    notif.message?.match(/Cashback:\s*₹([0-9,.]+)/i);
-  const extractedCashback = notif.data?.cashbackAmount || (cashbackMatch ? cashbackMatch[1] : null);
-
-  // Extract OTP code
-  const codeMatch =
-    notif.title?.match(/OTP:\s*([A-Za-z0-9]+)/i) ||
-    notif.message?.match(/code:\s*([A-Za-z0-9]+)/i) ||
-    notif.message?.match(/OTP\s*(?:code)?\s*([A-Za-z0-9]+)/i);
-  const rawCode = notif.data?.verificationCode || (codeMatch ? codeMatch[1] : null);
+  const { amount: extractedAmount, cashback: extractedCashback, code: rawCode } = readNotificationFigures(notif);
 
   const { prefix, code } = (() => {
-    if (!rawCode) return { prefix: 'Z', code: '157' };
-    const clean = String(rawCode).trim();
+    const clean = rawCode || '';
     if (clean.toUpperCase().startsWith('Z')) {
       return { prefix: 'Z', code: clean.slice(1) };
     }
@@ -112,17 +96,21 @@ export default function NotificationItemCard({ notif, onMarkAsRead, onCardClick,
   const isVendorNotification = notif.recipientType === 'vendor';
   // Messages written by admin always use the plain card (never guessed as cashback / OTP receipts)
   const isAdminMessage = notif.type === 'admin_message';
+  // The OTP card is all about the amount and the code: without both, use the plain card
   const isCashOtpNotif = !isAdminMessage && Boolean(
-    isVendorNotification && (
+    isVendorNotification && extractedAmount && rawCode && (
       notif.title?.includes('OTP') ||
       notif.message?.includes('OTP') ||
       notif.message?.includes('Code:') ||
       notif.data?.isCashMode === 'true' ||
-      rawCode
+      notif.data?.verificationCode
     )
   );
 
-  const isSuccessNotif = !isAdminMessage && Boolean(
+  // Likewise the success card is built around an amount
+  const displayAmount = extractedCashback || extractedAmount;
+  const isCashbackNotif = Boolean(extractedCashback) || /cashback/i.test(`${notif.title} ${notif.message}`);
+  const isSuccessNotif = !isAdminMessage && Boolean(displayAmount) && Boolean(
     notif.title?.includes('Successful') ||
     notif.title?.includes('Approved') ||
     notif.title?.includes('Credited') ||
@@ -132,8 +120,6 @@ export default function NotificationItemCard({ notif, onMarkAsRead, onCardClick,
 
   // 1. CARD 1: CASHBACK SUCCESSFUL NOTIFICATION
   if (isSuccessNotif) {
-    const displayAmount = extractedCashback || extractedAmount || '50';
-
     // Detailed transaction type detection:
     const isScratchReward = Boolean(
       notif.title?.toLowerCase().includes('scratch card') ||
@@ -161,7 +147,7 @@ export default function NotificationItemCard({ notif, onMarkAsRead, onCardClick,
       notif.message?.toLowerCase().includes('bill')
     );
 
-    let successBadgeText = 'CASHBACK';
+    let successBadgeText = isCashbackNotif ? 'CASHBACK' : '';
     let successBadgeBg = 'bg-[#059669]';
     let cardBorderColor = 'border-emerald-200';
     let iconContent = null;
@@ -214,7 +200,6 @@ export default function NotificationItemCard({ notif, onMarkAsRead, onCardClick,
         </div>
       );
     } else {
-      successBadgeText = 'CASHBACK';
       successBadgeBg = 'bg-[#059669]';
       cardBorderColor = 'border-emerald-200';
       iconContent = (
@@ -253,9 +238,11 @@ export default function NotificationItemCard({ notif, onMarkAsRead, onCardClick,
 
             {/* Badges Row */}
             <div className="flex items-center gap-1.5 flex-wrap mb-2">
-              <span className={`${successBadgeBg} text-white text-[9.5px] font-black px-2 py-0.5 rounded uppercase tracking-wider shadow-2xs`}>
-                {successBadgeText}
-              </span>
+              {successBadgeText && (
+                <span className={`${successBadgeBg} text-white text-[9.5px] font-black px-2 py-0.5 rounded uppercase tracking-wider shadow-2xs`}>
+                  {successBadgeText}
+                </span>
+              )}
               <span className="bg-[#059669] text-white text-[9.5px] font-black px-2 py-0.5 rounded uppercase tracking-wider shadow-2xs">
                 SUCCESS
               </span>
@@ -267,17 +254,19 @@ export default function NotificationItemCard({ notif, onMarkAsRead, onCardClick,
             </p>
 
             {/* Bottom Mint Green Banner */}
-            <div className="bg-[#ecfdf5] border border-[#a7f3d0] rounded-xl px-3 py-2 flex items-center justify-between mt-3">
-              <div className="flex items-center gap-1.5">
-                <span className="material-symbols-outlined text-[19px] text-[#059669]">verified</span>
-                <span className="text-[12px] sm:text-[12.5px] font-bold text-[#065f46]">
-                  Cashback Processed Successfully
+            {isCashbackNotif && (
+              <div className="bg-[#ecfdf5] border border-[#a7f3d0] rounded-xl px-3 py-2 flex items-center justify-between mt-3">
+                <div className="flex items-center gap-1.5">
+                  <span className="material-symbols-outlined text-[19px] text-[#059669]">verified</span>
+                  <span className="text-[12px] sm:text-[12.5px] font-bold text-[#065f46]">
+                    Cashback Processed Successfully
+                  </span>
+                </div>
+                <span className="bg-white border border-[#a7f3d0] px-2.5 py-0.5 rounded-lg text-[#047857] font-black text-[13px] shadow-2xs font-display">
+                  ₹{displayAmount}
                 </span>
               </div>
-              <span className="bg-white border border-[#a7f3d0] px-2.5 py-0.5 rounded-lg text-[#047857] font-black text-[13px] shadow-2xs font-display">
-                ₹{displayAmount}
-              </span>
-            </div>
+            )}
           </div>
         </div>
       </div>
@@ -286,7 +275,7 @@ export default function NotificationItemCard({ notif, onMarkAsRead, onCardClick,
 
   // 2. CARD 2: CASH OTP / CUSTOMER OTP CODE (ACTIVE CLAIM)
   if (isCashOtpNotif) {
-    const billTotal = extractedAmount || '1000';
+    const billTotal = extractedAmount;
     return (
       <div
         onClick={handleCardActivate}

@@ -1,3 +1,4 @@
+import { effectiveCashbackRate } from '../../../utils/cashbackRate';
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { createPortal } from 'react-dom';
@@ -90,7 +91,6 @@ export default function B2BBillingPage() {
   const [retailPaymentMethod, setRetailPaymentMethod] = useState('UPI'); // 'UPI' | 'Cash' | 'Card'
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const navigate = useNavigate();
-  const [receivedCash, setReceivedCash] = useState('');
   const [retailUpiQr, setRetailUpiQr] = useState('');
   const [isLoggingRetailBill, setIsLoggingRetailBill] = useState(false);
   const [completedRetailBill, setCompletedRetailBill] = useState(null);
@@ -452,7 +452,7 @@ export default function B2BBillingPage() {
       }
 
       const price = Number(sold.price || sold.mrp || 0);
-      const cashbackPct = Number(product.cashbackPercentage || currentVendor?.cashbackRate || 5);
+      const cashbackPct = effectiveCashbackRate(product, currentVendor) || 5;
 
       return [
         ...prev,
@@ -521,7 +521,7 @@ export default function B2BBillingPage() {
       price: parsedPrice,
       quantity: parsedQty,
       total: Math.round(parsedPrice * parsedQty * 100) / 100,
-      cashbackPercentage: parsedCB > 0 ? parsedCB : (currentVendor?.cashbackRate || 5),
+      cashbackPercentage: effectiveCashbackRate({ cashbackPercentage: parsedCB }, currentVendor) || 5,
       stock: 9999,
       unit: 'Pcs',
       image: '',
@@ -560,7 +560,7 @@ export default function B2BBillingPage() {
   // Cashback calculated strictly on actual eligible paid amount (never on redeemed points)
   const paidRatio = retailSubtotal > 0 ? (finalPayableSubtotal / retailSubtotal) : 0;
   const retailTotalCashback = Math.round(
-    retailItems.reduce((acc, i) => acc + (i.total * paidRatio * (i.cashbackPercentage || 5)) / 100, 0) * 100
+    retailItems.reduce((acc, i) => acc + Math.round(i.total * paidRatio * (i.cashbackPercentage || 5)) / 100, 0) * 100
   ) / 100;
 
   // Proceed to Payment Modal Trigger
@@ -569,7 +569,6 @@ export default function B2BBillingPage() {
       toast.error('Please add at least one item to proceed');
       return;
     }
-    setReceivedCash(String(finalPayableSubtotal));
     setManualUtrInput('');
     setPosBillIntent(null);
     setRetailUpiQr('');
@@ -2625,10 +2624,8 @@ export default function B2BBillingPage() {
                                 setIsRedeemingPoints(checked);
                                 if (checked) {
                                   setPointsToRedeemInput(String(maxRedeemablePoints));
-                                  setReceivedCash(String(Math.max(0, Math.round((retailSubtotal - maxRedeemablePoints) * 100) / 100)));
                                 } else {
                                   setPointsToRedeemInput('0');
-                                  setReceivedCash(String(retailSubtotal));
                                 }
                               }}
                               className="w-4 h-4 text-purple-600 rounded border-slate-300 focus:ring-purple-500 cursor-pointer"
@@ -2666,8 +2663,6 @@ export default function B2BBillingPage() {
                                 onChange={(e) => {
                                   const val = e.target.value;
                                   setPointsToRedeemInput(val);
-                                  const num = Math.min(Math.max(0, Number(val) || 0), maxRedeemablePoints);
-                                  setReceivedCash(String(Math.max(0, Math.round((retailSubtotal - num) * 100) / 100)));
                                 }}
                                 className="w-full h-9 px-3 bg-white border border-purple-300 rounded-xl text-xs font-mono font-bold text-purple-950 focus:outline-none focus:border-purple-600"
                               />
@@ -2676,7 +2671,6 @@ export default function B2BBillingPage() {
                               type="button"
                               onClick={() => {
                                 setPointsToRedeemInput(String(maxRedeemablePoints));
-                                setReceivedCash(String(Math.max(0, Math.round((retailSubtotal - maxRedeemablePoints) * 100) / 100)));
                               }}
                               className="h-9 px-3 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-[11px] font-bold cursor-pointer active:scale-95 transition-all self-end shadow-xs"
                             >
@@ -2779,77 +2773,11 @@ export default function B2BBillingPage() {
                   </div>
                 </div>
 
-                {/* Cash Tender Calculator */}
+                {/* Cash: just the bill amount to collect */}
                 {retailPaymentMethod === 'Cash' && (
-                  <div className="bg-emerald-50/60 border border-emerald-200 rounded-2xl p-3.5 space-y-3 animate-reveal">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11.5px] font-bold text-emerald-900">
-                        💵 Cash Tender Calculator
-                      </span>
-                      <span className="text-[11px] font-mono font-bold text-emerald-700">
-                        Net Payable: ₹{finalPayableSubtotal}
-                        {pointsRedeemedNumber > 0 && (
-                          <span className="text-[10px] text-slate-500 line-through ml-1.5 font-normal">
-                            ₹{retailSubtotal}
-                          </span>
-                        )}
-                      </span>
-                    </div>
-
-                    {/* Quick denomination pills */}
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[10.5px] font-bold text-slate-500 mr-1">Tender:</span>
-                      {[
-                        finalPayableSubtotal,
-                        ...[100, 200, 500, 1000, 2000].filter((val) => val > finalPayableSubtotal).slice(0, 3),
-                      ].map((val, idx) => (
-                        <button
-                          key={idx}
-                          type="button"
-                          onClick={() => setReceivedCash(String(val))}
-                          className={`px-2.5 py-1 rounded-lg text-xs font-mono font-bold cursor-pointer transition-all ${
-                            Number(receivedCash) === val
-                              ? 'bg-emerald-700 text-white shadow-xs'
-                              : 'bg-white border border-emerald-200 text-emerald-800 hover:bg-emerald-100/50'
-                          }`}
-                        >
-                          ₹{val}
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="flex items-center gap-3">
-                      <div className="flex-1">
-                        <label className="text-[10.5px] font-bold text-slate-600 block mb-1">
-                          Received Amount (₹)
-                        </label>
-                        <input
-                          type="number"
-                          min="0"
-                          value={receivedCash}
-                          onChange={(e) => setReceivedCash(e.target.value)}
-                          placeholder="Amount received..."
-                          className="w-full h-10 px-3 bg-white border border-emerald-300 rounded-xl font-mono font-bold text-slate-900 focus:outline-none focus:border-emerald-600 text-[14px]"
-                        />
-                      </div>
-
-                      <div className="flex-1 text-right">
-                        <label className="text-[10.5px] font-bold text-slate-600 block mb-1">
-                          Change to Return
-                        </label>
-                        <div className="h-10 px-3 bg-white border border-slate-200 rounded-xl flex items-center justify-end font-mono font-black text-[15px]">
-                          {Number(receivedCash) >= finalPayableSubtotal ? (
-                            <span className="text-emerald-700">
-                              ₹{Math.max(0, Math.round((Number(receivedCash) - finalPayableSubtotal) * 100) / 100)}
-                            </span>
-                          ) : (
-                            <span className="text-amber-600 text-[12px]">
-                              Due: ₹{Math.round((finalPayableSubtotal - (Number(receivedCash) || 0)) * 100) / 100}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
+                  <div className="bg-emerald-50/60 border border-emerald-200 rounded-2xl p-3.5 flex items-center justify-between animate-reveal">
+                    <span className="text-[12.5px] font-bold text-emerald-900">Amount to Collect</span>
+                    <span className="text-[18px] font-mono font-black text-emerald-700">₹{finalPayableSubtotal}</span>
                   </div>
                 )}
 

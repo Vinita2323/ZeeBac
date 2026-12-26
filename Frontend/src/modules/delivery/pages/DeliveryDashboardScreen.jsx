@@ -1039,48 +1039,6 @@ export default function DeliveryDashboardScreen() {
             </div>
           ) : null}
 
-          {/* ─── DUTY / ONLINE-OFFLINE CARD (Zomato Partner) ─── */}
-          <div className={`rounded-3xl p-4 transition-all border shadow-sm ${
-            isOnline
-              ? 'bg-gradient-to-r from-emerald-600 to-green-700 text-white border-emerald-500'
-              : 'bg-white text-slate-900 border-slate-200'
-          }`}>
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className={`w-10 h-10 rounded-2xl flex items-center justify-center ${
-                  isOnline ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-700'
-                }`}>
-                  <span className="material-symbols-outlined text-[22px]">
-                    {isOnline ? 'sensors' : 'power_settings_new'}
-                  </span>
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-display font-black text-base leading-tight">
-                      {isOnline ? 'You are Online' : 'You are Offline'}
-                    </span>
-                    <span className={`w-2 h-2 rounded-full ${isOnline ? 'bg-emerald-300 animate-ping' : 'bg-slate-400'}`} />
-                  </div>
-                  <p className={`text-xs mt-0.5 ${isOnline ? 'text-emerald-100 font-medium' : 'text-slate-500'}`}>
-                    {isOnline ? 'Searching nearby orders... Keep app open' : 'Go online to receive delivery requests'}
-                  </p>
-                </div>
-              </div>
-
-              <button
-                onClick={handleToggleOnline}
-                disabled={isTogglingOnline}
-                className={`px-4 py-2 rounded-xl font-display font-black text-xs shadow-md active:scale-95 transition-all cursor-pointer ${
-                  isOnline
-                    ? 'bg-white text-emerald-800 hover:bg-emerald-50'
-                    : 'bg-emerald-600 text-white hover:bg-emerald-700'
-                }`}
-              >
-                {isTogglingOnline ? 'Updating...' : isOnline ? 'Go Offline' : 'Go Online'}
-              </button>
-            </div>
-          </div>
-
           {/* ─── GIG BOOKING & SHIFT STATUS BANNER ─── */}
           <div className="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-2xs flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">

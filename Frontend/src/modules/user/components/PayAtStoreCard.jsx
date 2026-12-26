@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 
 // Customer-side "Pay at Store" card for store pickup orders.
-// The merchant generates the bill in the seller app; the QR here pays the
+// The merchant opens the payment QR in the seller app; the QR here pays the
 // SELLER's own UPI ID directly. The merchant then confirms the payment.
 const fmt = (n) => Number(n || 0).toFixed(2);
 
@@ -63,7 +63,7 @@ export default function PayAtStoreCard({ order }) {
         </div>
       ) : (
         <p className="text-[11.5px] text-purple-900 leading-snug">
-          The store will bill you at the counter. Pay by scanning the store's UPI QR or with cash. No extra charges.
+          Pay at the counter by scanning the store&apos;s UPI QR or with cash, then show your pickup code. No extra charges.
         </p>
       )}
     </div>

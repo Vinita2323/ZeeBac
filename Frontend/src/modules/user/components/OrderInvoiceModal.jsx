@@ -85,10 +85,12 @@ export default function OrderInvoiceModal({ order, customer, onClose }) {
                   <span>Customer:</span>
                   <span className="font-bold">{order.customerName || customer?.name || 'Customer'}</span>
                 </div>
-                <div className="flex justify-between">
-                  <span>Customer ID:</span>
-                  <span className="font-mono font-bold">{customer?.zeebacId || 'ZBC-CUSTOMER'}</span>
-                </div>
+                {customer?.zeebacId && (
+                  <div className="flex justify-between">
+                    <span>Customer ID:</span>
+                    <span className="font-mono font-bold">{customer.zeebacId}</span>
+                  </div>
+                )}
                 <div className="flex justify-between">
                   <span>Payment Mode:</span>
                   <span className="font-bold">{PAYMENT_METHOD_LABELS[order.paymentMethod] || order.paymentMethod}</span>

@@ -207,6 +207,12 @@ export default function DashboardPage() {
         setDashboardOrders(prev =>
           prev.map(o => (o.orderId === data.orderId ? { ...o, orderStatus: data.orderStatus } : o))
         );
+        // A delivered order is a completed sale: refresh today's figures.
+        if (data.orderStatus === 'DELIVERED') {
+          VendorAPI.getDashboardStats()
+            .then((res) => res.success && setDashboardData(res))
+            .catch(() => {});
+        }
       }
     };
 
@@ -456,19 +462,10 @@ export default function DashboardPage() {
     }
   };
 
-  const displaySales = typeof todaySales?.total === 'number'
-    ? todaySales.total
-    : (typeof dashboardData?.data?.todaySales?.total === 'number'
-        ? dashboardData.data.todaySales.total
-        : (typeof dashboardData?.data?.todaySales === 'number' ? dashboardData.data.todaySales : 0));
-
-  const displayCashback = typeof todaySales?.cashbackGiven === 'number' && todaySales.cashbackGiven > 0
-    ? todaySales.cashbackGiven
-    : (typeof dashboardData?.data?.todaySales?.cashbackGiven === 'number' && dashboardData.data.todaySales.cashbackGiven > 0
-        ? dashboardData.data.todaySales.cashbackGiven
-        : (typeof dashboardData?.data?.todayCashback === 'number' && dashboardData.data.todayCashback > 0
-            ? dashboardData.data.todayCashback
-            : (displaySales > 0 ? Math.round(displaySales * (cashbackRate / 100)) : 0)));
+  const displaySales = todaySales.total || 0;
+  const displayCashback = todaySales.cashbackGiven || 0;
+  // Orders still waiting for the store to accept them.
+  const newOrdersCount = dashboardOrders.filter(o => o.orderStatus === 'PLACED').length;
 
   // `subscriptionInfo` is null both before the fetch resolves and if it fails,
   // so an explicit flag is what distinguishes "unknown" from "not subscribed".
@@ -849,7 +846,7 @@ export default function DashboardPage() {
               <span className="material-symbols-outlined text-[18px]">shopping_bag</span>
             </div>
             <h4 className="font-display font-black text-[18px] sm:text-[22px] text-slate-900 leading-tight">
-              {dashboardOrders.length}
+              {isB2B ? dashboardOrders.length : newOrdersCount}
             </h4>
             <p className="text-[11px] font-bold text-slate-500 mt-0.5">{isB2B ? 'Purchase Orders' : 'New Orders'}</p>
           </div>
@@ -865,7 +862,7 @@ export default function DashboardPage() {
             <h4 className="font-display font-black text-[18px] sm:text-[22px] text-slate-900 leading-tight">
               ₹{displaySales.toLocaleString('en-IN')}
             </h4>
-            <p className="text-[11px] font-bold text-slate-500 mt-0.5">Sales</p>
+            <p className="text-[11px] font-bold text-slate-500 mt-0.5">{t("Today's Sales") || "Today's Sales"}</p>
           </div>
 
           {/* 3. Cashback */}

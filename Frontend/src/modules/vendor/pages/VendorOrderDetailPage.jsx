@@ -18,6 +18,7 @@ import DarkStorePickerModal from '../../../components/vendor/DarkStorePickerModa
 import StoreBillingModal from '../../../components/vendor/StoreBillingModal';
 import ParcelReturnNotice from '../../../components/vendor/ParcelReturnNotice';
 import UpiPaymentConfirm from '../../../components/vendor/UpiPaymentConfirm';
+import OrderInvoiceModal from '../../user/components/OrderInvoiceModal';
 import { isStoreUpiUnconfirmed } from '../../../utils/orderBill';
 import { ReturnDetailModal } from '../../../components/common/ReturnManagementBoard';
 import { getReturnStatusMeta } from '../../../utils/returnStatus';
@@ -39,10 +40,8 @@ export default function VendorOrderDetailPage() {
   // moment it was captured, so the map and status inside froze.
   const [isTracking, setIsTracking] = useState(false);
   const [pickingModalOrder, setPickingModalOrder] = useState(null);
-  const [billingOrder, setBillingOrder] = useState(null);
-  const [pickupHandover, setPickupHandover] = useState(null);
-  const [pickupCode, setPickupCode] = useState('');
-  const [pickupCodeError, setPickupCodeError] = useState('');
+  const [counterOpen, setCounterOpen] = useState(false); // collect amount → verify code
+  const [showBill, setShowBill] = useState(false);
   const [viewReceiptUrl, setViewReceiptUrl] = useState(null);
   const [activeReturnModal, setActiveReturnModal] = useState(null);
 
@@ -727,35 +726,27 @@ export default function VendorOrderDetailPage() {
               <div className="space-y-2">
                 <p className="text-[12px] text-slate-700">
                   <strong className="text-slate-900">Next:</strong> collect ₹
-                  {Number(order.finalPayableAmount || 0).toFixed(2)} at the counter (cash or UPI QR) and confirm it.
+                  {Number(order.finalPayableAmount || 0).toFixed(2)} at the counter (cash or UPI QR), then verify with the customer&apos;s pickup code. The bill is made
+                  automatically.
                 </p>
                 <button
                   disabled={isProcessing}
-                  onClick={() => setBillingOrder(order)}
+                  onClick={() => setCounterOpen(true)}
                   className="w-full sm:w-auto py-2.5 px-4 rounded-xl bg-purple-700 hover:bg-purple-800 text-white font-bold text-[12.5px] inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
-                  <span className="material-symbols-outlined text-[16px]">receipt_long</span>
-                  <span>
-                    {order.storeBill?.status === 'GENERATED' ? 'Bill Generated · Collect Payment' : 'Generate Bill'}
-                  </span>
+                  <span className="material-symbols-outlined text-[16px]">payments</span>
+                  <span>Collect Amount</span>
                 </button>
               </div>
             ) : (
               <div className="space-y-2">
                 <p className="text-[12px] text-slate-700">
                   <strong className="text-slate-900">Next:</strong> ask the customer to read out the 4-digit pickup
-                  code from their app, type it in to verify, and hand over the parcel.
+                  code from their app, type it in to verify, and hand over the parcel. The bill is made automatically.
                 </p>
                 <button
                   disabled={isProcessing}
-                  onClick={() => {
-                    setPickupHandover({
-                      orderId: order.orderId,
-                      customerName: order.customerName || order.customerId?.name || 'Customer',
-                    });
-                    setPickupCode('');
-                    setPickupCodeError('');
-                  }}
+                  onClick={() => setCounterOpen(true)}
                   className="w-full sm:w-auto py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[12.5px] inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
                   <span className="material-symbols-outlined text-[16px]">verified</span>
@@ -1251,32 +1242,23 @@ export default function VendorOrderDetailPage() {
             {order.paymentStatus !== 'PAID' && (
               <button
                 disabled={isProcessing}
-                onClick={() => setBillingOrder(order)}
+                onClick={() => setCounterOpen(true)}
                 className="py-2.5 px-4 rounded-xl bg-purple-700 hover:bg-purple-800 text-white font-bold text-[12.5px] flex items-center gap-1.5 cursor-pointer"
               >
-                <span className="material-symbols-outlined text-[16px]">receipt_long</span>
-                <span>
-                  {order.storeBill?.status === 'GENERATED' ? 'Bill Generated · Collect' : 'Generate Bill'} ₹
-                  {Number(order.finalPayableAmount || 0).toFixed(2)}
-                </span>
+                <span className="material-symbols-outlined text-[16px]">payments</span>
+                <span>Collect Amount ₹{Number(order.finalPayableAmount || 0).toFixed(2)}</span>
               </button>
             )}
-            <button
-              disabled={isProcessing || order.paymentStatus !== 'PAID'}
-              title={order.paymentStatus !== 'PAID' ? 'Confirm payment first' : undefined}
-              onClick={() => {
-                setPickupHandover({
-                  orderId: order.orderId,
-                  customerName: order.customerName || order.customerId?.name || 'Customer',
-                });
-                setPickupCode('');
-                setPickupCodeError('');
-              }}
-              className="py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[12.5px] flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-            >
-              <span className="material-symbols-outlined text-[16px]">verified</span>
-              <span>Handover to Customer (Enter Pickup Code)</span>
-            </button>
+            {order.paymentStatus === 'PAID' && (
+              <button
+                disabled={isProcessing}
+                onClick={() => setCounterOpen(true)}
+                className="py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[12.5px] flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <span className="material-symbols-outlined text-[16px]">verified</span>
+                <span>Verify Code &amp; Hand Over</span>
+              </button>
+            )}
           </>
         )}
 
@@ -1285,6 +1267,17 @@ export default function VendorOrderDetailPage() {
             <span className="material-symbols-outlined text-[16px]">check_circle</span>
             <span>Order Completed • Points Paid to Customer</span>
           </span>
+        )}
+
+        {isDelivered && isPickupOrder && (
+          <button
+            type="button"
+            onClick={() => setShowBill(true)}
+            className="py-2 px-3.5 rounded-xl bg-purple-700 hover:bg-purple-800 text-white font-bold text-[12px] flex items-center gap-1 cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-[15px]">receipt_long</span>
+            <span>View / Download Bill</span>
+          </button>
         )}
 
         {isDelivered &&
@@ -1607,89 +1600,31 @@ export default function VendorOrderDetailPage() {
         />
       )}
 
-      {/* Store Billing Modal */}
-      {billingOrder && (
+      {/* Counter: collect amount → verify pickup code → bill */}
+      {counterOpen && (
         <StoreBillingModal
-          order={billingOrder}
-          onOrderUpdated={(updated) => {
-            if (!updated) return;
-            setOrder((prev) => ({ ...prev, ...updated }));
-            setBillingOrder((prev) => (prev ? { ...prev, ...updated } : prev));
-          }}
-          onClose={(result) => {
-            setBillingOrder(null);
-            if (result?.paid) {
-              playNotificationChime('incoming');
-              speakVoice('Payment received. Now hand over the order with the pickup code.');
+          order={order}
+          onOrderUpdated={(updated) => updated && setOrder((prev) => ({ ...prev, ...updated }))}
+          onClose={() => setCounterOpen(false)}
+          onVerify={async (code) => {
+            const result = await handleOrderStatusUpdate('DELIVERED', null, { extra: { deliveryOtp: code }, silent: true });
+            if (result.ok) {
+              setCounterOpen(false);
+              setShowBill(true);
             }
+            return result;
           }}
         />
       )}
 
-      {/* Store Pickup Handover OTP Modal */}
-      {pickupHandover && createPortal(
-        <div
-          className="fixed inset-0 z-[1000] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 animate-reveal"
-          onClick={() => !isProcessing && setPickupHandover(null)}
-        >
-          <form
-            onClick={(e) => e.stopPropagation()}
-            onSubmit={async (e) => {
-              e.preventDefault();
-              if (!/^\d{4}$/.test(pickupCode)) {
-                setPickupCodeError("Enter the 4-digit code from the customer's app.");
-                return;
-              }
-              const r = await handleOrderStatusUpdate('DELIVERED', null, {
-                extra: { deliveryOtp: pickupCode },
-                silent: true,
-              });
-              if (r?.ok) setPickupHandover(null);
-              else setPickupCodeError(r?.message || 'Could not hand over the order.');
-            }}
-            className="bg-white rounded-3xl max-w-sm w-full p-5 space-y-4 shadow-2xl border border-slate-100 text-left"
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h3 className="font-display font-black text-[16px] text-slate-900">Hand Over Pickup Order</h3>
-                <p className="text-[12px] text-slate-500 mt-0.5">
-                  Order #{pickupHandover.orderId} · {pickupHandover.customerName}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPickupHandover(null)}
-                disabled={isProcessing}
-                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center cursor-pointer"
-              >
-                <span className="material-symbols-outlined text-[18px]">close</span>
-              </button>
-            </div>
-            <input
-              type="text"
-              inputMode="numeric"
-              autoFocus
-              maxLength={4}
-              value={pickupCode}
-              onChange={(e) => {
-                setPickupCode(e.target.value.replace(/\D/g, '').slice(0, 4));
-                setPickupCodeError('');
-              }}
-              placeholder="• • • •"
-              className="w-full text-center tracking-[0.6em] font-mono font-black text-2xl py-3 rounded-2xl border-2 border-slate-200 focus:border-purple-600 focus:outline-none"
-            />
-            {pickupCodeError && <p className="text-[12px] font-bold text-rose-600">{pickupCodeError}</p>}
-            <button
-              type="submit"
-              disabled={isProcessing || pickupCode.length !== 4}
-              className="w-full py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-[13px] cursor-pointer disabled:opacity-50"
-            >
-              {isProcessing ? 'Verifying…' : 'Verify & Hand Over'}
-            </button>
-          </form>
-        </div>,
-        document.body
+      {showBill && (
+        <OrderInvoiceModal
+          order={order}
+          customer={typeof order.customerId === 'object' ? order.customerId : null}
+          onClose={() => setShowBill(false)}
+        />
       )}
+
       {activeReturnModal && (
         <ReturnDetailModal
           ret={activeReturnModal}
