@@ -8,6 +8,12 @@ export const formatBillAmount = (n) => {
   return v.toLocaleString('en-IN', { minimumFractionDigits: Number.isInteger(v) ? 0 : 2, maximumFractionDigits: 2 });
 };
 
+/**
+ * Shown when no GST was recorded on the order. Names no GST amount, because a
+ * seller without a GSTIN must not claim to have collected GST.
+ */
+export const NO_SEPARATE_TAX_NOTE = 'Item prices are inclusive of all taxes.';
+
 /** Every amount that makes up an order's bill, exactly as it was charged. */
 export const getOrderBill = (order) => {
   const isPickup = order.fulfillmentType === 'pickup';
