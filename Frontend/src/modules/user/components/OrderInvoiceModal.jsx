@@ -2,7 +2,7 @@ import { createPortal } from 'react-dom';
 import useReceiptModal from '../../../hooks/useReceiptModal';
 import { generateOrderInvoicePDF } from '../../../utils/exportUtils';
 import { getOrderGstBreakdown } from '../../../utils/orderGst';
-import { formatBillAmount, getOrderBill, getOrderCashback, getOrderStore, PAYMENT_METHOD_LABELS } from '../../../utils/orderBill';
+import { formatBillAmount, getOrderBill, getOrderCashback, getOrderStore, NO_SEPARATE_TAX_NOTE, PAYMENT_METHOD_LABELS } from '../../../utils/orderBill';
 
 const ITEM_GRID = 'grid grid-cols-[minmax(0,1fr)_2rem_4rem_4.5rem] gap-1.5';
 
@@ -178,7 +178,7 @@ export default function OrderInvoiceModal({ order, customer, onClose }) {
                     Item prices include GST of ₹{formatBillAmount(bill.includedTax)}.
                   </p>
                 )}
-                {!bill.hasGst && <p className="text-[10px] text-slate-400">GST: Not applicable</p>}
+                {!bill.hasGst && <p className="text-[10px] text-slate-500">{NO_SEPARATE_TAX_NOTE}</p>}
 
                 <div className="bg-purple-100 text-purple-900 rounded-xl p-2.5 text-center mt-2 space-y-0.5">
                   <span className="font-black text-xs block">
