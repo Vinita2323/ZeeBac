@@ -12,7 +12,7 @@ import StepDocuments from './steps/StepDocuments';
 import StepReview from './steps/StepReview';
 import ReviewChangesScreen from './ReviewChangesScreen';
 import {
-  validateGst, validateFssai, validateAadhaar, validatePan, validateUpi, validateIfsc, validateAccountNumber,
+  validateGst, validateFssai, validateFssaiExpiry, validateUdyam, validateAadhaar, validatePan, validateUpi, validateIfsc, validateAccountNumber,
   validateBusinessName, validateCategoryName, validateCity, validateState, validatePincode,
   validateLandmark, validateAddressLine, validateBankName, validateAccountHolderName,
   validateIndianMobile, validateEmailAddress,
@@ -33,6 +33,8 @@ const emptyFormData = {
   cashbackRate: 2,
   gstNumber: '',
   fssaiNumber: '',
+  fssaiExpiry: '',
+  udyamNumber: '',
   aadhaarNumber: '',
   panNumber: '',
   businessContactNumber: '',
@@ -70,6 +72,8 @@ const vendorToFormData = (vendor) => ({
   cashbackRate: vendor.cashbackRate ?? (vendor.shopType === 'Chain & Brand' ? 5 : 2),
   gstNumber: vendor.gstNumber || '',
   fssaiNumber: vendor.fssaiNumber || '',
+  fssaiExpiry: vendor.fssaiExpiry || '',
+  udyamNumber: vendor.udyamNumber || '',
   aadhaarNumber: vendor.aadhaarNumber || '',
   panNumber: vendor.panNumber || '',
   businessContactNumber: vendor.businessContactNumber || '',
@@ -133,6 +137,10 @@ const buildPayload = (data) => {
   scalarFields.forEach(f => {
     if (data[f] !== undefined && data[f] !== null) payload.append(f, data[f]);
   });
+  // Sent blank when their fields are not on screen, so a leftover value from an
+  // earlier choice cannot be rejected where the seller is unable to see it.
+  payload.append('fssaiExpiry', data.fssaiNumber?.trim() ? data.fssaiExpiry || '' : '');
+  payload.append('udyamNumber', isManufacturerOrWholesaler(data.businessType) ? data.udyamNumber || '' : '');
   payload.append('address', JSON.stringify(data.address));
   payload.append('bankDetails', JSON.stringify({ ...data.bankDetails, upiId: data.upiId || '' }));
   payload.append('businessHours', JSON.stringify(data.businessHours));
@@ -276,6 +284,10 @@ export default function VendorOnboardingWizard({ mode = 'register' }) {
       const fssaiErr = validateFssai(data.fssaiNumber, { required: fssaiRequired });
       if (fssaiErr) next.fssaiNumber = t(fssaiErr);
     }
+    if (data.fssaiNumber?.trim()) {
+      const expiryErr = validateFssaiExpiry(data.fssaiExpiry);
+      if (expiryErr) next.fssaiExpiry = t(expiryErr);
+    }
 
     const subCatErr = validateCategoryName(data.subCategory, { label: 'Sub-category' });
     if (subCatErr) next.subCategory = t(subCatErr);
@@ -314,6 +326,8 @@ export default function VendorOnboardingWizard({ mode = 'register' }) {
       if (!hasUdyam) {
         next['documents.udyamCertificate'] = t('Trademark certificate / Udyam certificate is required');
       }
+      const udyamErr = validateUdyam(data.udyamNumber);
+      if (udyamErr) next.udyamNumber = t(udyamErr);
       if (!data.documents.gstCertificate) {
         next['documents.gstCertificate'] = t('GST certificate is required');
       }
@@ -450,7 +464,7 @@ export default function VendorOnboardingWizard({ mode = 'register' }) {
     if (serverErrors && typeof serverErrors === 'object' && Object.keys(serverErrors).length) {
       setErrors(serverErrors);
       const businessFields = [
-        'storeName', 'subCategory', 'gstNumber', 'fssaiNumber', 'businessContactNumber', 'businessEmail',
+        'storeName', 'subCategory', 'gstNumber', 'fssaiNumber', 'fssaiExpiry', 'businessContactNumber', 'businessEmail',
         'address.fullAddress', 'address.landmark', 'address.city', 'address.state', 'address.pincode',
       ];
       const firstField = Object.keys(serverErrors)[0];

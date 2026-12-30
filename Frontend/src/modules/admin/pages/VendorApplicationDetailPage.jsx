@@ -301,6 +301,15 @@ export default function VendorApplicationDetailPage() {
             <Row label="Sub-category" value={vendor.subCategory} />
             <Row label="GST Number" value={vendor.gstNumber || 'Not provided'} />
             <Row label="FSSAI License Number" value={vendor.fssaiNumber || 'Not provided'} />
+            {vendor.fssaiNumber && (
+              <Row
+                label="FSSAI License Expiry"
+                value={vendor.fssaiExpiry && vendor.fssaiExpiry < new Date().toISOString().slice(0, 10)
+                  ? <span className="text-red-600">{vendor.fssaiExpiry} (Expired)</span>
+                  : vendor.fssaiExpiry || 'Not provided'}
+              />
+            )}
+            {isB2B && <Row label="Udyam (MSME) Number" value={vendor.udyamNumber || 'Not provided'} />}
             <Row label="Owner Aadhaar Number" value={vendor.aadhaarNumber ? vendor.aadhaarNumber.replace(/(\d{4})(?=\d)/g, '$1 ') : 'Not provided'} />
             <Row label="PAN Number" value={vendor.panNumber || 'Not provided'} />
             {vendor.registrationNumber && <Row label="Registration Number" value={vendor.registrationNumber} />}

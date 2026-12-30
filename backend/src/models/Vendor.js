@@ -149,6 +149,7 @@ const vendorSchema = new mongoose.Schema(
       type: String,
     },
     registrationNumber: String,
+    udyamNumber: { type: String, trim: true }, // MSME, e.g. UDYAM-UP-00-1234567
     // Owner KYC numbers entered at onboarding (shown to admin next to the uploaded documents)
     aadhaarNumber: { type: String, trim: true },
     panNumber: { type: String, trim: true, uppercase: true },
@@ -156,6 +157,7 @@ const vendorSchema = new mongoose.Schema(
       type: String,
       trim: true,
     },
+    fssaiExpiry: { type: String, trim: true }, // YYYY-MM-DD, as printed on the licence
     address: {
       fullAddress: { type: String },
       landmark: String,

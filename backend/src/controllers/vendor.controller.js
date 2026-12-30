@@ -41,7 +41,7 @@ import { adjustProductStock } from '../utils/variantStock.util.js';
 import { toCategorySlug } from '../models/Category.js';
 import bcrypt from 'bcryptjs';
 import {
-  validateGst, validateFssai, validatePan, validateAadhaar, normalizeAadhaar, normalizePan, validateAccountNumber, validateIfsc, validateUpi,
+  validateGst, validateFssai, validateFssaiExpiry, validateUdyam, normalizeUdyam, validatePan, validateAadhaar, normalizeAadhaar, normalizePan, validateAccountNumber, validateIfsc, validateUpi,
   collectDocumentErrors, normalizeGst, normalizeFssai, normalizeAccountNumber, normalizeIfsc, normalizeUpi,
   validateBusinessName, validateCategoryName, validateCity, validateState, validatePincode,
   validateLandmark, validateAddressLine, validateBankName, validateAccountHolderName,
@@ -117,6 +117,8 @@ export const getVendorDocNumberErrors = (body = {}) => {
   const checks = [
     ['gstNumber', validateGst, body.gstNumber, {}],
     ['fssaiNumber', validateFssai, body.fssaiNumber, {}],
+    ['fssaiExpiry', validateFssaiExpiry, body.fssaiExpiry, {}],
+    ['udyamNumber', validateUdyam, body.udyamNumber, {}],
     ['aadhaarNumber', validateAadhaar, body.aadhaarNumber, {}],
     ['panNumber', validatePan, body.panNumber, {}],
     ['accountNumber', validateAccountNumber, acc, {}],
@@ -170,7 +172,7 @@ export const applyApplicationFields = (vendor, body = {}, files = {}) => {
   const {
     storeName, shopType, businessType, retailerSubtype, category, subCategory, description,
     businessContactNumber, businessEmail, gstNumber, registrationNumber, fssaiNumber,
-    aadhaarNumber, panNumber,
+    fssaiExpiry, udyamNumber, aadhaarNumber, panNumber,
     address, lat, lng, businessHours,
   } = body;
 
@@ -219,6 +221,8 @@ export const applyApplicationFields = (vendor, body = {}, files = {}) => {
   if (gstNumber !== undefined) vendor.gstNumber = normalizeGst(gstNumber);
   if (registrationNumber !== undefined) vendor.registrationNumber = registrationNumber;
   if (fssaiNumber !== undefined) vendor.fssaiNumber = normalizeFssai(fssaiNumber);
+  if (fssaiExpiry !== undefined) vendor.fssaiExpiry = String(fssaiExpiry ?? '').trim();
+  if (udyamNumber !== undefined) vendor.udyamNumber = normalizeUdyam(udyamNumber);
   if (aadhaarNumber !== undefined) vendor.aadhaarNumber = normalizeAadhaar(aadhaarNumber);
   if (panNumber !== undefined) vendor.panNumber = normalizePan(panNumber);
   if (body.cashbackRate !== undefined && body.cashbackRate !== null && body.cashbackRate !== '') {
@@ -628,7 +632,12 @@ export const updateProfile = async (req, res) => {
       if (Object.keys(docNumErrors).length) return sendVendorDocErrors(res, docNumErrors);
     }
     if (req.body.gstNumber !== undefined) vendor.gstNumber = normalizeGst(req.body.gstNumber);
-    if (req.body.fssaiNumber !== undefined) vendor.fssaiNumber = normalizeFssai(req.body.fssaiNumber);
+    if (req.body.fssaiNumber !== undefined) {
+      const nextFssai = normalizeFssai(req.body.fssaiNumber);
+      // The saved expiry belongs to the old licence, so it must not carry over.
+      if (nextFssai !== (vendor.fssaiNumber || '')) vendor.fssaiExpiry = '';
+      vendor.fssaiNumber = nextFssai;
+    }
 
     if (businessHours !== undefined) {
       let hoursObj = businessHours;

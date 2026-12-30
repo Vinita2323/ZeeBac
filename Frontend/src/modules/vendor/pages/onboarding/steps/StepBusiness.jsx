@@ -405,6 +405,17 @@ export default function StepBusiness({ data, update, errors, minRates = {} }) {
             : 'Only needed if you handle food products • 14 digits'}
         </p>
       )}
+      {(isFoodSector(data.category, data.subCategory) || isManufacturer || isWholesaler) && data.fssaiNumber && (
+        <FloatingInput
+          label="FSSAI License Expiry Date (Optional)"
+          icon="event"
+          type="date"
+          placeholder=" " // keeps the label clear of the browser's dd/mm/yyyy text
+          value={data.fssaiExpiry || ''}
+          onChange={(e) => update('fssaiExpiry', e.target.value)}
+          error={errors.fssaiExpiry}
+        />
+      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <FloatingInput

@@ -9,6 +9,8 @@ const FIELD_LABELS = {
   description: 'Description',
   gstNumber: 'GST Number',
   fssaiNumber: 'FSSAI License Number',
+  fssaiExpiry: 'FSSAI License Expiry',
+  udyamNumber: 'Udyam Registration Number',
   businessContactNumber: 'Business Contact Number',
   businessEmail: 'Business Email',
   'address.fullAddress': 'Address',
@@ -35,7 +37,7 @@ const FIELD_LABELS = {
 };
 
 const SECTIONS = [
-  { title: 'Business', fields: ['storeName', 'shopType', 'cashbackRate', 'category', 'subCategory', 'description', 'gstNumber', 'fssaiNumber', 'businessContactNumber', 'businessEmail'] },
+  { title: 'Business', fields: ['storeName', 'shopType', 'cashbackRate', 'category', 'subCategory', 'description', 'gstNumber', 'fssaiNumber', 'fssaiExpiry', 'udyamNumber', 'businessContactNumber', 'businessEmail'] },
   { title: 'Location', fields: ['address.fullAddress', 'address.landmark', 'address.city', 'address.state', 'address.pincode', 'location'] },
   { title: 'Store', fields: ['storeLogo', 'storeCoverImage', 'storeImages', 'businessHours.openingTime', 'businessHours.closingTime', 'businessHours.workingDays'] },
   { title: 'Documents', fields: ['documents.aadhaarPan', 'documents.gstCertificate', 'documents.shopLicense', 'documents.udyamCertificate', 'documents.fssaiCertificate', 'documents.panCard', 'documents.cancelledCheque'] },

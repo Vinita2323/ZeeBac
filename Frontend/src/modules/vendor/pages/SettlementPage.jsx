@@ -144,7 +144,7 @@ export default function SettlementPage() {
           disabled={busy || !amount || Number(amount) < data.minPayoutRequest || Number(amount) > b.withdrawable}
           className="px-5 py-2.5 rounded-xl bg-purple-700 text-white font-black text-[13px] disabled:opacity-50"
         >
-          {busy ? 'Sending…' : 'Send to ZeeBac'}
+          {busy ? 'Sending…' : 'Request withdrawal'}
         </button>
       </form>
       {msg &&

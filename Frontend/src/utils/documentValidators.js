@@ -48,36 +48,35 @@ export const normalizeDrivingLicence = (v) => str(v).replace(/[\s-]/g, '').toUpp
 export const normalizeVehicleNo = (v) => str(v).replace(/[\s-]/g, '').toUpperCase();
 export const normalizeGst = (v) => str(v).replace(/\s/g, '').toUpperCase();
 export const normalizeFssai = (v) => str(v).replace(/\D/g, '');
+// Accepts the number with or without its dashes and stores it as printed.
+export const normalizeUdyam = (v) => {
+  const raw = str(v).replace(/\s/g, '').toUpperCase();
+  const m = /^UDYAM([A-Z]{2})([0-9]{2})([0-9]{7})$/.exec(raw.replace(/-/g, ''));
+  return m ? `UDYAM-${m[1]}-${m[2]}-${m[3]}` : raw;
+};
 export const normalizeIfsc = (v) => str(v).replace(/\s/g, '').toUpperCase();
 export const normalizeAccountNumber = (v) => str(v).replace(/\s/g, '');
 export const normalizeUpi = (v) => str(v).trim();
 
 // ── Validators ──
-// Format only, by design. An Aadhaar number carries no state, district, birth
-// date, gender or enrolment data -- only two digit positions are constrained at
-// all:
-//   digit 1     restricted to 2-9 (0 and 1 are reserved and never issued)
-//   digits 2-11 random, nothing to validate against
-//   digit 12    a Verhoeff checksum over the first 11
-// The checksum was previously enforced here, which meant only a genuine
-// (or deliberately checksum-crafted) number could be entered -- correctly
-// formatted numbers were rejected and riders could not register at all.
-// Verifying a real Aadhaar is UIDAI's job, not a regex's, so the checksum is no
-// longer a registration gate. aadhaarChecksumValid is still exported for a
-// real KYC step that wants it.
+// The UIDAI checksum: digit 12 is a Verhoeff check digit over the first 11.
+export const aadhaarChecksumValid = (v) => {
+  const n = normalizeAadhaar(v);
+  return /^[2-9][0-9]{11}$/.test(n) && verhoeffValid(n);
+};
+
+// Length, first digit (0 and 1 are never issued) and checksum. Every genuine
+// Aadhaar passes the checksum, so this blocks typos and most invented numbers.
+// It does NOT prove the number was issued or belongs to this person; that needs
+// a real KYC check (DigiLocker / UIDAI). For local testing use UIDAI's published
+// test numbers, e.g. 9999 4105 7058.
 export const validateAadhaar = (v, { required = false } = {}) => {
   const n = normalizeAadhaar(v);
   if (!n) return required ? 'Aadhaar number is required' : null;
   if (!/^[0-9]{12}$/.test(n)) return 'Aadhaar number must be exactly 12 digits';
   if (!/^[2-9]/.test(n)) return 'Aadhaar number cannot start with 0 or 1';
+  if (!aadhaarChecksumValid(n)) return 'Invalid Aadhaar number. Please check the digits and try again';
   return null;
-};
-
-// The UIDAI checksum (digit 12). Not enforced at registration -- available for
-// a verification step that genuinely needs to reject non-issued numbers.
-export const aadhaarChecksumValid = (v) => {
-  const n = normalizeAadhaar(v);
-  return /^[2-9][0-9]{11}$/.test(n) && verhoeffValid(n);
 };
 
 // Format only: 5 letters, 4 digits, 1 letter.
@@ -149,7 +148,7 @@ export const validateGst = (v, { required = false } = {}) => {
 
 // FSSAI licence / registration numbers are exactly 14 digits. Only the first
 // digit carries meaning that can be checked offline:
-//   digit 1      1 = Basic Registration, 2 = State/Central Licence. Nothing else is issued.
+//   digit 1      1 or 2. Nothing else is issued.
 //   digits 2-3   state code
 //   digits 4-5   year of issue
 //   digits 6-14  issuing-authority and sequence digits -- nothing to validate against
@@ -174,7 +173,38 @@ export const validateFssai = (v, { required = false } = {}) => {
     return `FSSAI licence number must be exactly 14 digits (you entered ${n.length})`;
   }
   if (!/^[12]/.test(n)) {
-    return 'FSSAI licence number must start with 1 (Basic Registration) or 2 (State/Central Licence)';
+    return 'FSSAI licence number must start with 1 or 2';
+  }
+  // No check digit exists, so only obvious placeholders can be refused:
+  // one digit repeated after the first (10000000000000), or 1234...
+  if (/^[0-9]([0-9])\1{12}$/.test(n) || n === '12345678901234') {
+    return 'Invalid FSSAI licence number. Enter the number printed on your licence';
+  }
+  return null;
+};
+
+// Expiry date printed on the FSSAI licence, as YYYY-MM-DD. Optional by default.
+export const validateFssaiExpiry = (v, { required = false } = {}) => {
+  const n = str(v).trim();
+  if (!n) return required ? 'FSSAI expiry date is required' : null;
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(n) ? new Date(`${n}T00:00:00Z`) : null;
+  // The round trip rejects impossible dates such as 2027-02-31.
+  if (!d || Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== n) {
+    return 'Enter the FSSAI expiry date as a valid date';
+  }
+  if (n < new Date().toISOString().slice(0, 10)) {
+    return 'This FSSAI licence has expired. Please renew it and enter the new expiry date';
+  }
+  return null;
+};
+
+// Udyam (MSME) number, e.g. UDYAM-UP-00-1234567. Format only: there is no
+// published check digit, so a match does not prove the registration exists.
+export const validateUdyam = (v, { required = false } = {}) => {
+  const n = normalizeUdyam(v);
+  if (!n) return required ? 'Udyam registration number is required' : null;
+  if (!/^UDYAM-[A-Z]{2}-[0-9]{2}-[0-9]{7}$/.test(n) || n.endsWith('-0000000')) {
+    return 'Invalid Udyam number. Format: UDYAM-UP-00-1234567';
   }
   return null;
 };

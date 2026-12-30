@@ -1,12 +1,12 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import { connectTestDb, disconnectTestDb, clearCollections } from '../test/dbSetup.js';
 import Vendor from '../models/Vendor.js';
-import { submitApplication, getVendorDocNumberErrors } from './vendor.controller.js';
+import { submitApplication, updateProfile, applyApplicationFields, getVendorDocNumberErrors } from './vendor.controller.js';
 import {
   validatePersonName, validateBusinessName, validateCategoryName,
   validateCity, validateState, validatePincode, validateBankName,
   validateAccountHolderName, validateIndianMobile, validateEmailAddress,
-  validateAadhaar, aadhaarChecksumValid, validatePan,
+  validateAadhaar, aadhaarChecksumValid, validatePan, validateFssai, validateFssaiExpiry, validateUdyam, normalizeUdyam,
   validateDrivingLicence, validateDateOfBirth, maxDateOfBirthFor,
 } from '../utils/documentValidators.js';
 
@@ -223,10 +223,8 @@ describe('Driving licence numbers across Indian states', () => {
   });
 });
 
-// Registration checks the FORMAT only: 12 digits, first digit 2-9. Enforcing the
-// Verhoeff checksum here meant a correctly formatted number was rejected unless
-// it happened to be a genuine (or checksum-crafted) Aadhaar, which blocked rider
-// registration outright.
+// Registration checks length, first digit and the UIDAI (Verhoeff) checksum, so
+// typos and invented numbers are refused. It is not proof of identity.
 describe('Aadhaar format', () => {
   it("accepts UIDAI's own published test numbers", () => {
     for (const n of ['999941057058', '999971658847', '999933119666']) {
@@ -234,14 +232,14 @@ describe('Aadhaar format', () => {
     }
   });
 
-  it('accepts any correctly formatted 12-digit number, checksum or not', () => {
+  it('rejects 12-digit numbers that fail the checksum', () => {
     for (const n of ['999941057059', '234567890123', '987654321098']) {
-      expect(validateAadhaar(n)).toBeNull();
+      expect(validateAadhaar(n)).toMatch(/Invalid Aadhaar number/);
     }
   });
 
   it('accepts spaced input as printed on the card', () => {
-    expect(validateAadhaar('2345 6789 0123')).toBeNull();
+    expect(validateAadhaar('9999 4105 7058')).toBeNull();
   });
 
   it('rejects wrong lengths and reserved leading digits', () => {
@@ -256,25 +254,30 @@ describe('Aadhaar format', () => {
     expect(validateAadhaar('', { required: true })).toMatch(/required/);
   });
 
-  it('aadhaarChecksumValid still reports the UIDAI checksum for a real KYC step', () => {
+  it('aadhaarChecksumValid reports the UIDAI checksum', () => {
     expect(aadhaarChecksumValid('999941057058')).toBe(true);
     expect(aadhaarChecksumValid('999941057059')).toBe(false);
   });
 });
 
 // The partner (vendor) path and the rider path both call the same shared
-// validators, so this pins the partner-side entry point too: a correctly
-// formatted Aadhaar/PAN must reach the server without being rejected.
+// validators, so this pins the partner-side entry point too: a valid
+// Aadhaar/PAN must be accepted, and a bad checksum refused.
 describe('Partner (vendor) Aadhaar / PAN reach the server', () => {
-  it('accepts a format-correct Aadhaar and PAN through getVendorDocNumberErrors', () => {
+  it('accepts a valid Aadhaar and PAN through getVendorDocNumberErrors', () => {
     const errors = getVendorDocNumberErrors({
       storeName: 'Sharma General Store',
-      aadhaarNumber: '234567890123', // correct format, not a real checksum
+      aadhaarNumber: '999941057058', // UIDAI test number
       panNumber: 'ABCDE1234F',       // the 4th char the old whitelist rejected
     });
 
     expect(errors.aadhaarNumber).toBeUndefined();
     expect(errors.panNumber).toBeUndefined();
+  });
+
+  it('reports a partner Aadhaar that fails the checksum', () => {
+    const errors = getVendorDocNumberErrors({ aadhaarNumber: '234567890123' });
+    expect(errors.aadhaarNumber).toMatch(/Invalid Aadhaar number/);
   });
 
   it('still reports a malformed partner Aadhaar and PAN', () => {
@@ -286,6 +289,57 @@ describe('Partner (vendor) Aadhaar / PAN reach the server', () => {
 
     expect(errors.aadhaarNumber).toMatch(/cannot start with 0 or 1/);
     expect(errors.panNumber).toMatch(/Invalid PAN/);
+  });
+});
+
+describe('FSSAI and Udyam (MSME)', () => {
+  it('refuses placeholder FSSAI numbers but not real-looking ones', () => {
+    for (const n of ['10000000000000', '11111111111111', '22222222222222', '12345678901234']) {
+      expect(validateFssai(n)).toMatch(/Invalid FSSAI/);
+    }
+    expect(validateFssai('10019011000123')).toBeNull();
+  });
+
+  it('refuses expired and impossible FSSAI expiry dates', () => {
+    const today = new Date().toISOString().slice(0, 10);
+    expect(validateFssaiExpiry('')).toBeNull();
+    expect(validateFssaiExpiry(today)).toBeNull();
+    expect(validateFssaiExpiry('2099-12-31')).toBeNull();
+    expect(validateFssaiExpiry('2020-01-01')).toMatch(/expired/);
+    expect(validateFssaiExpiry('2099-02-31')).toMatch(/valid date/);
+    expect(validateFssaiExpiry('2099-13-01')).toMatch(/valid date/);
+  });
+
+  it('checks the Udyam format, with or without dashes', () => {
+    expect(validateUdyam('')).toBeNull();
+    expect(validateUdyam('udyam-up-00-1234567')).toBeNull();
+    expect(normalizeUdyam('udyam up 00 1234567')).toBe('UDYAM-UP-00-1234567');
+    for (const n of ['UDYAM-UP-00-123456', 'UP-00-1234567', 'UDYAM-UP-00-0000000']) {
+      expect(validateUdyam(n)).toMatch(/Invalid Udyam/);
+    }
+  });
+
+  it('the server reports bad values and saves good ones', () => {
+    const errors = getVendorDocNumberErrors({ fssaiExpiry: '2020-01-01', udyamNumber: 'ABC' });
+    expect(Object.keys(errors).sort()).toEqual(['fssaiExpiry', 'udyamNumber']);
+    const vendor = new Vendor({});
+    applyApplicationFields(vendor, { fssaiExpiry: '2099-12-31', udyamNumber: 'udyamup001234567' });
+    expect(vendor.fssaiExpiry).toBe('2099-12-31');
+    expect(vendor.udyamNumber).toBe('UDYAM-UP-00-1234567');
+  });
+
+  it('changing the FSSAI number in the profile clears the old expiry', async () => {
+    const v = await Vendor.create({
+      zeebacId: 'ZBV-FSSAI1', phone: '9876500011', ownerName: 'Ramesh Sharma', storeName: 'Sharma Foods',
+      fssaiNumber: '10019011000123', fssaiExpiry: '2099-12-31',
+    });
+    const save = (fssaiNumber) => updateProfile({ user: { id: v._id.toString() }, body: { fssaiNumber } }, makeRes());
+    await save('10019011000123');
+    expect((await Vendor.findById(v._id)).fssaiExpiry).toBe('2099-12-31');
+    await save('10019011000456');
+    const after = await Vendor.findById(v._id);
+    expect(after.fssaiNumber).toBe('10019011000456');
+    expect(after.fssaiExpiry).toBe('');
   });
 });
 

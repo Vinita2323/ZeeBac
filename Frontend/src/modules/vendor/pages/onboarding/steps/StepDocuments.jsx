@@ -300,6 +300,15 @@ export default function StepDocuments({ data, update, errors }) {
               onRemove={() => updateDoc('udyamCertificate', null)}
               error={errors['documents.udyamCertificate']}
             />
+            <NumberField
+              label="Udyam (MSME) Registration Number"
+              value={data.udyamNumber}
+              onChange={(v) => update('udyamNumber', v.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 19))}
+              placeholder="UDYAM-UP-00-1234567"
+              maxLength={19}
+              error={errors.udyamNumber}
+              hint="Fill this if you uploaded a Udyam certificate. Leave blank for a trademark certificate."
+            />
 
             {/* 2. GST Certificate */}
             <UploadCard
